@@ -46,6 +46,8 @@ export interface PipelineStage {
    * (two stages needing the same producer) and fan-in (one stage needing both).
    */
   needs?: string[];
+  /** An interrupted stage can run again without duplicating its effects. */
+  retrySafe?: boolean;
   /** Per-stage isolation override (dag's per-node `isolate`). */
   isolate?: boolean;
   /** The stages this stage may send work back to (dag's per-node `sendsBackTo`). */
@@ -93,6 +95,7 @@ export function pipeline(
       when: stage.when,
       optional: stage.optional,
       isolate: stage.isolate,
+      retrySafe: stage.retrySafe,
       sendsBackTo: stage.sendsBackTo,
     };
   });

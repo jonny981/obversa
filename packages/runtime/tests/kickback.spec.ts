@@ -1046,3 +1046,18 @@ describe("a judge in a dag node's refine review, with no cap or at its cap", () 
     expect(judgeEvents[1]).toMatchObject({ route: 'stop', status: 'pass', openFindings: [block], minorFindings: [block] });
   });
 });
+
+it('lets the downstream check end unbounded send-backs and records each without a numeric cap', async () => {
+  let builds = 0;
+  const events: LoopEvent[] = [];
+  const { outcome } = await run(dag({ name: 'repair', nodes: {
+    build: { refine: review({ rounds: 'unbounded' }), job: fnJob('build', () => { builds++; }) },
+    check: { needs: 'build', sendsBackTo: ['build'], job: fnJob('check',
+      () => builds < 6 ? kickback('build', 'An item remains') : { status: 'pass' }) },
+  } }), { ...mockOpts, onEvent: event => events.push(event) });
+  expect(outcome.status).toBe('pass');
+  expect(builds).toBe(6);
+  const revisions = kbEvents(events);
+  expect(revisions).toHaveLength(5);
+  expect(revisions.every(event => event.accepted && event.limit === undefined)).toBe(true);
+});

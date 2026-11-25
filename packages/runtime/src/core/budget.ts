@@ -29,6 +29,11 @@ export interface BudgetConfig {
   soft?: boolean;
 }
 
+export function hasHardTokenBudget(ctx: BudgetContext): boolean {
+  const budget = ctx.budget;
+  return budget !== undefined && !budget.soft && Number.isFinite(budget.limit) && budget.limit > 0;
+}
+
 export class Budget {
   readonly limit: number;
   readonly headroom: number;

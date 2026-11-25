@@ -534,7 +534,7 @@ The fields `review({ ... })` takes, on a node's `refine`. A review needs
 | `pass` | `'all'` (the default) or how many reviewers must accept for a round to pass. Needs `reviewers`. |
 | `synthesise` | A seat, or `true` for the first reviewer's, that merges the reviews into one before anything reads them, as `reviewPanel`'s. Needs `reviewers`. |
 | `judge` | The value `judge()` returns: a seat asked about each round between the review's verdict and the send-back, scoring each finding `cosmetic` to `blocking`. Its own `cap` bounds the rounds; with none, the rounds end when it stops them or the review passes. Cannot be given with `rounds`. |
-| `rounds` | The most review send-backs after the first build when there is no judge: `rounds: N` allows N, so at most N+1 builds the reviews pay for. Required when `judge` is left out. |
+| `rounds` | The most review send-backs after the first build when there is no judge: `rounds: N` allows N, so at most N+1 builds the reviews pay for. Use `'unbounded'` to let the review decide when to stop. Required when `judge` is left out. |
 | `checkRounds` | The most times a failed check or a missing `file` sends the work back, default 3. One count across the whole run, over the node's own rounds and the send-backs it receives; it draws on this count, not on `rounds` or the judge's cap. |
 | `fixer` | The seat that repairs the work on the kept findings, under the node's own `writes` scope. Default the node's `agent`. |
 
@@ -640,7 +640,7 @@ JSON file, one answer object per round, in place of `jev()`), `defineGraphDefini
 `consolidate`. `@obversa/runtime/workflow-support`: `outcomeFromAgentText`,
 `INVALID_TEAM_DECISION`, `seatIdentity`, `assertDistinctSeats`,
 `requireNonEmptyFiles`, `requireNoFiles`, `teamAgent`, `panelReviewers`,
-`objectAt`. `@obversa/runtime/env/command`: `commandEnvironment`.
+`objectAt` and `hasHardTokenBudget` (checks the run’s spending limit). `@obversa/runtime/env/command`: `commandEnvironment`.
 `@obversa/runtime/storage/local`: `createLocalRunStorage`.
 
 ## Next steps

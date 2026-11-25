@@ -251,8 +251,8 @@ export function review(config: ReviewConfig): Review {
   if (config.judge === undefined && config.rounds === undefined) {
     throw new TypeError('review() needs rounds or a judge: with no judge, rounds bounds the send-backs');
   }
-  if (config.rounds !== undefined && (!Number.isSafeInteger(config.rounds) || config.rounds < 0)) {
-    throw new TypeError('review() rounds must be a whole number, 0 or more');
+  if (config.rounds !== undefined && config.rounds !== 'unbounded' && (!Number.isSafeInteger(config.rounds) || config.rounds < 0)) {
+    throw new TypeError('review() rounds must be a whole number, 0 or more, or unbounded');
   }
   if (config.checkRounds !== undefined && (!Number.isSafeInteger(config.checkRounds) || config.checkRounds < 0)) {
     throw new TypeError('review() checkRounds must be a whole number, 0 or more');
@@ -273,7 +273,7 @@ export function review(config: ReviewConfig): Review {
 }
 
 /** The node's send-back policy: `rounds` or the judge's cap (none when the judge is uncapped). */
-export function refinePolicy(refine: Review): number | Judge {
+export function refinePolicy(refine: Review): number | 'unbounded' | Judge {
   return refine.judge ?? refine.rounds!;
 }
 
@@ -332,11 +332,12 @@ export interface RefinedWork {
   /** The files the work declares it writes, for the builds' declared writes. */
   readonly writes: readonly string[];
   /** The round policy: N refinements after the first build, or a judge. */
-  readonly refine: number | Judge;
+  readonly refine: number | 'unbounded' | Judge;
 }
 
 /** The numeric cap, whichever shape the policy was given; none for a judge with no cap. */
-function refineCap(refine: number | Judge): number | undefined {
+function refineCap(refine: number | 'unbounded' | Judge): number | undefined {
+  if (refine === 'unbounded') return undefined;
   return isJudge(refine) ? refine.cap : refine;
 }
 
@@ -621,8 +622,8 @@ export function refinedRounds(
     // failure the round's gates do not take goes back unanswered — the
     // review and the judge never see it — so the loop's own retry draws on
     // the same bound `checkRounds` sets, defaulting to 3 where a node
-    // declares no check budget of its own. Only a judged node's rounds need
-    // it: they have no bound of their own, while `rounds: N` spends each
+    // declares no check budget of its own. An unbounded or judged node needs
+    // it because it can retry indefinitely, while `rounds: N` spends each
     // failed build from `max`. A failure the until gate sends to the
     // round's checks draws on the check budget, not this one.
     const failBound = checkCap ?? 3;
@@ -637,14 +638,14 @@ export function refinedRounds(
     });
     const routed = (job: Job): Job => copyJobMeta(async (roundCtx: JobContext) => {
       // A body call after a retryable failure is the send-back no gate saw.
-      // The count bounds only a judged node: its rounds have no bound of
-      // their own, while `rounds: N` spends each failed build from its own
+      // Unbounded and judged nodes need an independent limit on failures
+      // before a review. A numeric round limit counts each failed build from its own
       // `max` the way it always has. A gate or the review running between
       // the calls cleared it instead, and resets the count it counts.
       if (unreviewed !== undefined) {
         const error = unreviewed;
         unreviewed = undefined;
-        if (isJudge(refine) && (shared.failed += 1) > failBound) return unrunnable(error);
+        if ((isJudge(refine) || refine === 'unbounded') && (shared.failed += 1) > failBound) return unrunnable(error);
       }
       let outcome: Outcome;
       try {

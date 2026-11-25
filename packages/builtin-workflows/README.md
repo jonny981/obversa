@@ -1,6 +1,6 @@
 # @obversa/builtin-workflows
 
-`@obversa/builtin-workflows` supplies three ready-made teams and two workflows
+`@obversa/builtin-workflows` supplies ready-made teams and two workflows
 for improving a workflow file. One proposes a change from a run’s record;
 the other scores a change before you keep it.
 Use `workflow`, `stage`, `person`, and `briefFromFile` from
@@ -15,6 +15,7 @@ npm install @obversa/runtime @obversa/builtin-workflows
 - **`writerReviewerPair`, `thresholdPanel`, `featureDelivery`.** The three
   teams as functions, for a program that builds a team from parts, and
   `outcomeFromAgentText`, which reads a reviewer's decision out of its text.
+- **Ticket projects.** Build and review ready Linear tickets in separate worktrees. A person approves the exact commit and diff before GitHub checks and merges it. See [Run a ticket project](#run-a-ticket-project).
 - **`improveWorkflow`.** Reads the record of a workflow's run and proposes
   one change to the workflow file. A seat from another model family checks
   it, and it applies only when a person says yes.
@@ -35,6 +36,38 @@ and the record. A stage that promises a file fails by name when the file
 is missing or empty, a command stage passes on its exit code, a reviewer's
 decision is the file it writes, and every reviewer must be a different model
 family from the writer it reads.
+
+## Run a ticket project
+
+Run from a Git checkout with Node.js 22.20 or later, the Claude and Codex CLIs signed in and a Git author name and email configured. Install the runner and its engine adapters, prepare Curate, and copy the workflow.
+
+```bash
+pnpm add -D @obversa/builtin-workflows @obversa/runtime @obversa/engine-claude-cli @obversa/engine-codex-cli tsx
+npm install -g @curatejs/cli
+curate setup
+cp -R node_modules/@obversa/builtin-workflows/assets/ticket ./ticket-workflow
+```
+
+1. **Set the project and its checks.** Replace `PROJECT-ID` in `workflow.ts` with the Linear project UUID and name the ready state, base branch and commands. Replace the example 42 assertion in `acceptance.cjs` with your own check and keep it outside the builder's worktree. The three starter checks are `pnpm typecheck`, `pnpm test` and the saved acceptance script.
+2. **Set project rules.** In `obversa.config.ts`, set `projectRules` and `openItems` when prompts use them. An empty `openItems` is valid. Use `intake.excludeBlocked` for the Linear blocker rule. The included connection file uses Curate to read the Git checkout containing the workflow. Set `TYPESAFE_API_KEY` for Curate recall.
+3. **Configure Linear and GitHub.** Set `LINEAR_API_KEY`, `OBVERSA_LINEAR_DELIVERED_STATE_ID`, `OBVERSA_GITHUB_REPO` and `GITHUB_TOKEN` in the operator's environment. The GitHub token also authenticates Git fetch and push. Replace `REQUIRED-CHECK-NAME` with the required check and replace sample App ID `0` with the ID of its publisher. The destination must be protected and allow merge commits.
+4. **Validate, then start.** `await validateProject(workflowUrl, settings, workflow)` checks the declaration and related files and calls the binding function. It leaves ticket polling, worktrees and model calls to the run. With `tsx` installed, start or resume with the same command.
+
+```bash
+pnpm exec tsx ticket-workflow/run.ts
+```
+
+Spec, Standards and Simplify review the checked build. The starter combines findings that ask for the same change. Each combined item keeps the IDs of its source findings in the run record. The verifier checks each item against the code. The reviewers and the person approving the landing see the builder’s report and the matching commit message when available. The approval shows reviewer contradictions and lists notes and rejected findings with reasons and cited lines.
+
+The optional build `max` caps attempts. Without it, the hard token guard plus the workflow's progress rules can pause a ticket. A provider call already under way can cross the token limit.
+
+A pause exits with code 75. Open the saved diff and copy the approval command shown for it.
+
+```bash
+pnpm exec tsx ticket-workflow/run.ts approve TICKET REQUEST_ID
+```
+
+Use `reject` if you want the author to address a finding before landing, then tell them what to change. Either command records a decision for the whole landing. Run the project again to continue. Other eligible tickets can proceed while one waits. GitHub confirms the approved commit landed before the tracker marks the ticket delivered. [Ticket delivery setup and recovery](https://obversa.ai/docs/packages/builtin-workflows#ticket-delivery)
 
 ## What it does not do
 

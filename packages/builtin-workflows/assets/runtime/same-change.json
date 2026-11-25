@@ -1,0 +1,15 @@
+{
+  "type": "noul",
+  "instructions": "Do `first` and `second` ask for the same change?",
+  "criteria": {
+    "true": "Acting on one of them would also settle the other: they point at the same problem in the same code, even when worded differently or proposing slightly different fixes.",
+    "false": "They ask for different changes: different problems, or the same lines for different reasons, so acting on one leaves the other open."
+  },
+  "bar": 0.81,
+  "measurement": {
+    "model": "jev-1.14.0",
+    "date": "2026-11-25",
+    "set": "206 findings from 70 ticket variants",
+    "margin": 0.06
+  }
+}

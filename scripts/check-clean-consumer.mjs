@@ -995,6 +995,63 @@ async function main() {
       { recursive: true },
     );
 
+    const starterRepo = join(consumerDirectory, 'starter-repository');
+    await mkdir(starterRepo);
+    run('git', ['init', '-q', '-b', 'main'], { cwd: starterRepo });
+    run('git', ['config', 'user.name', 'Fixture'], { cwd: starterRepo });
+    run('git', ['config', 'user.email', 'fixture@example.org'], { cwd: starterRepo });
+    run('git', ['-c', 'commit.gpgSign=false', 'commit', '--allow-empty', '-m', 'Fixture base'], { cwd: starterRepo });
+    const starter = join(starterRepo, 'ticket starter');
+    await cp(join(consumerDirectory, 'node_modules/@obversa/builtin-workflows/assets/ticket'), starter, { recursive: true });
+    await writeFile(join(starter, 'validate.ts'), [
+      "import { validateProject } from '@obversa/builtin-workflows';",
+      "import { settings } from './obversa.config.js';",
+      "import workflow from './workflow.js';",
+      "await validateProject(new URL('./workflow.ts', import.meta.url), settings, workflow);",
+    ].join('\n'));
+    for (const entry of ['validate.ts', 'run.ts']) {
+      const attempt = spawnSync(process.execPath, ['--import', 'tsx', join(starter, entry)], {
+        cwd: consumerDirectory, encoding: 'utf8', timeout: 30_000,
+        env: { ...process.env, OBVERSA_GITHUB_REPO: '', GITHUB_TOKEN: '', LINEAR_API_KEY: '', OBVERSA_LINEAR_DELIVERED_STATE_ID: '', TYPESAFE_API_KEY: '' },
+      });
+      assert.ifError(attempt.error);
+      assert.equal(attempt.status, 1, entry + ' must stop before starting a sample project');
+      const message = attempt.stdout + attempt.stderr;
+      for (const label of ['acceptance.cjs', 'PROJECT-ID', 'REQUIRED-CHECK-NAME', 'App ID', 'OBVERSA_GITHUB_REPO', 'GITHUB_TOKEN', 'LINEAR_API_KEY', 'OBVERSA_LINEAR_DELIVERED_STATE_ID', 'TYPESAFE_API_KEY']) {
+        assert.ok(message.includes(label), entry + ' omitted ' + label + ': ' + message);
+      }
+    }
+
+    // Fill in the starter exactly as a consumer would. Keep its real connection module.
+    const workflowPath = join(starter, 'workflow.ts');
+    await writeFile(workflowPath, (await readFile(workflowPath, 'utf8')).replace('PROJECT-ID', 'fixture-project'));
+    const configPath = join(starter, 'obversa.config.ts');
+    await writeFile(configPath, (await readFile(configPath, 'utf8')).replace('REQUIRED-CHECK-NAME', 'ci').replace('appId: 0', 'appId: 123'));
+    await writeFile(join(starter, 'acceptance.cjs'), "require('node:assert/strict').ok(require('node:fs').existsSync('package.json'));");
+    const bin = join(directory, 'starter-tools');
+    await mkdir(bin);
+    for (const [name, invocation] of [['claude', 'auth status'], ['codex', 'login status']]) {
+      await writeFile(join(bin, name), '#!/bin/sh\n[ "$*" = "' + invocation + '" ]\n', { mode: 0o755 });
+    }
+    await writeFile(join(bin, 'curate'), '#!/bin/sh\n[ "$1" = "--sources" ] && [ -f "$2" ] && [ "$3" = "--check" ]\n', { mode: 0o755 });
+    const offline = join(directory, 'linear-empty.mjs');
+    await writeFile(offline, [
+      "import assert from 'node:assert/strict';",
+      "globalThis.fetch = async (url, init) => {",
+      "  assert.equal(String(url), 'https://api.linear.app/graphql');",
+      "  assert.equal(init.headers.Authorization, 'fixture-linear');",
+      "  assert.equal(JSON.parse(init.body).variables.project, 'fixture-project');",
+      "  console.log('Polled the configured Linear project');",
+      "  return Response.json({ data: { issues: { nodes: [], pageInfo: { hasNextPage: false } } } });",
+      "};",
+    ].join('\n'));
+    const startup = run(process.execPath, ['--import', offline, '--import', 'tsx', join(starter, 'run.ts')], {
+      cwd: starterRepo, timeout: 30_000,
+      env: { PATH: bin + ':' + process.env.PATH, LINEAR_API_KEY: 'fixture-linear', GITHUB_TOKEN: 'fixture-github',
+        OBVERSA_GITHUB_REPO: 'fixture/project', OBVERSA_LINEAR_DELIVERED_STATE_ID: 'fixture-done', TYPESAFE_API_KEY: 'fixture-curate' },
+    });
+    assert.ok(startup.includes('Polled the configured Linear project'), startup);
+
     run('git', ['init', '--quiet', gitRepository]);
     const output = run(process.execPath, ['dist/consumer.js'], {
       cwd: consumerDirectory,

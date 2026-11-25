@@ -37,6 +37,7 @@
   },
   "files": [
     "dist",
+    "assets",
     "README.md",
     "LICENSE"
   ],
@@ -50,7 +51,8 @@
   },
   "dependencies": {
     "@obversa/api": "workspace:^",
-    "@obversa/runtime": "workspace:^"
+    "@obversa/runtime": "workspace:^",
+    "jsonc-parser": "3.3.1"
   },
   "devDependencies": {
     "@types/node": "22.12.0"

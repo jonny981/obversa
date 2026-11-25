@@ -173,8 +173,19 @@ module.exports = {
       name: 'builtin-workflows-reaches-runtime-only',
       comment: '@obversa/builtin-workflows composes recipes over the public runtime and API contracts; it reaches no adapter or plugin',
       severity: 'error',
-      from: { path: '^packages/builtin-workflows/' },
+      // The copyable operator file connects adapters in the consumer's project.
+      from: { path: '^packages/builtin-workflows/', pathNot: '^packages/builtin-workflows/assets/ticket/operator-bindings\\.ts$' },
       to: { path: '^(packages|plugins)/', pathNot: '^packages/(builtin-workflows|runtime|api)/' },
+    },
+    {
+      name: 'ticket-operator-uses-declared-adapters',
+      comment: 'The copied ticket operator uses the published Claude and Codex adapters alongside its runtime and workflow APIs.',
+      severity: 'error',
+      from: { path: '^packages/builtin-workflows/assets/ticket/operator-bindings\\.ts$' },
+      to: {
+        path: '^(packages|plugins)/',
+        pathNot: '^(packages/(builtin-workflows|runtime|api)/|plugins/engine-(claude|codex)-cli/dist/index\\.js$)',
+      },
     },
     {
       name: 'rdc-reaches-no-package',

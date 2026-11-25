@@ -25,3 +25,13 @@ export type {
   TeamInput,
   TestCommand,
 } from './types.js';
+export { ticketDelivery, type TicketCandidate, type TicketDeliveryConfig } from './ticket-delivery.js';
+export { readPrompt, renderPrompt, loadPrompt, loadQuestion, type WorkflowFile } from './workflow-files.js';
+export {
+  agentCheck, agentJob, commandSucceeds, curate, dag, defineJob, humanGate, judge,
+  loop, predicate, prompt, pullRequestJob, questions, reviewPanel, runProject, validateProject, tickets,
+  type ProjectConfig, type ProjectSource, type ProjectTicket,
+} from './ticket-project.js';
+export { answerTicketApproval, projectMain, startProject, type ProjectSettings, type ProjectBindings, type BindProject } from './ticket-project-start.js';
+export { ticketInbox } from './ticket-inbox.js';
+export { ticketRepository } from './ticket-repository.js';

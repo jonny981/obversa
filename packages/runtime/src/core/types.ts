@@ -876,9 +876,10 @@ export interface ReviewConfig {
    * The most review send-backs after the first build when there is no
    * judge: `rounds: N` allows N, so the review budget pays for at most N+1
    * builds. A red check or a missing file can add up to `checkRounds`
-   * more. Required when `judge` is left out, and not allowed with one.
+   * more. Use 'unbounded' when the review itself decides when to stop.
+   * Required when `judge` is left out, and not allowed with one.
    */
-  readonly rounds?: number;
+  readonly rounds?: number | 'unbounded';
   /**
    * The most times a failed check sends the work back. Default 3. A red
    * check draws on this count, not on `rounds` or the judge's cap; an
@@ -906,7 +907,7 @@ export interface Review {
   readonly pass: 'all' | number;
   readonly synthesise?: TeamSeat | true;
   readonly judge?: Judge;
-  readonly rounds?: number;
+  readonly rounds?: number | 'unbounded';
   readonly checkRounds: number;
   readonly fixer?: TeamSeat;
 }

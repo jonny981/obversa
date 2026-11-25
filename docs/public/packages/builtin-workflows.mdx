@@ -1,11 +1,9 @@
 ---
 title: "Built-in Workflows"
-description: "@obversa/builtin-workflows: three ready-made teams, a writer and reviewer, a review panel, and feature delivery, and a workflow that improves a workflow from its record, as jobs for run()."
+description: "@obversa/builtin-workflows: teams for writing, review, feature delivery and ticket delivery, plus workflows for improving a workflow, as jobs for run()."
 ---
 
-`@obversa/builtin-workflows` ships three teams you configure instead of
-write: a writer and a reviewer, a review panel with a threshold, and a
-nine-stage feature delivery. Give one its brief, workspace, expected files,
+`@obversa/builtin-workflows` supplies a writer and reviewer, a review panel, feature delivery and ticket delivery. Give one its brief, workspace, expected files,
 test command and engine seats, and it returns a job for `run` from
 `@obversa/runtime`. To declare your own roles and stages, use `workflow()`
 from the [Runtime](/packages/runtime#declare-a-team) instead; this package
@@ -72,6 +70,7 @@ reads it back; a rejection returns the findings to the writer. Run it with
 | --- | --- | --- |
 | `writerReviewerPair` | A writer, the test command, and a reviewer whose findings return to the writer. | `PairConfig`: `writer`, `reviewer`, optional `refine`. |
 | `thresholdPanel` | An implementation, the test command, and a panel that needs `threshold` acceptances. | `PanelConfig`: `implement`, `reviewers`, `threshold`, optional `refine`. |
+| `ticketDelivery` | Project memory, build, checks, independent review, and human approval before landing. | `TicketDeliveryConfig`. See [Ticket delivery](#ticket-delivery). |
 | `featureDelivery` | A seat check, a brief check, the build, the builder's report, a size check, the checks, a proof check and the review panel, with an optional commit. Research, planning and tests run first when their seats are given. | `FeatureDeliveryConfig`: see [Feature delivery](#feature-delivery). |
 
 `writerReviewerPair` and `thresholdPanel` take a `TeamInput`. A seat is a `TeamSeat` from
@@ -90,6 +89,92 @@ reads it back; a rejection returns the findings to the writer. Run it with
     },
   };
 ```
+
+## Ticket delivery
+
+Copy the ticket workflow to build and review ready tickets from a Linear project. Each ticket gets its own worktree and record. A person approves the checked change before it is published to GitHub.
+
+The starter combines findings that ask for the same change, then checks each combined item against the code. The runner sends items marked for repair back to the builder.
+
+### Set up the project
+
+Run from a Git checkout with Node.js 22.20 or later and signed-in Claude and Codex CLIs. Install the runner and its engine adapters, prepare Curate, and copy the workflow into an operator-controlled directory. Use `claude auth login` and `codex login` to sign in.
+
+```bash
+pnpm add -D @obversa/builtin-workflows @obversa/runtime @obversa/engine-claude-cli @obversa/engine-codex-cli tsx
+npm install -g @curatejs/cli
+curate setup
+cp -R node_modules/@obversa/builtin-workflows/assets/ticket ./ticket-workflow
+```
+
+- **`workflow.ts`** names the Linear project and ready state, the base branch, the builder, its checks, the three reviewers, the synthesis and verification steps and the human gate. Use the Linear project UUID and the exact name of its ready state. Match the worktree and pull request base to the branch in `obversa.config.ts`.
+- **`acceptance.cjs`** is the operator's acceptance check. Replace the sample with a check of the outcome your project requires. Keep the file outside the builder's worktree and give the builder no write access to the operator directory. The three starter checks are `pnpm typecheck`, `pnpm test` and this independent check.
+- **`prompts/*.md`** holds the wording for the builder, Spec, Standards, Simplify, the step that combines findings, the verifier and approval. Set `projectRules` and `openItems` in the config for the template's matching placeholders. Keep `{{milestone}}` in the approval prompt when the build loop uses `commit: true`. The template also uses `{{reviewedDiff}}` to show the saved diff. An unknown or missing placeholder reports its file and line.
+
+The workflow saves the prompts and acceptance script used for a ticket at intake. A resumed ticket uses those saved files.
+
+The config connects Claude, Codex, Curate, Linear and GitHub. Curate reads the Git checkout that contains the copied workflow. Set the credentials and IDs in the operator's environment.
+
+| Environment variable | Value |
+| --- | --- |
+| `TYPESAFE_API_KEY` | API key for Curate recall. |
+| `OBVERSA_CURATE_EMBEDDING_MODEL` | Optional path to a local GGUF model. Curate uses it to search project history. |
+| `LINEAR_API_KEY` | Linear API key with access to the project and permission to update issues. |
+| `OBVERSA_LINEAR_DELIVERED_STATE_ID` | UUID of the completed state to apply after confirmed delivery. |
+| `OBVERSA_GITHUB_REPO` | GitHub repository as `owner/repo`. |
+| `GITHUB_TOKEN` | GitHub token that fetches and pushes ticket branches, reads required checks, and creates and merges pull requests through branch protection. |
+
+Replace `REQUIRED-CHECK-NAME` with your required GitHub check names and replace the sample App ID `0` with the GitHub App ID that publishes each one. The pause for a missing required check names the expected app ID. The destination branch must be protected, and the repository must allow merge commits so the approved commit remains in its history.
+
+Configure a Git author name and email. The included `operator-bindings.ts` opens the ticket worktree, recalls project history, keeps the checked tree in a local commit and stores approval requests on disk. Edit it if you want to connect a different engine, memory source or host. [Runtime callbacks](/packages/runtime#callbacks-and-oncallback)
+
+### Validate and run
+
+From the project root, run validation with `tsx` installed. It reads the declaration and its files, then calls the binding function with the resolved directories. Validation leaves ticket polling, worktrees and model calls to the run. The binding function can check the integrations it opens.
+
+```bash
+node --import tsx --input-type=module -e '
+import { validateProject } from "@obversa/builtin-workflows";
+import { settings } from "./ticket-workflow/obversa.config.ts";
+import workflow from "./ticket-workflow/workflow.ts";
+
+await validateProject(new URL("./ticket-workflow/workflow.ts", import.meta.url), settings, workflow);
+'
+```
+
+Start or resume the project with the same command each time.
+
+```bash
+pnpm exec tsx ticket-workflow/run.ts
+```
+
+The starter names any remaining `PROJECT-ID`, example acceptance assertion or example required check or sample App ID before taking the first ticket. Use `intake.excludeBlocked` to control whether Linear skips blocked issues. An empty `openItems` is valid. Set the field whenever a prompt uses `{{openItems}}`.
+
+### Follow a ticket
+
+1. **Intake and checks.** Linear supplies ready tickets without unresolved blockers. Each build runs the declared checks on its candidate. With `commandSucceeds('node', ['--eval'], { script: './acceptance.cjs' })`, the runtime passes the saved script contents to Node in the candidate worktree. Replacing a test in the worktree therefore cannot replace that check. A failed check sends its output to the builder before review.
+2. **Independent review.** Spec checks the result against the brief. Standards checks what breaks in use and what project rules the change violates. Simplify looks for changes that remove code without weakening a requirement or protection. Each role reads the same checked tree in a separate turn and uses a different model family from the builder. The roles also see the builder’s report and the commit message when the report names a commit with the checked tree. A restart after a reviewer failure can reuse the checked build and any earlier reviews that finished on that tree.
+3. **Combine findings.** The panel asks Claude Sonnet once per round with findings to merge requests for the same change and identify contradictions. The runner checks that each source finding ID belongs to exactly one item. It retries an invalid result once. If the second result is invalid, the verifier checks the original findings individually. The run record links each combined item to its source finding IDs, so you can trace it to the reviewers.
+4. **Verify each item.** Claude verifies independently from the Codex reviewers. It reads the checked tree, the item and the titles of the other items in the round. It can send an item back, leave a note for another ticket or refute it. The runner checks that each answer cites lines on the checked tree. If an answer is missing or a citation is invalid, the finding stays eligible to go back. A cut can go back even when it changes one line without reducing the line count. Cut suggestions without a range also stay visible. When a finding names a check that passed on the reviewed tree, the builder also receives the check name and tree ID.
+5. **Approve the exact change.** The approval shows the checked tree, its starting commit, the retained milestone commit and a link to the reviewed diff beside the local run record. Approval includes the builder’s report, the matching commit message when available, and both sides of reviewer contradictions. Notes and rejected findings have their own sections with reasons and cited lines. Notes belong in a later ticket. Rejected findings need no action unless you disagree. If you want a finding addressed before landing, use the printed reject command for that request and tell the author what to change. With no answer, the ticket waits and the destination stays unchanged.
+6. **Confirm delivery.** GitHub must report green required checks on the approved commit from the configured publishers. The merge request names that exact head. An open PR or a merge request accepted for later processing leaves the ticket pending. The tracker updates only after GitHub confirms the merge and the approved commit is in the protected branch's history.
+
+To answer an approval, copy the command from the pause. It has this form.
+
+```bash
+pnpm exec tsx ticket-workflow/run.ts approve TICKET REQUEST_ID
+```
+
+Use `reject` in place of `approve` to refuse the whole landing. The command records the answer for that exact request. Run the project again to continue.
+
+### Limits and recovery
+
+- **Build limit.** Set the optional build `max` to count the initial attempt and each revision. Without it, the runner requires a positive hard token budget. Two defect rounds without a new low in the number of defects sent back pause for review. A finding already sent back twice is held. The runner allows at most two consecutive rounds that only request cuts. With no build `max`, the same check still failing after two repairs pauses the ticket.
+- **Time and usage.** The starter applies a deadline to each ticket invocation and stops starting engine calls when recorded usage reaches the hard budget or becomes unknown. A call already in progress can cross the budget. This token check does not reserve provider capacity or guarantee a billing ceiling.
+- **Project queue.** The outer `max` counts completed and pending tickets in the project record. A run tries saved tickets first, then can work on other eligible tickets while one waits for approval or CI. It skips tickets that depend on unfinished work. Reuse the same local records when you restart. The project record allows one worker at a time on that machine.
+- **Pauses and interrupted landings.** A pause exits with code 75. Answer the approval or resolve the condition in the reported reason, then run the same command. The GitHub binding reuses its ticket branch and pull request across retries. A custom host can set `target.landingRetrySafe` when repeating the call can recover the result without landing twice. Other hosts ask a person to reconcile an interrupted landing.
+
+Run `pnpm example:ticket-project` in the Obversa repository to exercise the template with a disposable Git destination and offline adapters. The proof covers separate acceptance checks, approval and landing recovery, a change larger than 32 KB, and an independent ticket that lands while another waits for approval. The lower-level `ticketDelivery` API also supports one reviewer covering all three checks with its bundled `assets/runtime/review.md` prompt, or a correctness-only review with `assets/runtime/correctness-review.md`.
 
 ## Feature delivery
 

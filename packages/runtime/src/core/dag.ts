@@ -207,6 +207,7 @@ export function dag(config: DagConfig): Job {
   const targetLimit = (target: string): number | undefined => {
     const refine = nodes.get(target)?.refine;
     if (refine === undefined) return 0;
+    if (refine.rounds === 'unbounded') return undefined;
     return refine.judge !== undefined ? refine.judge.cap : refine.rounds ?? 0;
   };
   // The declared shape a resumed run's record must match.
@@ -409,8 +410,7 @@ export function dag(config: DagConfig): Job {
     // re-run). Stamped onto its dag:node events so records can tell rounds apart.
     const attempts = new Map<string, number>(Object.entries(saved?.attempts ?? {}) as [string, number][]);
     // The rounds a node runs in: this graph's, and its own attempt.
-    const nodeRounds = (name: string): Rounds => {
-      const attempt = attempts.get(name) ?? 1;
+    const nodeRounds = (name: string, attempt = attempts.get(name) ?? 1): Rounds => {
       return attempt > 1 ? { ...roundsOf(parent), [path.length]: attempt } : roundsOf(parent);
     };
     // A saved node whose files are gone from the workspace, that the record
@@ -421,8 +421,20 @@ export function dag(config: DagConfig): Job {
     // asks a person. Every saved node that needs one of them runs again too,
     // on what it rebuilds.
     const stages = (parent.state[RESUME_STAGE_OUTCOMES] as ResumedStageRecords | undefined)?.stages;
-    const nodeKey = (name: string): string =>
-      recordKey([...path, name], recordedRounds(nodeRounds(name), path.length + 1).rounds);
+    const nodeKey = (name: string, attempt?: number): string =>
+      recordKey([...path, name], recordedRounds(nodeRounds(name, attempt), path.length + 1).rounds);
+    // A send-back can block a downstream node before it starts. That aborted attempt
+    // is absent from the finished counts. If a later attempt reached the record,
+    // resume that attempt so an interrupted side effect still asks for reconciliation.
+    if (saved && stages) for (const name of names) {
+      if (results.has(name)) continue;
+      let next = (attempts.get(name) ?? 0) + 1;
+      let priorRound = stages.get(nodeKey(name, next));
+      while (priorRound?.kind === 'completed' && priorRound.outcome.status === 'aborted' && stages.has(nodeKey(name, next + 1))) {
+        attempts.set(name, next);
+        priorRound = stages.get(nodeKey(name, ++next));
+      }
+    }
     // Where the record holds a node's run in its current round; 0 for none.
     const recordLine = (name: string): number => {
       const recorded = stages?.get(nodeKey(name));

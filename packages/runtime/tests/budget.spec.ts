@@ -1,3 +1,6 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { agentJob, loop, run } from '../src/api.ts';
@@ -25,6 +28,19 @@ function failingAgent() {
 }
 
 describe('Budget', () => {
+  it('restores spent tokens on resume when no callback or checkpoint has been written', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'budget-resume-'));
+    try {
+      const job = agentJob({ label: 'worker', prompt: 'go' });
+      const options = { cwd, recordTo: join(cwd, 'run.jsonl'), budget: 100, engine: 'usage', engines: { usage: usageEngine(100) } };
+      const first = await run(job, options);
+      expect(first.budget?.spent).toBe(100);
+      const again = await run(job, { ...options, resume: true });
+      expect(again.outcome.error?.code).toBe('BUDGET');
+      expect(again.budget?.spent).toBe(100);
+    } finally { await rm(cwd, { recursive: true, force: true }); }
+  });
+
   it('tracks its limit and ignores invalid usage', () => {
     const budget = new Budget({ limit: 100 });
     budget.add(60);

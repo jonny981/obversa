@@ -160,6 +160,9 @@ importers:
       '@obversa/runtime':
         specifier: workspace:^
         version: link:../runtime
+      jsonc-parser:
+        specifier: 3.3.1
+        version: 3.3.1
     devDependencies:
       '@types/node':
         specifier: 22.12.0

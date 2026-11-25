@@ -18,6 +18,7 @@ export {
   requireNoFiles,
   requireNonEmptyFiles,
 } from './core/refine.js';
+export { hasHardTokenBudget } from './core/budget.js';
 export type { ReviewerSeat } from './core/types.js';
 import type { ReviewerSeat } from './core/types.js';
 

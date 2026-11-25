@@ -362,9 +362,7 @@ export async function run(
       ...(resumed === undefined ? {} : { resume: true }),
     }));
     if (resumed !== undefined) {
-      if (resumed.outcomes.interactions.size > 0) {
-        for (const receipt of resumed.receipts) budget?.addUsage(receipt);
-      }
+      for (const receipt of resumed.receipts) budget?.addUsage(receipt);
       for (const call of resumed.calls) totals.restore(call);
       initialState[RESUME_STAGE_OUTCOMES] = resumed.outcomes;
       initialState[RESUME_RECORDED_USAGE] = resumed.usage;
