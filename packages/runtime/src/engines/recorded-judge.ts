@@ -11,14 +11,14 @@ import {
  * A seat that stands in for the Jev seat in a proof or an offline run. The
  * file at `path` is a JSON array of answer objects, one per round. Each call
  * answers the questions its prompt asks from the current entry, so a round
- * the judge asks in two calls (the finding scores, then the round questions)
+ * the decision asks in two calls (the finding scores, then the round questions)
  * reads one entry. A call whose packet names a different round
  * (`state.when.round`) than the call before it, or that asks a question the
  * current entry already answered, reads the next entry; the last entry
  * repeats. A prompt that names no questions gets the whole entry. The file
  * is read at the first call, not when the seat is built.
  */
-export function recordedJudge(path: string): TeamSeat {
+export function recordedDecision(path: string): TeamSeat {
   const identity = {
     adapter: 'recorded',
     provider: 'typesafe',
@@ -63,7 +63,7 @@ export function recordedJudge(path: string): TeamSeat {
 }
 
 /**
- * The question keys a judge prompt (`{ state, questions }` as JSON) asks and
+ * The question keys a decision prompt (`{ state, questions }` as JSON) asks and
  * the round its packet names; each is undefined when the prompt omits it.
  */
 function readPrompt(prompt: string): { questions?: string[]; round?: number } {

@@ -4,14 +4,14 @@ import { jev } from '@obversa/engine-jev-api';
 import {
   briefFromFile,
   formatEvent,
-  judge,
+  decision,
   person,
   run,
   stage,
   workflow,
   type TeamSeat,
 } from '@obversa/runtime';
-import { recordedJudge } from '@obversa/runtime/testing';
+import { recordedDecision } from '@obversa/runtime/testing';
 
 interface ContractPlaybookEngines {
   readonly claude: (model: string) => TeamSeat;
@@ -21,11 +21,11 @@ interface ContractPlaybookEngines {
 const realEngines: ContractPlaybookEngines = { claude, codex };
 
 /**
- * The judge that decides whether the redlines go round again: Jev over the
- * TypeSafe API when JUDGE=jev, otherwise the answers recorded in judge.json
+ * The decision that decides whether the redlines go round again: Jev over the
+ * TypeSafe API when DECISION=jev, otherwise the answers recorded in decision.json
  * beside the brief, one set per round, so the file runs offline.
  */
-const judgeSeat = process.env.JUDGE === 'jev' ? jev() : recordedJudge('judge.json');
+const decisionSeat = process.env.DECISION === 'jev' ? jev() : recordedDecision('decision.json');
 
 /**
  * Contract review against a playbook. The brief is the playbook: what we
@@ -35,7 +35,7 @@ const judgeSeat = process.env.JUDGE === 'jev' ? jev() : recordedJudge('judge.jso
  * redline against the playbook and returns the work when one is missing
  * or goes further than the playbook allows. A lawyer decides what is sent.
  */
-function createContractPlaybook(judgeSeat: TeamSeat, engines: ContractPlaybookEngines = realEngines) {
+function createContractPlaybook(decisionSeat: TeamSeat, engines: ContractPlaybookEngines = realEngines) {
   return workflow('contract-playbook', {
     brief: briefFromFile('briefs/playbook.md'),
     options: { timeout: '15m' },
@@ -60,11 +60,11 @@ function createContractPlaybook(judgeSeat: TeamSeat, engines: ContractPlaybookEn
         desc: 'For each clause that breaks a rule, write the replacement wording the playbook allows, with the rule it comes from.',
         gate: 'Every breaking clause has a redline, no redline goes further than its rule, and a checker from another family has accepted the set.',
         reviewedBy: 'playbook-check',
-        // The judge. After a round the checker did not pass, Jev reads the
+        // The decision. After a round the checker did not pass, Jev reads the
         // findings and the rounds so far and says whether another round is
         // worth it, for a finding tagged block too. With no
-        // cap, the rounds end when the judge stops them or the review passes.
-        refine: judge(judgeSeat),
+        // cap, the rounds end when the decision stops them or the review passes.
+        refine: decision(decisionSeat),
       }),
 
       stage('positions', {
@@ -93,7 +93,7 @@ function createContractPlaybook(judgeSeat: TeamSeat, engines: ContractPlaybookEn
 // The run waits for the lawyer and prints the address of a page to answer
 // on. The wait lives in this process: stop it before the lawyer answers,
 // and the next run starts again from the first stage.
-const result = await run(createContractPlaybook(judgeSeat), {
+const result = await run(createContractPlaybook(decisionSeat), {
   onCallback: 'wait',
   monitor: true,
   onEvent: (event) => console.log(event.kind === 'monitor' ? `Answer the lawyer's question on ${event.url}` : formatEvent(event)),

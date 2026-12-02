@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { agentJob, createStoredCallbackClient, dag, fnJob, humanReview, judge, loop, person, review as buildReview, revisionRequest, run, stage, workflow } from '../src/api.ts';
+import { agentJob, createStoredCallbackClient, dag, fnJob, humanReview, decision, loop, person, review as buildReview, revisionRequest, run, stage, workflow } from '../src/api.ts';
 import type { AgentRequest, Job, TeamSeat } from '../src/api.ts';
 import { MockEngine } from '../src/testing.ts';
 import { openStoredRunFixtureStorage } from './stored-run-fixture.ts';
@@ -15,7 +15,7 @@ export interface ProductScenario {
   readonly blockFirst?: boolean;
   /**
    * Two findings a round (one marked REAL, one a taste note) for two rounds,
-   * then a pass; the judge acts on the REAL one and skips the other.
+   * then a pass; the decision acts on the REAL one and skips the other.
    */
   readonly perFinding?: boolean;
   /**
@@ -27,7 +27,7 @@ export interface ProductScenario {
   readonly falling?: boolean;
 }
 export interface ProductCall {
-  readonly kind: 'writer' | 'reviewer' | 'judge' | 'downstream';
+  readonly kind: 'writer' | 'reviewer' | 'decision' | 'downstream';
   readonly prompt?: string;
 }
 export function productCalls(cwd: string): ProductCall[] {
@@ -101,16 +101,16 @@ export function productDecisionJob(kind: ProductCaller, cwd: string, scenario: P
     if (!Object.keys(questions).some((id) => !id.startsWith('finding-'))) {
       return JSON.stringify(answers);
     }
-    const count = productCalls(cwd).filter((call) => call.kind === 'judge').length;
-    record({ kind: 'judge', prompt: request.prompt });
+    const count = productCalls(cwd).filter((call) => call.kind === 'decision').length;
+    record({ kind: 'decision', prompt: request.prompt });
     const choice = scenario.choices[Math.min(count, scenario.choices.length - 1)];
     // A scenario's 'product_decision' is the noul, not a stop choice: the
-    // judge answers it true and lets the round continue past its ask.
+    // decision answers it true and lets the round continue past its ask.
     return JSON.stringify(choice === 'product_decision'
       ? { ...answers, product_decision: { noul: 0.9 }, stop_reason: { choice: 'continue', confidence: 0.95 } }
       : { ...answers, product_decision: { noul: 0.05 }, stop_reason: { choice, confidence: 0.95 } });
   });
-  const refine = judge(seat(judgeEngine, 'judge-mock'), { cap: scenario.cap, perFinding: scenario.perFinding === true });
+  const refine = decision(seat(judgeEngine, 'decision-mock'), { cap: scenario.cap, perFinding: scenario.perFinding === true });
   const interaction = { id: 'rich-review', responseSchema: {} };
   if (kind === 'agent') return agentJob({ label: name, model: 'writer-mock', prompt: 'Write the original page.', interaction,
     engine: new MockEngine((request) => {
@@ -139,12 +139,12 @@ export function productDecisionJob(kind: ProductCaller, cwd: string, scenario: P
     name: 'product-review',
     nodes: {
       [name]: {
-        refine: buildReview({ judge: refine }),
+        refine: buildReview({ decision: refine }),
         job: agentJob({ label: name, model: 'writer-mock', prompt: 'Write the page.', consumeFeedback: true,
           engine: new MockEngine((request) => writer(request.prompt).summary) }),
       },
       review: { needs: [name], sendsBackTo: [name], desc: scenario.brief ?? 'Choose the audience', job: fnJob('review', async (ctx) => {
-        // A review node reads what the judge skipped from its context.
+        // A review node reads what the decision skipped from its context.
         const result = review(ctx.skippedFindings?.map((skipped) => skipped.finding.evidence).join('\n'));
         if (result.status === 'pass') return { status: 'pass' as const };
         return revisionRequest({ target: name, reason: result.summary, findings: result.findings });
@@ -160,7 +160,7 @@ export function productDecisionJob(kind: ProductCaller, cwd: string, scenario: P
 if (process.argv[2] === '--product-decision-worker') {
   const [kind, directory, runId, cwd, recordTo, resume, wait, encoded] = process.argv.slice(3);
   if (!kind || !directory || !runId || !cwd || !recordTo || !encoded) throw new Error('missing product decision worker input');
-  const callbacks = await createStoredCallbackClient(openStoredRunFixtureStorage('judge-product-decision', directory), runId);
+  const callbacks = await createStoredCallbackClient(openStoredRunFixtureStorage('decision-product-decision', directory), runId);
   let reads = 0;
   const result = await run(productDecisionJob(kind as ProductCaller, cwd, JSON.parse(encoded) as ProductScenario), {
     cwd, recordTo, resume: resume === 'true', onCallback: wait === 'true' ? 'wait' : 'exit',

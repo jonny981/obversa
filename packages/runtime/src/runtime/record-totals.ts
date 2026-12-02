@@ -284,7 +284,7 @@ export class RecordTotals {
    * the only line of a node its graph reuses from saved rounds. A done that
    * records a pause leaves the attempt open, because the person's answer
    * finishes it. A later done for an attempt that already ended, such as a
-   * judge accepting a failed review, changes only its outcome, so it keeps
+   * decision accepting a failed review, changes only its outcome, so it keeps
    * that attempt's calls and time and takes whether a resume skips it from
    * the new outcome.
    */

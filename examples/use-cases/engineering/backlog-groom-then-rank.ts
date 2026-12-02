@@ -4,14 +4,14 @@ import { jev } from '@obversa/engine-jev-api';
 import {
   briefFromFile,
   formatEvent,
-  judge,
+  decision,
   person,
   run,
   stage,
   workflow,
   type TeamSeat,
 } from '@obversa/runtime';
-import { recordedJudge } from '@obversa/runtime/testing';
+import { recordedDecision } from '@obversa/runtime/testing';
 
 interface BacklogGroomEngines {
   readonly claude: (model: string) => TeamSeat;
@@ -21,11 +21,11 @@ interface BacklogGroomEngines {
 const realEngines: BacklogGroomEngines = { claude, codex };
 
 /**
- * The judge that decides whether the stories go round again: Jev over the
- * TypeSafe API when JUDGE=jev, otherwise the answers recorded in judge.json
+ * The decision that decides whether the stories go round again: Jev over the
+ * TypeSafe API when DECISION=jev, otherwise the answers recorded in decision.json
  * beside the brief, one set per round, so the file runs offline.
  */
-const judgeSeat = process.env.JUDGE === 'jev' ? jev() : recordedJudge('judge.json');
+const decisionSeat = process.env.DECISION === 'jev' ? jev() : recordedDecision('decision.json');
 
 /**
  * Backlog grooming, then a person ranks. The raw tickets are whatever the
@@ -36,7 +36,7 @@ const judgeSeat = process.env.JUDGE === 'jev' ? jev() : recordedJudge('judge.jso
  * Then the product owner ranks. Nothing here writes code: the work is
  * deciding what is worth writing.
  */
-function createBacklogGroom(judgeSeat: TeamSeat, engines: BacklogGroomEngines = realEngines) {
+function createBacklogGroom(decisionSeat: TeamSeat, engines: BacklogGroomEngines = realEngines) {
   return workflow('backlog-groom-then-rank', {
     brief: briefFromFile('briefs/backlog.md'),
     options: { timeout: '10m' },
@@ -54,11 +54,11 @@ function createBacklogGroom(judgeSeat: TeamSeat, engines: BacklogGroomEngines = 
         desc: 'Turn every raw ticket in backlog/raw.md into one or more stories, each with its acceptance checks and the ticket it came from.',
         gate: 'Every raw ticket is covered by at least one story and a reviewer from another family has accepted the set.',
         reviewedBy: 'story-review',
-        // The judge. After a round the reviewer did not pass, Jev reads the
+        // The decision. After a round the reviewer did not pass, Jev reads the
         // findings and the rounds so far and says whether another round is
         // worth it, for a finding tagged block too. With no
-        // cap, the rounds end when the judge stops them or the review passes.
-        refine: judge(judgeSeat),
+        // cap, the rounds end when the decision stops them or the review passes.
+        refine: decision(decisionSeat),
       }),
 
       stage('clarify', {
@@ -87,7 +87,7 @@ function createBacklogGroom(judgeSeat: TeamSeat, engines: BacklogGroomEngines = 
 // The run waits for the owner and prints the address of a page to answer
 // on. The wait lives in this process: stop it before the owner answers, and
 // the next run starts again from the first stage.
-const result = await run(createBacklogGroom(judgeSeat), {
+const result = await run(createBacklogGroom(decisionSeat), {
   onCallback: 'wait',
   monitor: true,
   onEvent: (event) => console.log(event.kind === 'monitor' ? `Answer the owner's question on ${event.url}` : formatEvent(event)),

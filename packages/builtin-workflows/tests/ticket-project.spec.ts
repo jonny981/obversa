@@ -1,5 +1,3 @@
-import { digestJson } from '@obversa/api';
-import { withTicketProjectRecord } from '../src/ticket-project-record.js';
 import { execFileSync } from 'node:child_process';
 import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -10,8 +8,8 @@ import { ticketDelivery } from '../src/ticket-delivery.js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { run, type RunOptions, type RunResult } from '@obversa/runtime';
 import {
-  agentCheck, agentJob, commandSucceeds, curate, dag, defineJob, humanGate, judge, loop,
-  prompt, pullRequestJob, questions, reviewPanel, runProject, tickets, type ProjectConfig,
+  agentCheck, agentJob, commandSucceeds, curate, dag, defineJob, humanGate, loop,
+  prompt, pullRequestJob, reviewPanel, runProject, tickets, type ProjectConfig,
 } from '../src/ticket-project.js';
 
 vi.mock('../src/ticket-delivery.js', () => ({ ticketDelivery: vi.fn() }));
@@ -23,8 +21,6 @@ beforeEach(async () => {
   for (const name of ['write','approve','spec','standards','simplify']) {
     await writeFile(join(records, name + '.md'), name + ' {{ticket}}');
   }
-  const question = { type: 'noul', instructions: 'Does this require a revision?', criteria: { true: 'Revise.', false: 'Keep.' }, bar: 0.7 };
-  await writeFile(join(records, 'judge.json'), JSON.stringify({ brief: question, quality: question, cut: question }));
 
 });
 afterEach(async () => {
@@ -39,7 +35,7 @@ const build = loop({
   name: 'build', max: 4,
   body: agentJob({ label: 'implement', engine: 'writer', prompt: prompt('./write.md'), memory: curate() }),
   until: [commandSucceeds('pnpm', ['test'])],
-  review: reviewPanel({ reviewers, judge: judge(questions('./judge.json')) }),
+  review: reviewPanel({ reviewers }),
 });
 const body = dag({
   name: 'ticket', worktree: { from: 'main' },
@@ -57,7 +53,7 @@ const seat = (modelFamily: string) => ({ identity: { modelFamily } }) as Project
 function config() {
   return {
     engines: { writer: seat('writer'), reader: seat('reader'), decision: seat('decision') },
-    judge: 'decision', records,
+    records,
     curate: { recall: vi.fn() },
     tracker: { ready: vi.fn<ProjectConfig['tracker']['ready']>(async () => []), markDelivered: vi.fn() },
     host: {
@@ -216,7 +212,6 @@ it('records the declared actor and loop labels and asks the named human gate abo
   for (const label of ['spec', 'standards', 'simplify']) await writeFile(join(records, label + '.md'), label);
   await writeFile(join(records, 'write.md'), 'Act on {{projectRules}} and {{openItems}}.');
   await writeFile(join(records, 'approve.md'), 'Ship {{tree}} to {{destination}}? {{report}}');
-  await writeFile(join(records, 'judge.json'), JSON.stringify(Object.fromEntries(['brief', 'quality', 'cut'].map((check, i) => [check, { type: 'noul', instructions: check + '?', criteria: { true: 'Fix', false: 'Keep' }, bar: [0.5, 0.7, 0.9][i] }]))));
   const writer = scriptedEngine('writer', [async req => { await writeFile(join(req.cwd!, 'report'), 'ready'); return 'Written'; }]);
   const reader = scriptedEngine('reader', [req => JSON.stringify(req.prompt === 'simplify'
     ? { findings: [], highConfidenceLines: 0, wins: [], defer: [], keep: ['Keep the report.'] } : { findings: [] })]);
@@ -265,8 +260,8 @@ it('validates the copied declaration and calls operator bindings without claimin
   const { default: workflow } = await import('../assets/ticket/workflow.ts');
   const connected = config();
   const settings = {
-    engines: { claude: { adapter: 'A', model: 'writer' }, codex: { adapter: 'B', model: 'reviewer' } },
-    workerTimeoutMs: 1000, tokenBudget: 1000, records, worktrees: records, bindings: vi.fn(() => ({ ...connected, engines: { A: vi.fn(), B: vi.fn() } })),
+    engines: { claude: { adapter: 'A', model: 'writer' }, codex: { adapter: 'B', model: 'reviewer' }, jev: { adapter: 'jev-api', model: 'jev-1.14.0' } },
+    workerTimeoutMs: 1000, tokenBudget: 1000, records, worktrees: records, bindings: vi.fn(() => ({ ...connected, engines: { A: vi.fn(), B: vi.fn(), 'jev-api': vi.fn() } })),
     projectRules: 'Preserve the public API.', openItems: 'None.',
   };
   await expect(validateProject(workflowUrl, settings, workflow)).rejects.toThrow(/PROJECT-ID[\s\S]*acceptance.cjs/);
@@ -306,40 +301,6 @@ it('validates the copied declaration and calls operator bindings without claimin
   expect(settings.bindings).toHaveBeenCalled();
 });
 
-it('runs a copied questions declaration with neither the old question file nor a decision seat', async () => {
-  const settings = config();
-  await rm(join(records, 'judge.json'));
-  settings.tracker.ready.mockResolvedValue([{ id: 'T', brief: 'Write a report' }]);
-  vi.mocked(run).mockResolvedValue({ outcome: { status: 'pass' } } as RunResult);
-  const { writer, reader } = settings.engines;
-  await runDeclaration(declaration, { ...settings, engines: { writer, reader }, judge: undefined });
-  expect(vi.mocked(ticketDelivery).mock.calls[0]![0].loop.judge).toBeUndefined();
-});
-
-it('restores the seat identity only for a ticket saved before code routing', async () => {
-  const settings = config();
-  const url = pathToFileURL(join(records, 'workflow.ts'));
-  const query = { project: 'demo', state: 'ready' };
-  const destination = settings.host.target.destination;
-  const key = JSON.stringify(['', query, 'main', destination]);
-  const { reader, writer, decision } = settings.engines;
-  const oldDigest = digestJson(JSON.parse(JSON.stringify({
-    declaration, url: url.href, destination, judge: settings.judge,
-    seats: [writer, reader, reader, reader, decision].map(seat => seat.identity),
-  })));
-  await withTicketProjectRecord(records, key, async record => {
-    await record.start({ id: 'OLD', brief: 'Resume existing work', declaration: oldDigest });
-  });
-  vi.mocked(run).mockResolvedValue({ outcome: { status: 'pass' } } as RunResult);
-  settings.tracker.ready.mockResolvedValue([{ id: 'NEW', brief: 'New work' }]);
-  const legacy = vi.fn(async () => decision);
-  await runProject(url, { ...settings, engines: { reader, writer } }, declaration, legacy);
-  expect(legacy).toHaveBeenCalledTimes(1);
-  expect(vi.mocked(ticketDelivery).mock.calls.map(([config]) => [config.ticket, config.loop.judge])).toEqual([
-    ['OLD', decision], ['NEW', undefined],
-  ]);
-});
-
 it('checks the bound verifier family against every reviewer before opening intake', async () => {
   const verify = agentCheck({ engine: 'verifier', prompt: prompt('./verify.md') });
   const review = { ...build.review, verify };
@@ -373,7 +334,6 @@ it('checks the synthesis prompt and requires a verifier before polling tickets',
   await writeFile(join(records, 'synthesis.md'), '{{brief}} {{findings}}');
   fixture.tracker.ready.mockResolvedValue([{ id: 'T', brief: 'A ticket' }]);
   vi.mocked(run).mockResolvedValue({ outcome: { status: 'pass' } } as RunResult);
-  await runDeclaration(project({ ...build.review, synthesise, verify }), { ...fixture, sameChange: 'removed' });
+  await runDeclaration(project({ ...build.review, synthesise, verify }), fixture);
   expect(vi.mocked(ticketDelivery).mock.calls[0]?.[0].loop).toMatchObject({ synthesise: { seat: fixture.engines.writer, prompt: './synthesis.md' } });
-  expect(vi.mocked(ticketDelivery).mock.calls[0]?.[0].loop).not.toHaveProperty('sameChange');
 });

@@ -582,7 +582,7 @@ describe('featureDelivery', () => {
     expect(review).not.toContain('FLAKY OUTPUT');
   });
 
-  it('never lets the judge pass a tree whose checks failed', async () => {
+  it('never lets the decision pass a tree whose checks failed', async () => {
     const { cwd } = repo();
     let builds = 0;
     const builder = engine('builder', () => {
@@ -590,10 +590,10 @@ describe('featureDelivery', () => {
       writeFileSync(join(cwd, 'a.mjs'), `export const a = ${builds + 1};\n`);
       return REPORT;
     });
-    const judgeEngine = engine('judge', () => JSON.stringify({ product_decision: { noul: 0.05 }, stop_reason: { choice: 'holds', confidence: 0.95 } }));
+    const judgeEngine = engine('decision', () => JSON.stringify({ product_decision: { noul: 0.05 }, stop_reason: { choice: 'holds', confidence: 0.95 } }));
     const { outcome } = await run(featureDelivery(config(cwd, builder, engine('reviewer', () => PASS()), {
       checks: [[process.execPath, '-e', 'process.exit(1)']],
-      judge: seatOf(judgeEngine, 'judge'),
+      decision: seatOf(judgeEngine, 'decision'),
       cap: 2,
     })), { cwd });
 

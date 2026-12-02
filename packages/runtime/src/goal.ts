@@ -75,7 +75,7 @@ function requirementsOf(text: string): GoalRequirement[] | undefined {
  * Ask `seat`, read-only, whether the work meets every requirement in
  * `source`, and record its verdicts as a `goal:check` event for `round`.
  * Every requirement met passes. Any unmet one is a revision to `target`
- * with each unmet requirement and its evidence as a finding, which no judge
+ * with each unmet requirement and its evidence as a finding, which no decision
  * decides. A reply that is not a readable list is asked for once more, then
  * pauses the run.
  */
@@ -114,7 +114,7 @@ export function goalCheckJob(
     }
     ctx.emit({ kind: 'goal:check', ts: Date.now(), path: [...ctx.path], label, round: round(ctx), requirements });
     const unmet = requirements.filter((requirement) => requirement.verdict === 'unmet');
-    // The target rides with the verdicts, so a judge of that target reads them.
+    // The target rides with the verdicts, so a decision of that target reads them.
     const data = { requirements, ...(target !== undefined ? { target } : {}) };
     if (!unmet.length) {
       return { status: 'pass', summary: `every requirement is met (${requirements.length})`, data };
@@ -124,7 +124,7 @@ export function goalCheckJob(
       reason: `${unmet.length} of ${requirements.length} requirements are not met`,
       findings: unmet.map(({ requirement, evidence }) => ({ severity: 'block', evidence: `${requirement}: ${evidence}` })),
     }, { data });
-    return { ...outcome, revision: { ...outcome.revision!, skipJudge: true } };
+    return { ...outcome, revision: { ...outcome.revision!, skipDecision: true } };
   };
   // The check's declared inputs stand in for its source in every identity
   // that digests it: the closure's `toString()` is the same whatever the
@@ -136,7 +136,7 @@ export function goalCheckJob(
  * A goal check as one `dag()` node: put it between the build and the review
  * nodes. It passes when every requirement in `text` is met, and otherwise
  * sends the unmet ones, with evidence, back to `target` as a revision. A
- * judge on `target`'s `review()` does not decide them.
+ * decision on `target`'s `review()` does not decide them.
  */
 export function goalCheck(seat: TeamSeat, opts: { readonly target: string; readonly text: string }): Job {
   return goalCheckJob('goal-check', seat, { text: opts.text }, opts.target, (ctx) => ctx.graph?.attempt ?? 1);

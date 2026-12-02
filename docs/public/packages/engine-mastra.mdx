@@ -71,12 +71,12 @@ const agent = new Agent({
 
 `mastra(agent)` makes it a seat, the way `claude('claude-sonnet-4-5')` makes
 a Claude seat. Give the seat a role in a `workflow()`. Here the Mastra agent
-writes, Codex reviews, and a judge decides whether another round runs:
+writes, Codex reviews, and a decision step determines whether another round runs:
 
 ```ts examples/engine-mastra.ts (excerpt)
 const writer = mastra(agent);
 const reader = codex('gpt-5.6-luna');
-const judgeSeat = recordedJudge('judge.json');
+const decisionSeat = recordedDecision('decision.json');
 
 const brief = briefFromFile('briefs/page.md');
 const file = brief.files?.[0];
@@ -90,9 +90,9 @@ const team = workflow('mastra-writer', {
       agent: 'write',
       writes: file,
       reviewedBy: 'read',
-      refine: judge(judgeSeat),
+      refine: decision(decisionSeat),
       desc: 'Rewrite the page so a person reads it once and knows what to do. On a later round, change only the sentences the findings name.',
-      gate: 'The reader finds nothing that fails, or the judge says the page holds for this use case.',
+      gate: 'The reader finds nothing that fails, or the decision says the page holds for this use case.',
     }),
   ],
 });
@@ -161,19 +161,19 @@ before the run, and `mastra()` throws. Name the model yourself:
 ## What the run did
 
 Run offline, with the agent's model replaying its turns from `writer.json`,
-a stand-in for the Codex command line tool, and the judge's answers
-replayed from `judge.json`, the example printed:
+a stand-in for the Codex command line tool, and the decision's answers
+replayed from `decision.json`, the example printed:
 
 ```json Output
 {
   "status": "pass",
-  "stop": "the judge chose holds"
+  "stop": "the decision chose holds"
 }
 ```
 
 Two rounds. In each, the Mastra agent called its own `saveFile` tool, then
 replied. The first reader pass found two blocks, so the page went back to
-the agent. The second found one `nice-to-have`, and the judge scored it
+the agent. The second found one `nice-to-have`, and the decision scored it
 minor. The record holds both runs of the agent with the usage Mastra
 reported for each.
 
@@ -188,6 +188,6 @@ reported for each.
 ## Next steps
 
 - [Runtime](/packages/runtime#declare-a-team): the roles a seat fills.
-- [Know when to stop](/patterns/judge-stops-the-loop): the
+- [Know when to stop](/patterns/decision-stops-the-loop): the
   stopping rule this example uses.
 - [API](/packages/api): the engine contract the plugin implements.

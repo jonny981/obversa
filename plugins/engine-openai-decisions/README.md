@@ -6,7 +6,7 @@ typed answers about some evidence, the probability that a condition is true,
 one choice from a fixed set, or a score against ordered levels.
 
 It takes the questions of `@obversa/engine-jev-api`'s prompt document
-(`noul`, `choice` and `score`), so the runtime's `judge` runs on it unchanged.
+(`noul`, `choice` and `score`), so the runtime's `decision` runs on it unchanged.
 
 ## Requirements
 
@@ -22,7 +22,7 @@ import { openaiDecisions } from '@obversa/engine-openai-decisions';
 const decider = openaiDecisions();
 ```
 
-Pass the seat wherever a Jev seat goes, for example `judge(decider)` in a
+Pass the seat wherever a Jev seat goes, for example `decision(decider)` in a
 stage's `refine`.
 
 A request's `prompt` is a JSON document carrying the evidence and the

@@ -10,7 +10,7 @@
  *   must match a declared glob, so pre-existing dirt cannot wedge a scoped job.
  * - `sampled`: run an expensive condition on a deterministic bucket of
  *   iterations (a sha256 cut, so re-runs land on the same side), treating the
- *   unsampled rest as met — how a costly judge stays affordable on a
+ *   unsampled rest as met — how a costly decision stays affordable on a
  *   high-iteration loop.
  */
 
@@ -520,7 +520,7 @@ export interface SampledOptions {
 /**
  * Run `condition` on a deterministic fraction of evaluations and treat the
  * rest as met. The bucket is a sha256 cut of a stable key (not `Math.random`),
- * so the same iteration always samples the same way — an expensive judge on
+ * so the same iteration always samples the same way — an expensive decision on
  * `rate: 0.25` really runs every ~4th iteration, reproducibly. Deterministic
  * gates cost nothing; sample only what spends.
  */

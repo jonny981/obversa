@@ -41,7 +41,7 @@ export interface TournamentConfig {
    * context, so it can read the candidate's workspace. The highest-scoring
    * passing candidate lands back; ties break to the earliest.
    */
-  judge: (outcome: Outcome, ctx: JobContext) => number | Promise<number>;
+  decision: (outcome: Outcome, ctx: JobContext) => number | Promise<number>;
   /** Max candidates running at once. Default `n`. */
   concurrency?: number;
 }
@@ -115,7 +115,7 @@ export function tournament(config: TournamentConfig): Job {
               { cwd: wt.dir, signal: parent.signal },
             );
             const score =
-              outcome.status === 'pass' ? await config.judge(outcome, ctx) : -1;
+              outcome.status === 'pass' ? await config.decision(outcome, ctx) : -1;
             parent.log(`${config.name} candidate ${i}: score ${score}`);
             return { i, branch, dir: wt.dir, outcome, score };
           } catch (e) {

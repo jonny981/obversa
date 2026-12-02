@@ -1,5 +1,5 @@
 /**
- * The judge gates every action on the answer's confidence: a finding goes
+ * The decision gates every action on the answer's confidence: a finding goes
  * back to the builder at or above the send-back bar for its level, a stop
  * that would end the run only at or above the stop bar, and a round answer
  * under the hand-off bar — or `none_applies` — goes to a person. A finding
@@ -15,10 +15,10 @@ import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { judge, run, stage, workflow } from '../src/api.ts';
-import type { AgentRequest, FeedbackFinding, InteractionBinding, JudgeAnswer, JudgeQuestions, LoopEvent, TeamSeat } from '../src/api.ts';
+import { decision, run, stage, workflow } from '../src/api.ts';
+import type { AgentRequest, FeedbackFinding, InteractionBinding, DecisionAnswer, DecisionQuestions, LoopEvent, TeamSeat } from '../src/api.ts';
 import {
-  JUDGE_CONFIDENCE,
+  DECISION_CONFIDENCE,
   findingId,
   findingQuestions,
   judgeDecision,
@@ -40,12 +40,12 @@ afterEach(() => {
 });
 
 function workDir(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'judge-confidence-'));
+  const dir = mkdtempSync(join(tmpdir(), 'decision-confidence-'));
   dirs.push(dir);
   return dir;
 }
 
-function seat(engine: MockEngine, model = 'judge-mock', tools: readonly string[] = []): TeamSeat {
+function seat(engine: MockEngine, model = 'decision-mock', tools: readonly string[] = []): TeamSeat {
   return { engine, identity: { adapter: 'mock', provider: 'mock', modelFamily: model, model, tools } };
 }
 
@@ -53,7 +53,7 @@ const FINDING: FeedbackFinding = { severity: 'should-fix', evidence: 'the page n
 const TASTE: FeedbackFinding = { severity: 'nice-to-have', evidence: 'taste: prefer a warmer tone' };
 
 /** A confident stop answer, so only the answer under test routes. */
-const CONFIDENT_ROUND: Record<string, JudgeAnswer> = {
+const CONFIDENT_ROUND: Record<string, DecisionAnswer> = {
   product_decision: { noul: 0.05 },
   stop_reason: { choice: 'continue', confidence: 0.95 },
 };
@@ -77,35 +77,35 @@ describe('the default question set', () => {
 
 describe('the per-finding confidence gate', () => {
   const questions = findingQuestions([FINDING]);
-  const call = (answer: JudgeAnswer) =>
+  const call = (answer: DecisionAnswer) =>
     judgeDecision({ ...CONFIDENT_ROUND, 'finding-1': answer }, ['finding-1'], questions, { findings: [FINDING], round: 2 });
 
   it('sends back a finding scored impactful at or over the send-back bar', () => {
-    const decision = call({ score: 2, confidence: JUDGE_CONFIDENCE.sendBack, reason: 'a reader misses the audience' });
+    const decision = call({ score: 2, confidence: DECISION_CONFIDENCE.sendBack, reason: 'a reader misses the audience' });
     expect(decision.again).toBe(true);
     expect(decision.findings).toEqual([
-      { id: 'finding-1', decision: 'act', level: 'impactful', confidence: JUDGE_CONFIDENCE.sendBack, reason: 'a reader misses the audience' },
+      { id: 'finding-1', decision: 'act', level: 'impactful', confidence: DECISION_CONFIDENCE.sendBack, reason: 'a reader misses the audience' },
     ]);
   });
 
   it('holds a finding scored impactful under the send-back bar: `minorFindings`, not the builder', () => {
-    const decision = call({ score: 2, confidence: JUDGE_CONFIDENCE.sendBack - 0.01, reason: 'a reader misses the audience' });
+    const decision = call({ score: 2, confidence: DECISION_CONFIDENCE.sendBack - 0.01, reason: 'a reader misses the audience' });
     expect(decision.again).toBe(false);
     expect(decision.findings).toEqual([
-      { id: 'finding-1', decision: 'hold', level: 'impactful', confidence: JUDGE_CONFIDENCE.sendBack - 0.01, reason: 'a reader misses the audience' },
+      { id: 'finding-1', decision: 'hold', level: 'impactful', confidence: DECISION_CONFIDENCE.sendBack - 0.01, reason: 'a reader misses the audience' },
     ]);
     expect(decision.minorFindings).toEqual([
-      expect.objectContaining({ evidence: FINDING.evidence, judgeLevel: 'impactful', judgeConfidence: JUDGE_CONFIDENCE.sendBack - 0.01 }),
+      expect.objectContaining({ evidence: FINDING.evidence, decisionLevel: 'impactful', decisionConfidence: DECISION_CONFIDENCE.sendBack - 0.01 }),
     ]);
   });
 
   it('sends back a finding scored blocking over the lower blocking bar', () => {
-    const decision = call({ score: 3, confidence: JUDGE_CONFIDENCE.sendBackBlocking, reason: 'data loss' });
+    const decision = call({ score: 3, confidence: DECISION_CONFIDENCE.sendBackBlocking, reason: 'data loss' });
     expect(decision.again).toBe(true);
     expect(decision.findings?.[0]).toMatchObject({ decision: 'act', level: 'blocking' });
   });
 
-  it('never sends back a finding scored cosmetic or minor, however sure the judge is', () => {
+  it('never sends back a finding scored cosmetic or minor, however sure the decision is', () => {
     for (const score of [0, 1]) {
       const decision = call({ score, confidence: 0.99, reason: 'a nicety' });
       expect(decision.again).toBe(false);
@@ -120,23 +120,23 @@ describe('the per-finding confidence gate', () => {
     expect(decision).toMatchObject({ again: false, stop: 'ship' });
     expect(decision.findings?.[0]).toMatchObject({ decision: 'hold', level: 'blocking', confidence: 0 });
     expect(decision.minorFindings).toEqual([
-      expect.objectContaining({ evidence: FINDING.evidence, judgeLevel: 'blocking', judgeConfidence: 0 }),
+      expect.objectContaining({ evidence: FINDING.evidence, decisionLevel: 'blocking', decisionConfidence: 0 }),
     ]);
   });
 
   it('holds a blocking score under the hand-off bar: an unsure blocker is still a blocker a person reads', () => {
-    const decision = call({ score: 3, confidence: JUDGE_CONFIDENCE.handOff - 0.01, reason: 'data loss' });
+    const decision = call({ score: 3, confidence: DECISION_CONFIDENCE.handOff - 0.01, reason: 'data loss' });
     expect(decision).toMatchObject({ again: false, stop: 'ship' });
     expect(decision.findings?.[0]).toMatchObject({ decision: 'hold', level: 'blocking' });
     expect(decision.minorFindings).toEqual([
-      expect.objectContaining({ evidence: FINDING.evidence, judgeLevel: 'blocking', judgeConfidence: JUDGE_CONFIDENCE.handOff - 0.01, judgeReason: 'data loss' }),
+      expect.objectContaining({ evidence: FINDING.evidence, decisionLevel: 'blocking', decisionConfidence: DECISION_CONFIDENCE.handOff - 0.01, decisionReason: 'data loss' }),
     ]);
   });
 
-  it('sends an unsure finding back with the finding the judge acts on, its level and confidence still on it', () => {
+  it('sends an unsure finding back with the finding the decision acts on, its level and confidence still on it', () => {
     const mixed = judgeDecision({
       ...CONFIDENT_ROUND,
-      'finding-1': { score: 3, confidence: JUDGE_CONFIDENCE.handOff - 0.01, reason: 'data loss' },
+      'finding-1': { score: 3, confidence: DECISION_CONFIDENCE.handOff - 0.01, reason: 'data loss' },
       'finding-2': { score: 2, confidence: 0.95, reason: 'a reader misses the audience' },
     }, ['finding-1', 'finding-2'], findingQuestions([FINDING, TASTE]), { findings: [FINDING, TASTE], round: 2 });
     expect(mixed).toMatchObject({ again: true, rule: 'findings: 2 act, 0 held' });
@@ -144,32 +144,32 @@ describe('the per-finding confidence gate', () => {
     // Both reach the builder; the unsure call carries its level and
     // confidence to say it went back unsure.
     expect(split.acted).toMatchObject([
-      { evidence: FINDING.evidence, id: 'finding-1', judgeReason: 'data loss', judgeLevel: 'blocking', judgeConfidence: JUDGE_CONFIDENCE.handOff - 0.01 },
-      { evidence: TASTE.evidence, id: 'finding-2', judgeReason: 'a reader misses the audience' },
+      { evidence: FINDING.evidence, id: 'finding-1', decisionReason: 'data loss', decisionLevel: 'blocking', decisionConfidence: DECISION_CONFIDENCE.handOff - 0.01 },
+      { evidence: TASTE.evidence, id: 'finding-2', decisionReason: 'a reader misses the audience' },
     ]);
-    expect(split.acted[1]).not.toHaveProperty('judgeLevel');
+    expect(split.acted[1]).not.toHaveProperty('decisionLevel');
     expect(split.skipped).toEqual([]);
   });
 
   it('still reads a pending call a saved question can hold: the person\'s act sends it back, their hold settles it', () => {
-    // Saved checkpoints and `refine:judge` events written before unsure
+    // Saved checkpoints and `refine:decision` events written before unsure
     // calls routed with the round can still hold `pending`; a person's call
     // settles each one the same way it always did.
-    const pending: FindingDecision = { id: 'finding-1', decision: 'pending', level: 'blocking', confidence: JUDGE_CONFIDENCE.handOff - 0.01, reason: 'data loss' };
+    const pending: FindingDecision = { id: 'finding-1', decision: 'pending', level: 'blocking', confidence: DECISION_CONFIDENCE.handOff - 0.01, reason: 'data loss' };
     const routed = judgedFindings([FINDING], { findings: [{ ...pending, decision: 'act' }] }, [], 2);
     expect(routed.acted).toMatchObject([
-      { evidence: FINDING.evidence, id: 'finding-1', judgeLevel: 'blocking', judgeConfidence: JUDGE_CONFIDENCE.handOff - 0.01 },
+      { evidence: FINDING.evidence, id: 'finding-1', decisionLevel: 'blocking', decisionConfidence: DECISION_CONFIDENCE.handOff - 0.01 },
     ]);
     expect(routed.skipped).toEqual([]);
     const held = judgedFindings([FINDING], { findings: [{ ...pending, decision: 'hold' }] }, [], 2);
     expect(held.acted).toEqual([]);
-    expect(held.skipped).toMatchObject([{ finding: FINDING, level: 'blocking', confidence: JUDGE_CONFIDENCE.handOff - 0.01 }]);
+    expect(held.skipped).toMatchObject([{ finding: FINDING, level: 'blocking', confidence: DECISION_CONFIDENCE.handOff - 0.01 }]);
   });
 
   it('hands a continue under the stop bar to a person when no finding goes back', () => {
     const decision = judgeDecision({
       ...CONFIDENT_ROUND,
-      stop_reason: { choice: 'continue', confidence: JUDGE_CONFIDENCE.stop - 0.01 },
+      stop_reason: { choice: 'continue', confidence: DECISION_CONFIDENCE.stop - 0.01 },
       'finding-1': { score: 0, confidence: 0.95 },
     }, ['finding-1'], questions, { findings: [FINDING], round: 2 });
     expect(decision).toMatchObject({ again: false, stop: 'person', rule: 'findings: 0 act, 1 held' });
@@ -189,13 +189,13 @@ describe('the stop answer\'s confidence gate', () => {
   });
 
   it('hands a stop answer under the hand-off bar to a person', () => {
-    const decision = judgeDecision({ ...CONFIDENT_ROUND, stop_reason: { choice: 'holds', confidence: JUDGE_CONFIDENCE.handOff - 0.01 } });
+    const decision = judgeDecision({ ...CONFIDENT_ROUND, stop_reason: { choice: 'holds', confidence: DECISION_CONFIDENCE.handOff - 0.01 } });
     expect(decision).toMatchObject({ again: false, stop: 'person' });
     expect(decision.ask).toBeTruthy();
   });
 
   it('hands a stop answer under the stop bar but over the hand-off bar to a person', () => {
-    const decision = judgeDecision({ ...CONFIDENT_ROUND, stop_reason: { choice: 'not_converging', confidence: JUDGE_CONFIDENCE.stop - 0.01 } });
+    const decision = judgeDecision({ ...CONFIDENT_ROUND, stop_reason: { choice: 'not_converging', confidence: DECISION_CONFIDENCE.stop - 0.01 } });
     expect(decision).toMatchObject({ again: false, stop: 'person' });
   });
 
@@ -221,17 +221,17 @@ describe('the stop answer\'s confidence gate', () => {
 });
 
 describe('the product_decision question', () => {
-  it('asks a person when the judge is sure one is needed', () => {
+  it('asks a person when the decision is sure one is needed', () => {
     expect(judgeDecision({ product_decision: { noul: 0.9 }, stop_reason: { choice: 'holds', confidence: 0.95 } }))
       .toMatchObject({ again: false, stop: 'product_decision' });
   });
 
-  it('asks a person when the judge cannot say either way', () => {
+  it('asks a person when the decision cannot say either way', () => {
     expect(judgeDecision({ product_decision: { noul: 0.5 }, stop_reason: { choice: 'holds', confidence: 0.95 } }))
       .toMatchObject({ again: false, stop: 'product_decision' });
   });
 
-  it('leaves the route to the stop answer when the judge is sure none is needed', () => {
+  it('leaves the route to the stop answer when the decision is sure none is needed', () => {
     expect(judgeDecision({ product_decision: { noul: 0.05 }, stop_reason: { choice: 'holds', confidence: 0.95 } }))
       .toMatchObject({ stop: 'ship' });
   });
@@ -261,7 +261,7 @@ describe('repeats and counts the code computes', () => {
   });
 });
 
-describe('the packet the judge reads', () => {
+describe('the packet the decision reads', () => {
   it('keeps a short-word requirement the finding breaks: recall over precision', async () => {
     const state = judgeState({
       work: { brief: 'Do not log keys.\nKeep the page short.' },
@@ -392,11 +392,11 @@ describe('the packet the judge reads', () => {
       latestFindings: [FINDING],
       skipped: [],
       rounds: [
-        { round: 1, findings: [FINDING, TASTE], counts: { block: 0, 'should-fix': 1, 'nice-to-have': 1, approve: 0 }, judged: { reason: 'the judge acts on 1 of 2 findings', findings: [
+        { round: 1, findings: [FINDING, TASTE], counts: { block: 0, 'should-fix': 1, 'nice-to-have': 1, approve: 0 }, assessment: { reason: 'the decision acts on 1 of 2 findings', findings: [
           { id: 'finding-1', decision: 'act', level: 'impactful', confidence: 0.9, reason: 'real' },
           { id: 'finding-2', decision: 'hold', level: 'cosmetic', confidence: 0.9, reason: 'taste' },
         ] } },
-        { round: 2, findings: [FINDING], counts: { block: 0, 'should-fix': 1, 'nice-to-have': 0, approve: 0 }, judged: { reason: 'the judge acts on 1 of 1 findings', findings: [
+        { round: 2, findings: [FINDING], counts: { block: 0, 'should-fix': 1, 'nice-to-have': 0, approve: 0 }, assessment: { reason: 'the decision acts on 1 of 1 findings', findings: [
           { id: 'finding-1', decision: 'act', level: 'impactful', confidence: 0.9, reason: 'real' },
         ] } },
       ],
@@ -427,7 +427,7 @@ describe('a run under the gate', () => {
     readonly judgeReply: (prompt: string) => Record<string, unknown>;
     readonly interaction?: InteractionBinding;
   }) {
-    const calls: { writer: string[]; judge: string[]; reviewer: number } = { writer: [], judge: [], reviewer: 0 };
+    const calls: { writer: string[]; decision: string[]; reviewer: number } = { writer: [], decision: [], reviewer: 0 };
     const writer = new MockEngine((req: AgentRequest) => {
       calls.writer.push(req.prompt);
       writeFileSync(join(req.cwd!, 'page.md'), `draft ${calls.writer.length}`);
@@ -438,7 +438,7 @@ describe('a run under the gate', () => {
       return JSON.stringify(opts.reviewerReplies[Math.min(calls.reviewer++, opts.reviewerReplies.length - 1)]);
     });
     const judgeEngine = new MockEngine((req: AgentRequest) => {
-      calls.judge.push(req.prompt);
+      calls.decision.push(req.prompt);
       return JSON.stringify(opts.judgeReply(req.prompt));
     });
     const job = workflow('confidence', {
@@ -446,7 +446,7 @@ describe('a run under the gate', () => {
       roles: { writer: seat(writer, 'writer-mock', ['Write']), reviewer: [seat(reviewer, 'reviewer-mock', ['Read'])] },
       stages: [stage('write', {
         agent: 'writer', writes: 'page.md', reviewedBy: 'reviewer',
-        refine: judge(seat(judgeEngine), opts.interaction === undefined ? {} : { interaction: opts.interaction }),
+        refine: decision(seat(judgeEngine), opts.interaction === undefined ? {} : { interaction: opts.interaction }),
       })],
     });
     return { job, calls };
@@ -455,7 +455,7 @@ describe('a run under the gate', () => {
   /** Answer every asked question; `over` sets the answers under test. */
   function answering(over: Record<string, unknown>) {
     return (prompt: string) => {
-      const { questions } = JSON.parse(prompt) as { questions: JudgeQuestions };
+      const { questions } = JSON.parse(prompt) as { questions: DecisionQuestions };
       const answers: Record<string, unknown> = { ...CONFIDENT_ROUND, ...over };
       for (const [key, question] of Object.entries(questions)) {
         if (key in answers || !key.startsWith('finding-')) continue;
@@ -472,7 +472,7 @@ describe('a run under the gate', () => {
         { status: 'pass', summary: 'fine' },
       ],
       judgeReply: (prompt) => {
-        const { questions } = JSON.parse(prompt) as { questions: JudgeQuestions };
+        const { questions } = JSON.parse(prompt) as { questions: DecisionQuestions };
         const answers: Record<string, unknown> = { ...CONFIDENT_ROUND };
         for (const key of Object.keys(questions)) {
           if (!key.startsWith('finding-')) continue;
@@ -487,9 +487,9 @@ describe('a run under the gate', () => {
     expect(result.outcome.status).toBe('pass');
     // Round 1 is two asks: every finding's score first, then the round
     // questions carrying what those answers decided.
-    const first = JSON.parse(calls.judge[0]!) as { questions: Record<string, unknown> };
+    const first = JSON.parse(calls.decision[0]!) as { questions: Record<string, unknown> };
     expect(Object.keys(first.questions)).toEqual(['finding-1', 'finding-2']);
-    const second = JSON.parse(calls.judge[1]!) as {
+    const second = JSON.parse(calls.decision[1]!) as {
       questions: Record<string, unknown>;
       state: { when: Record<string, unknown> };
     };
@@ -504,7 +504,7 @@ describe('a run under the gate', () => {
         { status: 'pass', summary: 'fine' },
       ],
       judgeReply: (prompt) => {
-        const { questions } = JSON.parse(prompt) as { questions: JudgeQuestions };
+        const { questions } = JSON.parse(prompt) as { questions: DecisionQuestions };
         // The findings call scores finding-1 impactful; the round call
         // carries a cosmetic answer for it that nobody asked for.
         return 'finding-1' in questions
@@ -516,7 +516,7 @@ describe('a run under the gate', () => {
     const result = await run(job, { cwd: workDir(), onEvent: (event) => events.push(event) });
     expect(result.outcome.status).toBe('pass');
     expect(calls.writer).toHaveLength(2);
-    const judgedEvent = events.find((e): e is Extract<LoopEvent, { kind: 'refine:judge' }> => e.kind === 'refine:judge');
+    const judgedEvent = events.find((e): e is Extract<LoopEvent, { kind: 'refine:decision' }> => e.kind === 'refine:decision');
     expect(judgedEvent?.findings).toEqual([
       { id: 'finding-1', decision: 'act', level: 'impactful', confidence: 0.95, reason: 'a reader misses the audience' },
     ]);
@@ -531,13 +531,13 @@ describe('a run under the gate', () => {
     const result = await run(job, { cwd: workDir(), onEvent: (event) => events.push(event) });
     expect(result.outcome.status).toBe('pass');
     expect(calls.writer).toHaveLength(1);
-    const judgedEvent = events.find((e): e is Extract<LoopEvent, { kind: 'refine:judge' }> => e.kind === 'refine:judge');
+    const judgedEvent = events.find((e): e is Extract<LoopEvent, { kind: 'refine:decision' }> => e.kind === 'refine:decision');
     expect(judgedEvent?.findings).toEqual([
       { id: 'finding-1', decision: 'hold', level: 'cosmetic', confidence: 0.95, reason: 'a nicety' },
     ]);
     const data = result.outcome.data as Record<string, { minorFindings?: unknown[] }>;
     expect(data.write?.minorFindings).toEqual([
-      expect.objectContaining({ evidence: TASTE.evidence, judgeLevel: 'cosmetic', judgeConfidence: 0.95 }),
+      expect.objectContaining({ evidence: TASTE.evidence, decisionLevel: 'cosmetic', decisionConfidence: 0.95 }),
     ]);
   });
 
@@ -545,7 +545,7 @@ describe('a run under the gate', () => {
     const { job, calls } = judged({
       reviewerReplies: [{ status: 'revise', summary: 'one finding', findings: [FINDING] }],
       judgeReply: answering({
-        'finding-1': { score: 2, confidence: JUDGE_CONFIDENCE.sendBack - 0.01, reason: 'a reader misses the audience' },
+        'finding-1': { score: 2, confidence: DECISION_CONFIDENCE.sendBack - 0.01, reason: 'a reader misses the audience' },
       }),
     });
     const result = await run(job, { cwd: workDir(), onEvent: () => {} });
@@ -579,21 +579,21 @@ describe('a run under the gate', () => {
   it('pauses the run for a person on a continue under the stop bar with nothing to send back', async () => {
     const { job, calls } = judged({
       reviewerReplies: [{ status: 'revise', summary: 'one finding', findings: [FINDING] }],
-      judgeReply: answering({ stop_reason: { choice: 'continue', confidence: JUDGE_CONFIDENCE.stop - 0.01 } }),
+      judgeReply: answering({ stop_reason: { choice: 'continue', confidence: DECISION_CONFIDENCE.stop - 0.01 } }),
     });
     const result = await run(job, { cwd: workDir(), onEvent: () => {} });
     expect(result.outcome.status).toBe('paused');
     expect(calls.writer).toHaveLength(1);
   });
 
-  it('sends an unsure finding back with the finding the judge acts on: both reach the builder, and no person is asked', async () => {
+  it('sends an unsure finding back with the finding the decision acts on: both reach the builder, and no person is asked', async () => {
     const { job, calls } = judged({
       reviewerReplies: [
         { status: 'revise', summary: 'two findings', findings: [FINDING, TASTE] },
         { status: 'pass', summary: 'fine' },
       ],
       judgeReply: (prompt) => {
-        const { questions } = JSON.parse(prompt) as { questions: JudgeQuestions };
+        const { questions } = JSON.parse(prompt) as { questions: DecisionQuestions };
         const answers: Record<string, unknown> = { ...CONFIDENT_ROUND };
         for (const key of Object.keys(questions)) {
           if (!key.startsWith('finding-')) continue;
@@ -601,7 +601,7 @@ describe('a run under the gate', () => {
           // the hand-off floor, so it rides the send-back, unsure.
           answers[key] = key === 'finding-1'
             ? { score: 3, confidence: 0.95, reason: 'data loss' }
-            : { score: 3, confidence: JUDGE_CONFIDENCE.handOff - 0.01, reason: 'the README line no longer matches' };
+            : { score: 3, confidence: DECISION_CONFIDENCE.handOff - 0.01, reason: 'the README line no longer matches' };
         }
         return answers;
       },
@@ -616,16 +616,16 @@ describe('a run under the gate', () => {
     expect(calls.writer[1]).toContain(TASTE.evidence);
     expect(calls.writer[1]).toContain('the README line no longer matches');
     expect(calls.writer[1]).toContain('unsure');
-    expect(calls.writer[1]).toContain((JUDGE_CONFIDENCE.handOff - 0.01).toFixed(2));
+    expect(calls.writer[1]).toContain((DECISION_CONFIDENCE.handOff - 0.01).toFixed(2));
     // The event and the rule carry the same count of findings sent back.
-    const judgedEvent = events.find((e): e is Extract<LoopEvent, { kind: 'refine:judge' }> => e.kind === 'refine:judge');
+    const judgedEvent = events.find((e): e is Extract<LoopEvent, { kind: 'refine:decision' }> => e.kind === 'refine:decision');
     expect(judgedEvent).toMatchObject({ route: 'again', rule: 'findings: 2 act, 0 held' });
     expect(judgedEvent?.findings).toEqual([
       { id: 'finding-1', decision: 'act', level: 'blocking', confidence: 0.95, reason: 'data loss' },
-      { id: 'finding-2', decision: 'act', level: 'blocking', confidence: JUDGE_CONFIDENCE.handOff - 0.01, reason: 'the README line no longer matches' },
+      { id: 'finding-2', decision: 'act', level: 'blocking', confidence: DECISION_CONFIDENCE.handOff - 0.01, reason: 'the README line no longer matches' },
     ]);
     // The round call's packet names the same acted count.
-    const roundCall = JSON.parse(calls.judge[1]!) as { state: { when: Record<string, unknown> } };
+    const roundCall = JSON.parse(calls.decision[1]!) as { state: { when: Record<string, unknown> } };
     expect(roundCall.state.when.actedOnThisRound).toBe(2);
   });
 
@@ -634,7 +634,7 @@ describe('a run under the gate', () => {
     const { job, calls } = judged({
       reviewerReplies: [{ status: 'revise', summary: 'one finding', findings: [FINDING] }],
       judgeReply: answering({
-        'finding-1': { score: 3, confidence: JUDGE_CONFIDENCE.handOff - 0.01, reason: 'data loss' },
+        'finding-1': { score: 3, confidence: DECISION_CONFIDENCE.handOff - 0.01, reason: 'data loss' },
       }),
       interaction: {
         id: 'hand-off',
@@ -653,7 +653,7 @@ describe('a run under the gate', () => {
     expect(calls.writer).toHaveLength(1);
     const data = result.outcome.data as Record<string, { minorFindings?: unknown[] }>;
     expect(data.write?.minorFindings).toEqual([
-      expect.objectContaining({ evidence: FINDING.evidence, judgeLevel: 'blocking', judgeConfidence: JUDGE_CONFIDENCE.handOff - 0.01, judgeReason: 'data loss' }),
+      expect.objectContaining({ evidence: FINDING.evidence, decisionLevel: 'blocking', decisionConfidence: DECISION_CONFIDENCE.handOff - 0.01, decisionReason: 'data loss' }),
     ]);
   });
 
@@ -671,7 +671,7 @@ describe('a run under the gate', () => {
       expect(calls.writer).toHaveLength(1);
       const data = result.outcome.data as Record<string, { minorFindings?: unknown[] }>;
       expect(data.write?.minorFindings).toEqual([
-        expect.objectContaining({ evidence: FINDING.evidence, judgeLevel: 'blocking', judgeConfidence: 0 }),
+        expect.objectContaining({ evidence: FINDING.evidence, decisionLevel: 'blocking', decisionConfidence: 0 }),
       ]);
     }
   });
@@ -692,7 +692,7 @@ describe('a run under the gate', () => {
     expect(calls.writer).toHaveLength(1);
     const data = result.outcome.data as Record<string, { minorFindings?: unknown[] }>;
     expect(data.write?.minorFindings).toEqual([
-      expect.objectContaining({ evidence: FINDING.evidence, judgeLevel: 'cosmetic' }),
+      expect.objectContaining({ evidence: FINDING.evidence, decisionLevel: 'cosmetic' }),
     ]);
   });
 
@@ -701,7 +701,7 @@ describe('a run under the gate', () => {
       reviewerReplies: [{ status: 'revise', summary: 'one finding', findings: [FINDING] }],
       judgeReply: answering({
         stop_reason: { choice: 'none_applies', confidence: 0.9 },
-        'finding-1': { score: 3, confidence: JUDGE_CONFIDENCE.handOff - 0.01, reason: 'data loss' },
+        'finding-1': { score: 3, confidence: DECISION_CONFIDENCE.handOff - 0.01, reason: 'data loss' },
       }),
       interaction: {
         id: 'hand-off',
@@ -715,7 +715,7 @@ describe('a run under the gate', () => {
     expect(calls.writer).toHaveLength(1);
     const data = result.outcome.data as Record<string, { minorFindings?: unknown[] }>;
     expect(data.write?.minorFindings).toEqual([
-      expect.objectContaining({ evidence: FINDING.evidence, judgeLevel: 'blocking', judgeConfidence: JUDGE_CONFIDENCE.handOff - 0.01 }),
+      expect.objectContaining({ evidence: FINDING.evidence, decisionLevel: 'blocking', decisionConfidence: DECISION_CONFIDENCE.handOff - 0.01 }),
     ]);
   });
 
@@ -723,13 +723,13 @@ describe('a run under the gate', () => {
     for (const over of [
       { product_decision: { noul: 0.95 } },
       { stop_reason: { choice: 'none_applies', confidence: 0.9 } },
-      { stop_reason: { choice: 'holds', confidence: JUDGE_CONFIDENCE.stop - 0.01 } },
+      { stop_reason: { choice: 'holds', confidence: DECISION_CONFIDENCE.stop - 0.01 } },
     ]) {
       const { job, calls } = judged({
         reviewerReplies: [{ status: 'revise', summary: 'one finding', findings: [FINDING] }],
         judgeReply: answering({
           ...over,
-          'finding-1': { score: 3, confidence: JUDGE_CONFIDENCE.handOff - 0.01, reason: 'data loss' },
+          'finding-1': { score: 3, confidence: DECISION_CONFIDENCE.handOff - 0.01, reason: 'data loss' },
         }),
       });
       const result = await run(job, { cwd: workDir(), onEvent: () => {} });

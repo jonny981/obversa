@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { fnJob, judge, reviewPanel, revisionRequest, run, stage, workflow } from '../src/api.ts';
+import { fnJob, decision, reviewPanel, revisionRequest, run, stage, workflow } from '../src/api.ts';
 import type { AgentRequest, FeedbackFinding, LoopEvent, Outcome, PanelSynthesisEntry, TeamSeat } from '../src/api.ts';
 import { MockEngine } from '../src/testing.ts';
 
@@ -344,7 +344,7 @@ describe('workflow synthesise', () => {
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   });
 
-  it('merges a reviewedBy panel with the first reviewer\'s seat before the judge reads it', async () => {
+  it('merges a reviewedBy panel with the first reviewer\'s seat before the decision reads it', async () => {
     const mergeCalls: AgentRequest[] = [];
     const judgeCalls: AgentRequest[] = [];
     const writer = new MockEngine((req) => {
@@ -379,7 +379,7 @@ describe('workflow synthesise', () => {
           writes: 'page.md',
           reviewedBy: 'reviewers',
           synthesise: true,
-          refine: judge(seat(judgeEngine, 'judge-mock'), { cap: 2, perFinding: false }),
+          refine: decision(seat(judgeEngine, 'decision-mock'), { cap: 2, perFinding: false }),
         }),
       ],
     }), { cwd: dir });
@@ -393,7 +393,7 @@ describe('workflow synthesise', () => {
     ]);
   });
 
-  it('gives the judge who raised each finding, its severity, and the other reviewers\' votes with their reasons', async () => {
+  it('gives the decision who raised each finding, its severity, and the other reviewers\' votes with their reasons', async () => {
     const judgeCalls: AgentRequest[] = [];
     const writer = new MockEngine((req) => {
       writeFileSync(join(req.cwd!, 'page.md'), 'draft');
@@ -422,7 +422,7 @@ describe('workflow synthesise', () => {
         ],
       },
       stages: [
-        stage('write', { agent: 'writer', writes: 'page.md', reviewedBy: 'reviewers', synthesise: true, refine: judge(seat(judgeEngine, 'judge-mock'), { perFinding: false }) }),
+        stage('write', { agent: 'writer', writes: 'page.md', reviewedBy: 'reviewers', synthesise: true, refine: decision(seat(judgeEngine, 'decision-mock'), { perFinding: false }) }),
       ],
     }), { cwd: dir });
 

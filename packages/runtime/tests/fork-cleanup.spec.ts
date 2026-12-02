@@ -147,7 +147,7 @@ describe('a run cleans up the forks it made', () => {
         write(ctx.workspace.dir, 'result.txt', `candidate ${i}\n`);
         return { status: 'pass', data: { score: i } };
       }),
-      judge: (o) => (o.data as { score: number }).score,
+      decision: (o) => (o.data as { score: number }).score,
     }), { ...base, cwd: repo });
 
     expect(outcome.status).toBe('pass');

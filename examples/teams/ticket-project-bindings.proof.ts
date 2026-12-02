@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { appendFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ProjectBindings, ProjectSettings } from '@obversa/builtin-workflows';
-import { proofSeat } from './ticket-proof-seat.js';
+import { proofDecisionSeat, proofSeat } from './ticket-proof-seat.js';
 import { projectHost } from './ticket-project-host.js';
 
 /** Offline project bindings used by the copied starter in ticket-project.proof.ts. */
@@ -16,6 +16,7 @@ export default function bindings(settings: ProjectSettings): ProjectBindings {
   const delivered = (id: string) => join(root, 'delivered-' + id);
   return {
     engines: {
+      'jev-api': model => proofDecisionSeat(model),
       'claude-cli': model => proofSeat(model, async request => {
         assert.equal(request.workspaceMode, 'write');
         const ticket = tickets.find(item => request.prompt.includes(item.brief));

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { countBySeverity, findingQuestions, isJudge, judge, judgeDecision, stopQuestions } from '../src/core/judge.ts';
+import { countBySeverity, findingQuestions, isDecision, decision, judgeDecision, stopQuestions } from '../src/core/judge.ts';
 import { MockEngine } from '../src/testing.ts';
 import type { FeedbackFinding, TeamSeat } from '../src/api.ts';
 
@@ -11,50 +11,50 @@ function seat(): TeamSeat {
   };
 }
 
-describe('judge()', () => {
+describe('decision()', () => {
   it('defaults questions to stopQuestions() and validates cap', () => {
-    const j = judge(seat(), { cap: 3 });
-    expect(j).toMatchObject({ kind: 'judge', cap: 3 });
+    const j = decision(seat(), { cap: 3 });
+    expect(j).toMatchObject({ kind: 'decision', cap: 3 });
     expect(j.questions).toEqual(stopQuestions());
   });
 
   it('keeps a caller\'s own question set unchanged', () => {
     const questions = { holds: { type: 'noul' as const, instructions: 'x', criteria: { true: 'a', false: 'b' } } };
-    const j = judge(seat(), { cap: 1, questions });
+    const j = decision(seat(), { cap: 1, questions });
     expect(j.questions).toBe(questions);
   });
 
   it('decides each finding by default, and for a caller\'s own question set only when it opts in', () => {
     const questions = { holds: { type: 'noul' as const, instructions: 'x', criteria: { true: 'a', false: 'b' } } };
-    expect(judge(seat(), { cap: 1 }).perFinding).toBe(true);
-    expect(judge(seat(), { cap: 1, questions }).perFinding).toBe(false);
-    expect(judge(seat(), { cap: 1, questions, perFinding: true }).perFinding).toBe(true);
-    expect(judge(seat(), { cap: 1, perFinding: false }).perFinding).toBe(false);
+    expect(decision(seat(), { cap: 1 }).perFinding).toBe(true);
+    expect(decision(seat(), { cap: 1, questions }).perFinding).toBe(false);
+    expect(decision(seat(), { cap: 1, questions, perFinding: true }).perFinding).toBe(true);
+    expect(decision(seat(), { cap: 1, perFinding: false }).perFinding).toBe(false);
   });
 
   it('needs no cap', () => {
-    const j = judge(seat());
-    expect(j).toMatchObject({ kind: 'judge', perFinding: true });
+    const j = decision(seat());
+    expect(j).toMatchObject({ kind: 'decision', perFinding: true });
     expect(j.cap).toBeUndefined();
     expect('cap' in j).toBe(false);
     const questions = { holds: { type: 'noul' as const, instructions: 'x', criteria: { true: 'a', false: 'b' } } };
-    expect(judge(seat(), { questions, perFinding: true })).toMatchObject({ questions, perFinding: true });
-    expect(judge(seat(), { cap: undefined }).cap).toBeUndefined();
+    expect(decision(seat(), { questions, perFinding: true })).toMatchObject({ questions, perFinding: true });
+    expect(decision(seat(), { cap: undefined }).cap).toBeUndefined();
   });
 
   it('rejects a non-positive or non-integer cap', () => {
-    expect(() => judge(seat(), { cap: 0 })).toThrow(/whole number of refinements, 1 or more/);
-    expect(() => judge(seat(), { cap: -1 })).toThrow(/whole number of refinements, 1 or more/);
-    expect(() => judge(seat(), { cap: 1.5 })).toThrow(/whole number of refinements, 1 or more/);
+    expect(() => decision(seat(), { cap: 0 })).toThrow(/whole number of refinements, 1 or more/);
+    expect(() => decision(seat(), { cap: -1 })).toThrow(/whole number of refinements, 1 or more/);
+    expect(() => decision(seat(), { cap: 1.5 })).toThrow(/whole number of refinements, 1 or more/);
   });
 });
 
-describe('isJudge', () => {
-  it('recognises a built judge and rejects a plain number', () => {
-    expect(isJudge(judge(seat(), { cap: 1 }))).toBe(true);
-    expect(isJudge(3)).toBe(false);
-    expect(isJudge(undefined)).toBe(false);
-    expect(isJudge({ kind: 'not-a-judge' })).toBe(false);
+describe('isDecision', () => {
+  it('recognises a built decision and rejects a plain number', () => {
+    expect(isDecision(decision(seat(), { cap: 1 }))).toBe(true);
+    expect(isDecision(3)).toBe(false);
+    expect(isDecision(undefined)).toBe(false);
+    expect(isDecision({ kind: 'not-a-decision' })).toBe(false);
   });
 });
 
@@ -74,7 +74,7 @@ describe('judgeDecision', () => {
     expect(judgeDecision({ stop_reason: { choice: 'over_polishing', confidence: 0.95 } })).toEqual({
       again: false,
       stop: 'ship',
-      reason: 'the judge chose over_polishing',
+      reason: 'the decision chose over_polishing',
       rule: 'stop_reason: over_polishing',
     });
     expect(judgeDecision({ stop_reason: { choice: 'continue', confidence: 0.95 } }).again).toBe(true);
@@ -82,11 +82,11 @@ describe('judgeDecision', () => {
 
   it('runs another round on a confident continue, whatever the probability answers say', () => {
     // The probability answers sit flat across rounds; the chosen reason is the
-    // one that moves, so a chosen continue is the judge's answer.
+    // one that moves, so a chosen continue is the decision's answer.
     expect(judgeDecision({
       stop_reason: { choice: 'continue', confidence: 0.95 },
       worth_another_round: { noul: 0.49 },
-    })).toEqual({ again: true, reason: 'the judge chose continue', rule: 'stop_reason: continue' });
+    })).toEqual({ again: true, reason: 'the decision chose continue', rule: 'stop_reason: continue' });
     expect(judgeDecision({
       stop_reason: { choice: 'continue', confidence: 0.95 },
       holds: { noul: 0.9 },
@@ -108,7 +108,7 @@ describe('judgeDecision', () => {
     expect(judgeDecision({ stop_reason: { choice: 'holds', confidence: 0.95 } })).toEqual({
       again: false,
       stop: 'ship',
-      reason: 'the judge chose holds',
+      reason: 'the decision chose holds',
       rule: 'stop_reason: holds',
     });
     expect(judgeDecision({ stop_reason: { choice: 'over_polishing', confidence: 0.95 } }).stop).toBe('ship');
@@ -117,7 +117,7 @@ describe('judgeDecision', () => {
     expect(judgeDecision({ stop_reason: { choice: 'not_converging', confidence: 0.95 } })).toEqual({
       again: false,
       stop: 'fail',
-      reason: 'the judge chose not_converging',
+      reason: 'the decision chose not_converging',
       rule: 'stop_reason: not_converging',
     });
   });
@@ -143,13 +143,13 @@ describe('judgeDecision', () => {
     expect(judgeDecision({ holds: { noul: 0.9 } })).toEqual({
       again: false,
       stop: 'ship',
-      reason: 'the judge says it holds (0.90)',
+      reason: 'the decision says it holds (0.90)',
       rule: 'holds: 0.90',
     });
     expect(judgeDecision({ worth_doing: { noul: 0.1 } })).toEqual({
       again: false,
       stop: 'ship',
-      reason: 'the judge says the findings are not worth doing (0.10)',
+      reason: 'the decision says the findings are not worth doing (0.10)',
       rule: 'worth_doing: 0.10',
     });
     // worth_another_round alone cannot tell over-polishing from a stall (its
@@ -157,7 +157,7 @@ describe('judgeDecision', () => {
     expect(judgeDecision({ worth_another_round: { noul: 0.1 } })).toEqual({
       again: false,
       stop: 'fail',
-      reason: 'the judge says another round is not worth it (0.10)',
+      reason: 'the decision says another round is not worth it (0.10)',
       rule: 'worth_another_round: 0.10',
     });
   });
@@ -177,7 +177,7 @@ describe('judgeDecision', () => {
     expect(judgeDecision({ stop_reason: { choice: 'converged', confidence: 0.95 } })).toEqual({
       again: false,
       stop: 'fail',
-      reason: 'the judge chose converged',
+      reason: 'the decision chose converged',
       rule: 'stop_reason: converged',
     });
   });
@@ -186,12 +186,12 @@ describe('judgeDecision', () => {
     expect(judgeDecision({ holds: { probability: 0.9 } })).toEqual({
       again: false,
       stop: 'ship',
-      reason: 'the judge says it holds (0.90)',
+      reason: 'the decision says it holds (0.90)',
       rule: 'holds: 0.90',
     });
   });
 
-  it('asks a person on a product_decision the judge is sure of or cannot rule out', () => {
+  it('asks a person on a product_decision the decision is sure of or cannot rule out', () => {
     expect(judgeDecision({ product_decision: { noul: 0.9 } })).toMatchObject({ again: false, stop: 'product_decision', rule: 'product_decision: 0.90' });
     expect(judgeDecision({ product_decision: { noul: 0.5 } })).toMatchObject({ stop: 'product_decision', rule: 'product_decision: 0.50' });
     // A clear no is not a product decision.
@@ -237,7 +237,7 @@ describe('judgeDecision for each finding', () => {
       { id: 'finding-b', decision: 'hold', level: 'cosmetic', confidence: 0.95, reason: expect.stringMatching(/^Cosmetic/) },
     ]);
     expect(decision.minorFindings).toMatchObject([
-      { evidence: 'a rare edge case', id: 'finding-b', judgeLevel: 'cosmetic', judgeConfidence: 0.95 },
+      { evidence: 'a rare edge case', id: 'finding-b', decisionLevel: 'cosmetic', decisionConfidence: 0.95 },
     ]);
     // All held back: even a confident not_converging lets the work stand
     // as a pass, the held list attached, rather than ending the run short.
@@ -250,7 +250,7 @@ describe('judgeDecision for each finding', () => {
       stop_reason: { choice: 'continue', confidence: 0.95 },
       'finding-a': { score: 0, confidence: 0.95 },
       'finding-b': { score: 1, confidence: 0.95 },
-    }, ids, scores, judged)).toMatchObject({ again: false, stop: 'ship', reason: 'the judge held every finding back', rule: 'findings: 0 act, 2 held' });
+    }, ids, scores, judged)).toMatchObject({ again: false, stop: 'ship', reason: 'the decision held every finding back', rule: 'findings: 0 act, 2 held' });
   });
 
   it('an impactful score under its send-back bar is held, and a blocking score clears a lower bar', () => {
@@ -270,7 +270,7 @@ describe('judgeDecision for each finding', () => {
       { id: 'finding-a', decision: 'hold', level: 'impactful', confidence: 0.6, reason: expect.stringMatching(/^Impactful/) },
       { id: 'finding-b', decision: 'act', level: 'blocking', confidence: 0.65, reason: expect.stringMatching(/^Blocking/) },
     ]);
-    expect(decision.minorFindings).toMatchObject([{ evidence: 'one', judgeLevel: 'impactful', judgeConfidence: 0.6 }]);
+    expect(decision.minorFindings).toMatchObject([{ evidence: 'one', decisionLevel: 'impactful', decisionConfidence: 0.6 }]);
   });
 
   it('an unsure finding goes back with a round that is going back anyway, and is held when nothing goes back', () => {
@@ -301,8 +301,8 @@ describe('judgeDecision for each finding', () => {
     }, ids, scores, judged);
     expect(held).toMatchObject({ again: false, stop: 'ship', rule: 'findings: 0 act, 2 held' });
     expect(held.minorFindings).toMatchObject([
-      { evidence: 'one', judgeLevel: 'blocking', judgeConfidence: 0.55 },
-      { evidence: 'two', judgeLevel: 'cosmetic', judgeConfidence: 0.95 },
+      { evidence: 'one', decisionLevel: 'blocking', decisionConfidence: 0.55 },
+      { evidence: 'two', decisionLevel: 'cosmetic', decisionConfidence: 0.95 },
     ]);
     // A missing confidence reads 0: unsure, so it is held the same way.
     expect(judgeDecision({
@@ -357,20 +357,20 @@ describe('judgeDecision for each finding', () => {
     expect(judgeDecision({
       stop_reason: { choice: 'continue', confidence: 0.95 },
       ...held,
-    }, ids, scores, { findings, round: 2 })).toMatchObject({ again: false, stop: 'ship', reason: 'the judge held every finding back', rule: 'findings: 0 act, 2 held' });
+    }, ids, scores, { findings, round: 2 })).toMatchObject({ again: false, stop: 'ship', reason: 'the decision held every finding back', rule: 'findings: 0 act, 2 held' });
   });
 
-  it('a finding the judge did not answer follows the round answer', () => {
+  it('a finding the decision did not answer follows the round answer', () => {
     const decision = judgeDecision({ stop_reason: { choice: 'continue', confidence: 0.95 }, 'finding-a': { score: 0, confidence: 0.95 } }, ids, scores);
     expect(decision.again).toBe(true);
     expect(decision.findings)
-      .toMatchObject([{ id: 'finding-a', decision: 'hold' }, { id: 'finding-b', decision: 'act', reason: 'no answer for this finding; the judge chose continue' }]);
+      .toMatchObject([{ id: 'finding-a', decision: 'hold' }, { id: 'finding-b', decision: 'act', reason: 'no answer for this finding; the decision chose continue' }]);
     expect(judgeDecision({ stop_reason: { choice: 'holds', confidence: 0.95 } }, ids, scores)).toMatchObject({ again: false, stop: 'ship' });
   });
 
   it('answers naming no finding at all let the round answer route alone', () => {
     const decision = judgeDecision({ stop_reason: { choice: 'continue', confidence: 0.95 } }, ids, scores);
-    expect(decision).toMatchObject({ again: true, reason: 'the judge chose continue' });
+    expect(decision).toMatchObject({ again: true, reason: 'the decision chose continue' });
     expect(decision.findings).toBeUndefined();
   });
 

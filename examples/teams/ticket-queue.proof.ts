@@ -7,13 +7,14 @@ import { fileURLToPath } from 'node:url';
 
 import type { ProjectBindings, ProjectSettings } from '@obversa/builtin-workflows';
 import { projectHost } from './ticket-project-host.js';
-import { proofSeat, verificationReply } from './ticket-proof-seat.js';
+import { proofDecisionSeat, proofSeat, verificationReply } from './ticket-proof-seat.js';
 import { fixture } from './ticket-recovery.proof.js';
 
 const tickets = [
   { id: 'DEMO-A', brief: 'Write alpha.cjs with the value 42.', path: 'alpha.cjs' },
   { id: 'DEMO-B', brief: 'Write bravo.cjs with the value 7.', path: 'bravo.cjs' },
-  { id: 'DEMO-C', brief: 'Write charlie.cjs with the value 42.', path: 'charlie.cjs', blockedBy: ['DEMO-A'] },
+  { id: 'DEMO-C', brief: 'Write charlie.cjs with the value 42.', path: 'charlie.cjs', blockedBy: ['DEMO-A'],
+    blockers: [{ id: 'DEMO-A', state: 'started' }, { id: 'EXTERNAL', state: 'completed' }] },
 ];
 const largeDiff = '// ' + 'context kept in the reviewer diff\n// '.repeat(1_050) + '\n';
 
@@ -25,6 +26,25 @@ export default function bind(settings: ProjectSettings): ProjectBindings {
   const host = projectHost(join(root, 'intake.git'), 'main', settings.records, settings.worktrees, settings);
   return {
     engines: {
+      'jev-api': model => proofDecisionSeat(model, async (state, fields) => {
+        if (fields.includes('readiness')) {
+          assert.ok(state.ticket && state.blockers && state.deliveries);
+          const { id } = state.ticket as { id: string };
+          if (id === 'DEMO-C') {
+            const blockers = state.blockers as { id: string; state: string }[];
+            assert.deepEqual(blockers.map(({ id, state }) => [id, state]), [['DEMO-A', 'started'], ['EXTERNAL', 'completed']]);
+          }
+          await record('observed readiness ' + id);
+        } else if (fields.includes('nextStep')) {
+          assert.equal(state.readiness, 'start');
+          assert.ok(state.review && state.checks);
+          await record('observed review route');
+        } else if (fields.includes('improving')) {
+          assert.equal(typeof state.hasContradictions, 'boolean');
+          assert.ok(state.history && state.review && state.budget);
+          await record('observed repair progress');
+        }
+      }),
       'claude-cli': model => proofSeat(model, async request => {
         if (request.workspaceMode === 'read') {
           assert.doesNotMatch(request.prompt, /Builder report|Commit message for the checked tree|Wrote the requested export|Preserve the expected fixture result|Description of a different tree/i);
@@ -155,6 +175,13 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const inbox = (id: string) => projectHost(h.repo, 'main', join(h.workflow, 'records'), join(h.workflow, 'worktrees'),
       { workerTimeoutMs: 30_000, tokenBudget: 100_000 }).inbox(id);
 
+    const diagram = h.start('', false, ['diagram']);
+    assert.equal(diagram.status, 0, diagram.output);
+    assert.match(diagram.output, /^flowchart TD/);
+    for (const label of ['observe', 'ticket eligibility', 'verified findings', 'repair stop rule']) {
+      assert.ok(diagram.output.includes(label), diagram.output);
+    }
+    assert.match(diagram.output, /-->|-->/);
     const first = h.start();
     assert.equal(first.status, 75, first.output);
     assert.match(first.output, /Approve landing ticket DEMO-A/);
@@ -216,10 +243,14 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     assert.deepEqual((await a.callbacks.listPending()).map(item => [item.digest, item.decisionText]),
       [[unanswered.digest, unanswered.decisionText]]);
     assert.equal((await readdir(join(h.workflow, 'worktrees'))).length, 2);
-    assert.deepEqual(await h.calls(), ['open DEMO-A', 'build DEMO-A', 'combined findings for DEMO-A', 'refuted DEMO-A finding', 'noted DEMO-A finding', 'open DEMO-B',
-      'build DEMO-B', 'reviewed large DEMO-B diff', 'combined findings for DEMO-B', 'noted DEMO-B finding', 'sent back merged DEMO-B item',
-      'build DEMO-B', 'reviewed large DEMO-B diff',
-      'open DEMO-A', 'open DEMO-B', 'delivered DEMO-B']);
+    assert.deepEqual(await h.calls(), [
+      'observed readiness DEMO-A', 'open DEMO-A', 'build DEMO-A', 'combined findings for DEMO-A',
+      'refuted DEMO-A finding', 'noted DEMO-A finding', 'observed review route',
+      'observed readiness DEMO-B', 'open DEMO-B', 'build DEMO-B', 'reviewed large DEMO-B diff', 'combined findings for DEMO-B',
+      'noted DEMO-B finding', 'sent back merged DEMO-B item', 'observed review route', 'observed repair progress',
+      'build DEMO-B', 'reviewed large DEMO-B diff', 'observed review route', 'observed readiness DEMO-C',
+      'open DEMO-A', 'open DEMO-B', 'delivered DEMO-B', 'observed readiness DEMO-C',
+    ]);
     const rejectCommand = resumed.output.split('\n').find(line =>
       line.startsWith('To reject, run ') && line.includes(" reject 'DEMO-A'"));
     assert.ok(rejectCommand?.includes(unanswered.requestId), resumed.output);
@@ -235,4 +266,42 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     assert.ok(diffBytes > 32_000);
     console.log(JSON.stringify({ status: 'pass', rejectedAfterRestart: 'DEMO-A', landed: 'DEMO-B', unopened: 'DEMO-C', diffBytes }));
   });
+
+  await fixture(async h => {
+    await writeFile(join(h.workflow, 'proof-bindings.ts'), 'export { default } from ' + JSON.stringify(import.meta.url) + ';\n');
+    const ready = join(h.workflow, 'questions', 'ready.ts');
+    const question = await readFile(ready, 'utf8');
+    const observing = "mode: 'observe', bar: null";
+    assert.ok(question.includes(observing));
+    await writeFile(ready, question.replace(observing, "mode: 'enforce', bar: 1"));
+
+    const first = h.start();
+    assert.equal(first.status, 75, first.output);
+    assert.match(first.output, /readiness accepts "start" or "wait"/);
+    const inbox = await projectHost(h.repo, 'main', join(h.workflow, 'records'), join(h.workflow, 'worktrees'),
+      { workerTimeoutMs: 30_000, tokenBudget: 100_000 }).inbox('DEMO-A');
+    const [request] = await inbox.callbacks.listPending();
+    assert.ok(request);
+    assert.ok(first.output.split('\n').some(line =>
+      line.startsWith('To answer, run ') && line.includes(" answer 'DEMO-A' ") && line.includes(request.requestId)), first.output);
+    assert.equal(h.head(), h.base);
+    assert.ok((await h.calls()).every(call => call.startsWith('observed readiness ')));
+
+    const invalid = h.start('', false, ['answer', 'DEMO-A', request.requestId, '{"readiness":true}']);
+    assert.equal(invalid.status, 1, invalid.output);
+    assert.deepEqual((await inbox.callbacks.listPending()).map(pending => pending.requestId), [request.requestId]);
+    const answer = h.start('', false, ['answer', 'DEMO-A', request.requestId, '{"readiness":"wait"}']);
+    assert.equal(answer.status, 0, answer.output);
+    assert.match(answer.output, /Recorded decision answer for DEMO-A/);
+
+    const calls = await h.calls();
+    const restarted = h.start();
+    assert.equal(restarted.status, 75, restarted.output);
+    assert.match(restarted.output, /DEMO-A deferred by ticket readiness/);
+    assert.deepEqual(await h.calls(), calls);
+    assert.deepEqual(await inbox.callbacks.listPending(), []);
+    assert.equal(h.head(), h.base);
+    console.log(JSON.stringify({ status: 'pass', typedAnswer: 'wait', ticket: 'DEMO-A', unopened: true }));
+  });
+
 }

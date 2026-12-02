@@ -22,7 +22,7 @@ The team is small and must stay lean. An item is worth a build round only when i
 
 ## The rest of this review
 
-The other items of the same review, one line each, so you can judge this item against the whole review:
+The other items of the same review, one line each, so you can assess this item against the whole review:
 
 {{others}}
 

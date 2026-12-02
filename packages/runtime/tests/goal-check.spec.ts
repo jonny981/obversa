@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { createStoredCallbackClient, dag, fnJob, goalCheck, judge, review, revisionRequest, run, stage, workflow } from '../src/api.ts';
+import { createStoredCallbackClient, dag, fnJob, goalCheck, decision, review, revisionRequest, run, stage, workflow } from '../src/api.ts';
 import type { AgentRequest, LoopEvent, Outcome, TeamSeat } from '../src/api.ts';
 import { MockEngine } from '../src/testing.ts';
 import { createStoredRunFixture, type StoredRunFixture } from './stored-run-fixture.ts';
@@ -51,7 +51,7 @@ function scripted(replies: readonly unknown[], calls: AgentRequest[]) {
 
 /**
  * A one-stage team: a writer that writes `page.md`, a goal seat and a
- * reviewer each scripted one reply per round, and an optional judge.
+ * reviewer each scripted one reply per round, and an optional decision.
  */
 function scriptedTeam(opts: {
   readonly goalReplies: readonly unknown[];
@@ -86,7 +86,7 @@ function scriptedTeam(opts: {
         gate: 'Every requirement in the brief is on the page.',
         goal: seat(goalEngine, 'goal-mock', ['Read']),
         reviewedBy: 'reviewer',
-        refine: opts.judgeReplies ? judge(seat(judgeEngine, 'judge-mock'), { cap: opts.refine ?? 3, perFinding: false }) : opts.refine ?? 3,
+        refine: opts.judgeReplies ? decision(seat(judgeEngine, 'decision-mock'), { cap: opts.refine ?? 3, perFinding: false }) : opts.refine ?? 3,
       }),
     ],
   });
@@ -134,8 +134,8 @@ describe('workflow(): goal on an agent stage', () => {
     expect(reviewCalls).toHaveLength(1);
   });
 
-  it('does not ask the judge about unmet requirements', async () => {
-    // A judge that would let any round stand: an unmet requirement must not reach it.
+  it('does not ask the decision about unmet requirements', async () => {
+    // A decision that would let any round stand: an unmet requirement must not reach it.
     const { job, writerCalls, judgeCalls, reviewCalls } = scriptedTeam({
       goalReplies: [oneUnmet, allMet],
       reviewerReplies: [REVISE],
@@ -143,11 +143,11 @@ describe('workflow(): goal on an agent stage', () => {
     });
     const result = await runTeam(job);
     expect(result.outcome.status).toBe('pass');
-    // Round one went back on the goal check alone; the judge only saw round two's review.
+    // Round one went back on the goal check alone; the decision only saw round two's review.
     expect(writerCalls).toHaveLength(2);
     expect(reviewCalls).toHaveLength(1);
     expect(judgeCalls).toHaveLength(1);
-    // The goal check's own finding never reaches the judge — only the
+    // The goal check's own finding never reaches the decision — only the
     // review's. The brief does name the opening hours, and the finding
     // touches no brief line, so it carries the whole brief: that text is
     // the work's own context, not the goal check's verdict.
@@ -211,20 +211,20 @@ describe('workflow(): goal on an agent stage', () => {
     expect(reviewCalls).toHaveLength(0);
   });
 
-  it('does not run the goal check again when a run resumes at a judge question', async () => {
+  it('does not run the goal check again when a run resumes at a decision question', async () => {
     const cwd = workDir();
     const recordTo = join(cwd, 'record.jsonl');
     const store = await createStoredRunFixture('goal-check');
     stores.push(store);
     const callbacks = await createStoredCallbackClient(store.storage, store.runId);
     const events: LoopEvent[] = [];
-    const calls = { writer: 0, goal: 0, reviewer: 0, judge: 0 };
+    const calls = { writer: 0, goal: 0, reviewer: 0, decision: 0 };
     // Each run is a fresh worker: a fresh team over the same record.
     const resume = async (again: boolean) => {
       const team = scriptedTeam({
         goalReplies: [allMet],
         reviewerReplies: [REVISE],
-        judgeReplies: [calls.judge === 0
+        judgeReplies: [calls.decision === 0
           ? { product_decision: { noul: 0.9 }, stop_reason: { choice: 'holds', confidence: 0.95 } }
           : round('holds')],
       });
@@ -232,21 +232,21 @@ describe('workflow(): goal on an agent stage', () => {
       calls.writer += team.writerCalls.length;
       calls.goal += team.goalCalls.length;
       calls.reviewer += team.reviewCalls.length;
-      calls.judge += team.judgeCalls.length;
+      calls.decision += team.judgeCalls.length;
       return result.outcome.status;
     };
     expect(await resume(false)).toBe('paused');
     expect(await resume(true)).toBe('paused');
-    // The round waits on the judge's question: nothing before it runs again.
-    expect(calls).toEqual({ writer: 1, goal: 1, reviewer: 1, judge: 1 });
+    // The round waits on the decision's question: nothing before it runs again.
+    expect(calls).toEqual({ writer: 1, goal: 1, reviewer: 1, decision: 1 });
     expect(goalEvents(events).map((event) => event.round)).toEqual([1]);
     const [question] = await callbacks.listPending();
     const claim = await callbacks.claim(question!.requestId, 'person');
     if (!claim.ok) throw new Error('claim refused');
     expect(await callbacks.submit(question!.requestId, claim.claimToken, 'person', question!.digest, { feedback: {}, prompt: 'Write for new staff.' })).toMatchObject({ ok: true });
     expect(await resume(true)).toBe('pass');
-    // The answer is round two: one more build, goal check, review and judge.
-    expect(calls).toEqual({ writer: 2, goal: 2, reviewer: 2, judge: 2 });
+    // The answer is round two: one more build, goal check, review and decision.
+    expect(calls).toEqual({ writer: 2, goal: 2, reviewer: 2, decision: 2 });
     expect(goalEvents(events).map((event) => event.round)).toEqual([1, 2]);
   });
 
@@ -293,11 +293,11 @@ describe('goalCheck(): the dag() helper', () => {
     expect(goalEvents(events).map((event) => event.round)).toEqual([1, 2]);
   });
 
-  it('sends unmet requirements back past a judge on the target, which still decides the review', async () => {
+  it('sends unmet requirements back past a decision on the target, which still decides the review', async () => {
     const goalCalls: AgentRequest[] = [];
     const judgeCalls: AgentRequest[] = [];
     const goalEngine = new MockEngine(scripted([oneUnmet, allMet], goalCalls));
-    // A judge that would let any round stand: an unmet requirement must not reach it.
+    // A decision that would let any round stand: an unmet requirement must not reach it.
     const judgeEngine = new MockEngine(scripted([round('holds')], judgeCalls));
     let builds = 0;
     let reviews = 0;
@@ -305,7 +305,7 @@ describe('goalCheck(): the dag() helper', () => {
       name: 'goal-dag-judged',
       nodes: {
         build: {
-          refine: review({ judge: judge(seat(judgeEngine, 'judge-mock'), { cap: 2, perFinding: false }) }),
+          refine: review({ decision: decision(seat(judgeEngine, 'decision-mock'), { cap: 2, perFinding: false }) }),
           job: fnJob('build', () => { builds += 1; return 'built'; }),
         },
         goal: {
@@ -321,7 +321,7 @@ describe('goalCheck(): the dag() helper', () => {
     });
     const result = await run(graph, { cwd: workDir() });
     expect(result.outcome.status).toBe('pass');
-    // Round one went back on the goal check alone; the judge only saw the review.
+    // Round one went back on the goal check alone; the decision only saw the review.
     expect(builds).toBe(2);
     expect(goalCalls).toHaveLength(2);
     expect(reviews).toBe(1);

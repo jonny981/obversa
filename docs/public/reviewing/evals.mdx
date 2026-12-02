@@ -1,7 +1,7 @@
 ---
 title: "Evals in an Agent Workflow"
 sidebarTitle: "Evals"
-description: "Checks that decide the next step: a test, a judge, a panel, a tournament, a score."
+description: "Checks that decide the next step: a test, a decision, a panel, a tournament, a score."
 ---
 
 Put a check between an attempt and the next step, and let the check decide
@@ -43,10 +43,10 @@ choose the branch that runs next, through `passed(name)` and
 `failed(name)` on the steps that depend on it. Some people call a test
 run a code eval. Here it's a test.
 
-## Ask a judge
+## Ask a decision
 
 An LLM-as-judge reads the writer's result and returns a decision with
-findings. In a `workflow()`, the judge is a review seat from a different
+findings. In a `workflow()`, the decision is a review seat from a different
 model family than the writer, and the team is refused before any model runs
 when they share one:
 
@@ -60,14 +60,14 @@ when they share one:
       }),
 ```
 
-The judge's decision is its reply: the panel reads the first JSON object in
+The decision's decision is its reply: the panel reads the first JSON object in
 it. A rejection goes to `write` with the findings, as many times as that
 stage's `refine` allows. A reply with no decision is asked for once more,
 then counted as an engine error, not a rejection.
 
 ## Ask several
 
-A panel is a judge eval with a threshold. Several reviewers read at once,
+A panel is a decision eval with a threshold. Several reviewers read at once,
 and `agree` says how many must accept:
 
 ```ts examples/teams/threshold-panel.ts (excerpt) {3-6}
@@ -88,7 +88,7 @@ again.
 ## Pick a winner
 
 A tournament runs the same task several times, in a worktree each, and a
-judge function scores every candidate that passed:
+decision function scores every candidate that passed:
 
 ```ts examples/tournament.ts (excerpt)
 const score = async (outcome: Outcome, ctx: JobContext): Promise<number> => {
@@ -101,7 +101,7 @@ const score = async (outcome: Outcome, ctx: JobContext): Promise<number> => {
 };
 ```
 
-The judge reads the files on disk, not the candidate's report of itself.
+The decision reads the files on disk, not the candidate's report of itself.
 The highest score lands and the rest leave nothing behind.
 
 ## Score a condition
@@ -138,17 +138,17 @@ refinement loop on [Translate and reflect](/workflows/translate-reflect).
 
 ## Limits
 
-- **Confidence isn't correctness.** A judge's confidence is the model's own
+- **Confidence isn't correctness.** A decision's confidence is the model's own
   number. A high score clears a gate; it doesn't prove the work is right.
   Put a test or a person behind the gates that matter most.
-- **A judge is a model.** Its verdict rests on the material the seat could
+- **A decision is a model.** Its verdict rests on the material the seat could
   open, and the runtime uses the identity the engine reports. Cross-family
   review reduces a model approving its own habits; it doesn't remove
   judgement from the loop.
-- **Every eval costs its limit.** A judge, a panel and a scored condition
+- **Every eval costs its limit.** A decision, a panel and a scored condition
   each spend a call per round. A `refine` count on a `workflow()` stage or
   `rounds` in a `dag()` node's `review()` caps the rounds on the target, and
-  the run fails with the last findings when it's spent. A judge with no cap spends a call each round until it stops the
+  the run fails with the last findings when it's spent. A decision with no cap spends a call each round until it stops the
   rounds or the review passes; give it a `cap` to bound the cost.
 
 ## Next steps

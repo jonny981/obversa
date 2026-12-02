@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { finalResultText } from '../src/api.ts';
-import { recordedJudge } from '../src/testing.ts';
+import { recordedDecision } from '../src/testing.ts';
 
 const dirs: string[] = [];
 
@@ -14,21 +14,21 @@ afterEach(async () => {
 });
 
 async function answersFile(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'recorded-judge-'));
+  const dir = await mkdtemp(join(tmpdir(), 'recorded-decision-'));
   dirs.push(dir);
-  return join(dir, 'judge.json');
+  return join(dir, 'decision.json');
 }
 
-async function ask(seat: ReturnType<typeof recordedJudge>, questions?: readonly string[], round?: number): Promise<unknown> {
+async function ask(seat: ReturnType<typeof recordedDecision>, questions?: readonly string[], round?: number): Promise<unknown> {
   const state = round === undefined ? {} : { when: { round } };
   const prompt = questions === undefined ? '{}' : JSON.stringify({ state, questions: Object.fromEntries(questions.map((key) => [key, {}])) });
   const result = await seat.engine.run({ prompt }, () => {}, new AbortController().signal);
   return JSON.parse(finalResultText(result) ?? 'null');
 }
 
-describe('recordedJudge()', () => {
+describe('recordedDecision()', () => {
   it('carries the same provider, family and model as the jev seat', () => {
-    expect(recordedJudge('judge.json').identity).toEqual({
+    expect(recordedDecision('decision.json').identity).toEqual({
       adapter: 'recorded',
       provider: 'typesafe',
       modelFamily: 'jev',
@@ -40,7 +40,7 @@ describe('recordedJudge()', () => {
   it('replays one answer per call in order, then repeats the last', async () => {
     const path = await answersFile();
     // Built before the file exists: the file is read at the first call.
-    const seat = recordedJudge(path);
+    const seat = recordedDecision(path);
     await writeFile(path, JSON.stringify([
       { stop_reason: { choice: 'continue' } },
       { stop_reason: { choice: 'holds' } },
@@ -50,9 +50,9 @@ describe('recordedJudge()', () => {
     expect(await ask(seat)).toEqual({ stop_reason: { choice: 'holds' } });
   });
 
-  it('serves one round from one entry when the judge asks the findings and the round in two calls', async () => {
+  it('serves one round from one entry when the decision asks the findings and the round in two calls', async () => {
     const path = await answersFile();
-    const seat = recordedJudge(path);
+    const seat = recordedDecision(path);
     await writeFile(path, JSON.stringify([
       { 'finding-1': { score: 2 }, stop_reason: { choice: 'continue' } },
       { 'finding-1': { score: 1 }, stop_reason: { choice: 'holds' } },
@@ -67,7 +67,7 @@ describe('recordedJudge()', () => {
 
   it('reads the next entry when the round changes, even when the new round asks no question the last one did', async () => {
     const path = await answersFile();
-    const seat = recordedJudge(path);
+    const seat = recordedDecision(path);
     await writeFile(path, JSON.stringify([
       { product_decision: { noul: 0.1 }, stop_reason: { choice: 'continue' } },
       { 'finding-1': { score: 3 }, 'finding-2': { score: 0 }, product_decision: { noul: 0.1 }, stop_reason: { choice: 'holds' } },
@@ -85,7 +85,7 @@ describe('recordedJudge()', () => {
 
   it('refuses a file that is not a non-empty array', async () => {
     const path = await answersFile();
-    await writeFile(path, JSON.stringify({ judge: [] }));
-    await expect(ask(recordedJudge(path))).rejects.toThrow(/non-empty JSON array/);
+    await writeFile(path, JSON.stringify({ decision: [] }));
+    await expect(ask(recordedDecision(path))).rejects.toThrow(/non-empty JSON array/);
   });
 });

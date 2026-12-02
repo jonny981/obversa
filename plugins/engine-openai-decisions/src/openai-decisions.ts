@@ -7,7 +7,7 @@
  * adapter takes the same prompt document the Jev adapter takes, a JSON
  * `{state, questions}` object whose questions are keyed by name and typed
  * `noul`, `choice` or `score`, and returns the answers keyed by the same
- * names. The runtime's `judge` runs on it unchanged.
+ * names. The runtime's `decision` runs on it unchanged.
  *
  * The wire is one POST to `/v1/decisions` with a bearer key taken from
  * adapter configuration at construction; a `request.env` field is refused.
@@ -189,7 +189,7 @@ function assertRequestShape(request: Omit<AgentRequest, 'prompt'>): void {
 /**
  * The provider's answers array, keyed by question name. Each answer keeps the
  * fields the provider sent, less `name`; a predicate's `probability` is also
- * given as `noul`, the field Jev answers carry, so the runtime's judge reads
+ * given as `noul`, the field Jev answers carry, so the runtime's decision reads
  * it as it reads a Jev answer.
  */
 export function answersByName(answers: unknown, names: readonly string[]): JsonObject {
@@ -367,7 +367,7 @@ export interface OpenAIDecisionsSeat {
 }
 
 /**
- * Create a Decisions seat for team workflows and the runtime's `judge`, as
+ * Create a Decisions seat for team workflows and the runtime's `decision`, as
  * `jev()` does for Jev. The answers come back as assistant text, the JSON of
  * the answers object, so a job reads them as it reads any seat's reply.
  */

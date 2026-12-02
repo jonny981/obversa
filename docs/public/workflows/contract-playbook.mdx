@@ -19,7 +19,7 @@ Obversa makes the playbook the brief and the lawyer a step. One model maps
 every clause to the rule it meets or breaks, writes the redlines in the
 playbook's wording, and writes the negotiating note. A model from another
 family checks each redline against the playbook and fails the set when a
-clause is missing or a redline goes further than its rule. A judge, Jev,
+clause is missing or a redline goes further than its rule. A decision, Jev,
 says when another round on the redlines is worth it.
 Then the run waits for the lawyer. This file is a four-stage team: clauses,
 redline, positions, negotiate.
@@ -27,11 +27,11 @@ redline, positions, negotiate.
 ## Run it
 
 Set the project up as [Installation](/get-started/installation) describes,
-put `briefs/playbook.md`, `contracts/msa.md` and `judge.json` from
+put `briefs/playbook.md`, `contracts/msa.md` and `decision.json` from
 `examples/use-cases/business/` beside the file, sign in to Claude Code and
-Codex, and run it. Without `JUDGE=jev` the judge replays the answers in
-`judge.json`; with it, and a TypeSafe endpoint and key in the environment,
-the judge is Jev:
+Codex, and run it. Without `DECISION=jev` the decision replays the answers in
+`decision.json`; with it, and a TypeSafe endpoint and key in the environment,
+the decision is Jev:
 
 ```bash Terminal
 npx tsx contract-playbook.ts
@@ -43,7 +43,7 @@ until then: if it stops, the next run starts again from the first stage.
 
 Every event prints as one line as it happens, and the outcome prints last
 as JSON. The output below is the proof's offline run, with scripted seats
-standing in for the models, a recorded judge, and the proof answering as
+standing in for the models, a recorded decision, and the proof answering as
 the lawyer on the page, so the words are the script's and the shape is the
 run's:
 
@@ -75,13 +75,13 @@ contract-playbook › redline › redline-review › review-panel   gpt-5.6-luna
 contract-playbook › redline › redline-review › review-panel • redline-1: fail  two never-sign clauses have no redline
 contract-playbook › redline › redline-review › review-panel • redline: fail  Review panel: 0/1 reviewer(s) cleared. - redline-1 [block]: clause 4 (uncapped indemnity) is marked never in clauses.md and absent from redlines.md - redline-1 [block]: clause 6 (exclusivity) is marked never and absent
 
-contract-playbook › redline › redline-review › refine-judge • refine:judge
-contract-playbook › redline › redline-review › refine-judge • refine:judge: pass  {"product_decision":{"type":"noul","noul":0.05},"stop_reason":{"type":"choice","choice":"continue","confidence":0.9},"finding-1":{"type":"score","score":2,"confidence":0.9},"finding-2":{"type":"score","score":2,"confidence":0.9}}
-contract-playbook › redline › redline-review ◆ redline round 1: again on findings: 2 act, 0 held: the judge acts on 2 of 2 findings
+contract-playbook › redline › redline-review › refine-decision • refine:decision
+contract-playbook › redline › redline-review › refine-decision • refine:decision: pass  {"product_decision":{"type":"noul","noul":0.05},"stop_reason":{"type":"choice","choice":"continue","confidence":0.9},"finding-1":{"type":"score","score":2,"confidence":0.9},"finding-2":{"type":"score","score":2,"confidence":0.9}}
+contract-playbook › redline › redline-review ◆ redline round 1: again on findings: 2 act, 0 held: the decision acts on 2 of 2 findings
 
 
 contract-playbook › redline › redline-review · review: fail
-review did not pass (Review panel: 0/1 reviewer(s) cleared. (the judge acts on 2 of 2 findings)); re-entering redline-review
+review did not pass (Review panel: 0/1 reviewer(s) cleared. (the decision acts on 2 of 2 findings)); re-entering redline-review
 contract-playbook › redline › redline-review · iteration 2
 
 
@@ -99,9 +99,9 @@ contract-playbook › redline › redline-review › review-panel   gpt-5.6-luna
 contract-playbook › redline › redline-review › review-panel • redline-1: fail  one redline could be tighter
 contract-playbook › redline › redline-review › review-panel • redline: fail  Review panel: 0/1 reviewer(s) cleared. - redline-1 [should-fix]: clause 3: the fallback sentence on the liability redline could go; the twelve-month term already meets the rule
 
-contract-playbook › redline › redline-review › refine-judge • refine:judge
-contract-playbook › redline › redline-review › refine-judge • refine:judge: pass  {"product_decision":{"type":"noul","noul":0.05},"stop_reason":{"type":"choice","choice":"holds","confidence":0.85},"finding-1":{"type":"score","score":1,"confidence":0.9}}
-contract-playbook › redline › redline-review ◆ redline round 2: stop as pass on stop_reason: holds: the judge chose holds
+contract-playbook › redline › redline-review › refine-decision • refine:decision
+contract-playbook › redline › redline-review › refine-decision • refine:decision: pass  {"product_decision":{"type":"noul","noul":0.05},"stop_reason":{"type":"choice","choice":"holds","confidence":0.85},"finding-1":{"type":"score","score":1,"confidence":0.9}}
+contract-playbook › redline › redline-review ◆ redline round 2: stop as pass on stop_reason: holds: the decision chose holds
 
 contract-playbook › redline › redline-review · review: pass
 
@@ -149,16 +149,16 @@ contract-playbook ◂ dag pass
     },
     "redline": {
       "status": "pass",
-      "summary": "the judge chose holds",
+      "summary": "the decision chose holds",
       "minorFindings": [
         {
           "evidence": "clause 3: the fallback sentence on the liability redline could go; the twelve-month term already meets the rule",
           "severity": "should-fix",
           "reviewer": "redline-1",
-          "judgeReason": "Minor: a real fault a reader of this work rarely meets, an edge case outside normal use, or a nice-to-have.",
+          "decisionReason": "Minor: a real fault a reader of this work rarely meets, an edge case outside normal use, or a nice-to-have.",
           "round": 2,
-          "judgeLevel": "minor",
-          "judgeConfidence": 0.9
+          "decisionLevel": "minor",
+          "decisionConfidence": 0.9
         }
       ]
     },
@@ -177,11 +177,11 @@ contract-playbook ◂ dag pass
 }
 ```
 
-Seven clauses mapped, two rounds of redlines, two answers from the judge.
+Seven clauses mapped, two rounds of redlines, two answers from the decision.
 The first set of redlines left out the two clauses the playbook never
-signs; the checker tagged each a block, the judge acted on both, and the set
+signs; the checker tagged each a block, the decision acted on both, and the set
 went back. The second set covered
-every clause and drew one taste note, and the judge scored it minor.
+every clause and drew one taste note, and the decision scored it minor.
 The negotiating note passed its check first time. The run waited at
 `negotiate` with the redlines and the positions in `review/`, and the
 lawyer's yes on the page finished it. A no goes to `redline` with the lawyer's note as the finding.
@@ -204,9 +204,9 @@ exists, and the `review` seat may not write it.
 
 The clause list has no reviewer, so only its own seat judges whether every
 clause is on it. The redlines and the negotiating note are each checked by
-the Codex seat. On the redlines, `refine: judge(judgeSeat)` asks the judge
+the Codex seat. On the redlines, `refine: decision(decisionSeat)` asks the decision
 whether another round is worth it each time the checker fails the set, and
-the rounds end when the judge stops them or the checker passes the set. The
+the rounds end when the decision stops them or the checker passes the set. The
 negotiating note keeps a plain count of three, so the two shapes sit side by
 side:
 
@@ -217,11 +217,11 @@ side:
         desc: 'For each clause that breaks a rule, write the replacement wording the playbook allows, with the rule it comes from.',
         gate: 'Every breaking clause has a redline, no redline goes further than its rule, and a checker from another family has accepted the set.',
         reviewedBy: 'playbook-check',
-        // The judge. After a round the checker did not pass, Jev reads the
+        // The decision. After a round the checker did not pass, Jev reads the
         // findings and the rounds so far and says whether another round is
         // worth it, for a finding tagged block too. With no
-        // cap, the rounds end when the judge stops them or the review passes.
-        refine: judge(judgeSeat),
+        // cap, the rounds end when the decision stops them or the review passes.
+        refine: decision(decisionSeat),
       }),
 
       stage('positions', {
@@ -259,14 +259,14 @@ import { jev } from '@obversa/engine-jev-api';
 import {
   briefFromFile,
   formatEvent,
-  judge,
+  decision,
   person,
   run,
   stage,
   workflow,
   type TeamSeat,
 } from '@obversa/runtime';
-import { recordedJudge } from '@obversa/runtime/testing';
+import { recordedDecision } from '@obversa/runtime/testing';
 
 interface ContractPlaybookEngines {
   readonly claude: (model: string) => TeamSeat;
@@ -276,11 +276,11 @@ interface ContractPlaybookEngines {
 const realEngines: ContractPlaybookEngines = { claude, codex };
 
 /**
- * The judge that decides whether the redlines go round again: Jev over the
- * TypeSafe API when JUDGE=jev, otherwise the answers recorded in judge.json
+ * The decision that decides whether the redlines go round again: Jev over the
+ * TypeSafe API when DECISION=jev, otherwise the answers recorded in decision.json
  * beside the brief, one set per round, so the file runs offline.
  */
-const judgeSeat = process.env.JUDGE === 'jev' ? jev() : recordedJudge('judge.json');
+const decisionSeat = process.env.DECISION === 'jev' ? jev() : recordedDecision('decision.json');
 
 /**
  * Contract review against a playbook. The brief is the playbook: what we
@@ -290,7 +290,7 @@ const judgeSeat = process.env.JUDGE === 'jev' ? jev() : recordedJudge('judge.jso
  * redline against the playbook and returns the work when one is missing
  * or goes further than the playbook allows. A lawyer decides what is sent.
  */
-function createContractPlaybook(judgeSeat: TeamSeat, engines: ContractPlaybookEngines = realEngines) {
+function createContractPlaybook(decisionSeat: TeamSeat, engines: ContractPlaybookEngines = realEngines) {
   return workflow('contract-playbook', {
     brief: briefFromFile('briefs/playbook.md'),
     options: { timeout: '15m' },
@@ -315,11 +315,11 @@ function createContractPlaybook(judgeSeat: TeamSeat, engines: ContractPlaybookEn
         desc: 'For each clause that breaks a rule, write the replacement wording the playbook allows, with the rule it comes from.',
         gate: 'Every breaking clause has a redline, no redline goes further than its rule, and a checker from another family has accepted the set.',
         reviewedBy: 'playbook-check',
-        // The judge. After a round the checker did not pass, Jev reads the
+        // The decision. After a round the checker did not pass, Jev reads the
         // findings and the rounds so far and says whether another round is
         // worth it, for a finding tagged block too. With no
-        // cap, the rounds end when the judge stops them or the review passes.
-        refine: judge(judgeSeat),
+        // cap, the rounds end when the decision stops them or the review passes.
+        refine: decision(decisionSeat),
       }),
 
       stage('positions', {
@@ -348,7 +348,7 @@ function createContractPlaybook(judgeSeat: TeamSeat, engines: ContractPlaybookEn
 // The run waits for the lawyer and prints the address of a page to answer
 // on. The wait lives in this process: stop it before the lawyer answers,
 // and the next run starts again from the first stage.
-const result = await run(createContractPlaybook(judgeSeat), {
+const result = await run(createContractPlaybook(decisionSeat), {
   onCallback: 'wait',
   monitor: true,
   onEvent: (event) => console.log(event.kind === 'monitor' ? `Answer the lawyer's question on ${event.url}` : formatEvent(event)),
@@ -366,41 +366,41 @@ console.log(JSON.stringify(result.outcome, null, 2));
 flowchart LR
   msa[("contracts/msa.md")] --> clauses["clauses: Claude"]
   clauses --> redline["redline: Claude, checked by Codex"]
-  redline -->|findings| judge["judge: Jev"]
-  judge -->|continue| redline
-  judge --> positions["positions: Claude, checked by Codex, refine: 3"]
+  redline -->|findings| decision["decision: Jev"]
+  decision -->|continue| redline
+  decision --> positions["positions: Claude, checked by Codex, refine: 3"]
   positions -.-> negotiate{{"negotiate: the lawyer"}}
   negotiate -->|sendsBackTo| redline
 ```
 
 ## When the loop stops
 
-When the checker fails the set, the judge reads the use case from the
+When the checker fails the set, the decision reads the use case from the
 brief, the findings and every round so far, and says whether another round
 is worth it. A finding the checker tags block, here a never-sign clause with
-no redline, goes to the judge too. The judge scores every finding the same
+no redline, goes to the decision too. The decision scores every finding the same
 way, from cosmetic to blocking, and a finding goes back when its score
 clears the send-back bar for its level, a lower bar for a blocking score.
 The loop goes round again while a finding goes back and stops when the
-judge's answers end it. With no cap, a run ends when the judge stops it or
+decision's answers end it. With no cap, a run ends when the decision stops it or
 the review passes. To bound
-the rounds as well, pass `judge(judgeSeat, { cap: 3 })`: it allows three
-[refinements](/concepts/feedback-loops#counting-rounds), and the judge reads
+the rounds as well, pass `decision(decisionSeat, { cap: 3 })`: it allows three
+[refinements](/concepts/feedback-loops#counting-rounds), and the decision reads
 the review of the last draft too. There, letting the redlines stand passes
 the run, a `product_decision` buys exactly one more round for a change the
 person asks for (an answer that sends nothing back lets the work stand),
-and findings the judge still calls impactful grant one more round
+and findings the decision still calls impactful grant one more round
 while their count falls or pause the run for a person when they do not.
-Anything else fails the run. The judge's recorded answer
-for the offline run is in `judge.json`.
-[A judge stops the loop](/patterns/judge-stops-the-loop) has the questions
+Anything else fails the run. The decision's recorded answer
+for the offline run is in `decision.json`.
+[A decision stops the loop](/patterns/decision-stops-the-loop) has the questions
 and the rule.
 
 ## Next steps
 
 - [A person decides](/patterns/approval): the lawyer's question as a step,
   and how the answer reaches a paused run.
-- [A judge stops the loop](/patterns/judge-stops-the-loop): the judge's
+- [A decision stops the loop](/patterns/decision-stops-the-loop): the decision's
   questions, and the same loop as plain graph nodes.
 - [A writer and a reviewer](/patterns/writer-and-reviewer): the writer and
   checker pair on its own.

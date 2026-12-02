@@ -16,7 +16,7 @@ import { LoopError } from './core/errors.js';
 import { loop } from './core/loop.js';
 import { kickback, revisionFromOutcome } from './core/feedback.js';
 import { reviewPanel } from './core/synthesis.js';
-import { isJudge } from './core/judge.js';
+import { isDecision } from './core/judge.js';
 import {
   recordedFamilyGate,
   recordRoundChange,
@@ -26,7 +26,7 @@ import {
   review,
 } from './core/refine.js';
 import { assertDistinctSeats, seatIdentity } from './core/seat.js';
-import type { ConditionInput, DagConfig, Job, JobContext, Judge, Outcome } from './core/types.js';
+import type { ConditionInput, DagConfig, Job, JobContext, Decision, Outcome } from './core/types.js';
 import { checkpointInteraction, humanReview, interactionIdentity, jsonSnapshot, requestInteraction, type InteractionBinding } from './core/interaction.js';
 
 import { goalCheckJob } from './goal.js';
@@ -64,13 +64,13 @@ export interface WorkflowStageBase {
    * to 3 more builds; on a stage a person reviews it spends a refinement. A
    * reviewed stage that is also a send-back target has one count: its own
    * reviews and the send-backs to it share the N refinements in a run. Or
-   * `judge(seat)`
+   * `decision(seat)`
    * to let a seat decide between a review's verdict and the send-back. With
-   * no cap, the rounds end when the judge stops them or the review passes.
-   * `judge(seat, { cap: N })` allows at most N refinements, and the judge's
+   * no cap, the rounds end when the decision stops them or the review passes.
+   * `decision(seat, { cap: N })` allows at most N refinements, and the decision's
    * answer about the last build's review decides the outcome.
    */
-  readonly refine?: number | Judge;
+  readonly refine?: number | Decision;
   /** An interrupted attempt may run again without a person's reconciliation. */
   readonly retrySafe?: boolean;
 }
@@ -86,7 +86,7 @@ export interface WorkflowStageBase {
  * reviews: each round, this seat reads the brief, the stage's `desc` and
  * `gate`, and the work, and marks each requirement met or unmet. Any unmet
  * requirement sends the round back to the builder with its evidence; the
- * reviewers do not run that round, and a judge does not decide it.
+ * reviewers do not run that round, and a decision does not decide it.
  */
 export type WorkflowStage = WorkflowStageBase & {
 } & (
@@ -221,9 +221,9 @@ function refineCount(refine: number | undefined, label: string): number {
   return refine;
 }
 
-/** The numeric cap, whichever shape `refine` was given; none for a judge with no cap. */
-function refineCap(refine: number | Judge): number | undefined {
-  return isJudge(refine) ? refine.cap : refine;
+/** The numeric cap, whichever shape `refine` was given; none for a decision with no cap. */
+function refineCap(refine: number | Decision): number | undefined {
+  return isDecision(refine) ? refine.cap : refine;
 }
 
 function optionalFlag(optional: unknown): boolean | undefined {
@@ -232,13 +232,13 @@ function optionalFlag(optional: unknown): boolean | undefined {
   return optional;
 }
 
-function refineOf(config: WorkflowStage): number | Judge {
+function refineOf(config: WorkflowStage): number | Decision {
   if (config.refine === undefined) return 1;
-  if (isJudge(config.refine)) return config.refine;
+  if (isDecision(config.refine)) return config.refine;
   return refineCount(config.refine, 'refine');
 }
 
-function refineForStage(config: WorkflowStage, receivesKickback: boolean): number | Judge {
+function refineForStage(config: WorkflowStage, receivesKickback: boolean): number | Decision {
   if ('reviewedBy' in config && config.reviewedBy) return refineOf(config);
   if (receivesKickback) return refineOf(config);
   if (config.refine !== undefined) {
@@ -492,7 +492,7 @@ function stageWork(brief: BriefSource, named: NamedStage): {
   readonly brief: BriefSource;
   readonly config: WorkflowStage;
   readonly writes: readonly string[];
-  readonly refine: number | Judge;
+  readonly refine: number | Decision;
 } {
   return {
     name: named.name,
@@ -546,7 +546,7 @@ function stageJob(
     };
     // The goal check runs first every round, a round with a missing file
     // included. An unmet requirement goes straight back to the builder: no
-    // review and no judge that round. The reviewers still wait for every
+    // review and no decision that round. The reviewers still wait for every
     // declared file.
     const goal = config.goal === undefined ? undefined : goalCheckJob(`${named.name}-goal`, config.goal, {
       text: brief.brief,
@@ -570,7 +570,7 @@ function stageJob(
       if (checked.status !== 'pass') return checked;
       const missing = await artifactGate(ctx);
       // The passing outcome stays the goal check's: its verdicts are the
-      // evidence a judge of this stage reads.
+      // evidence a decision of this stage reads.
       return missing.status === 'pass' ? checked : missing;
     };
     // Review events use a child path. The jobs' role tags, not their paths,
@@ -595,8 +595,8 @@ function stageJob(
         `${named.name} writes`),
       max,
     });
-    // The goal check runs ahead of the panel each round. With a judge, it
-    // runs inside the judge's round, so a run that resumes at the judge's
+    // The goal check runs ahead of the panel each round. With a decision, it
+    // runs inside the decision's round, so a run that resumes at the decision's
     // question does not check the goal again. The stage's write files draw
     // on the same check budget a dag() node's review() gives (checkRounds,
     // 3); an unmet goal counts as a review round, as in every form.
@@ -845,7 +845,7 @@ export function workflow(name: string, config: WorkflowConfig): Job {
     const file = writesOf(stageConfig)[0];
     // The stage's own `refine` rides onto its node as the send-back policy:
     // a reviewed stage's own reviews run inside its job, and the node-level
-    // refine governs the send-backs later stages declare to it. A judge on
+    // refine governs the send-backs later stages declare to it. A decision on
     // it is used as-is (the dag consults it); a plain count is the rounds.
     // Only a reviewed stage or a send-back target declares one.
     const reviewed = 'reviewedBy' in stageConfig && stageConfig.reviewedBy !== undefined;
@@ -858,7 +858,7 @@ export function workflow(name: string, config: WorkflowConfig): Job {
       needs: stageDependencies(config.stages, index),
       ...(named.config.sendsBackTo === undefined ? {} : { sendsBackTo: named.config.sendsBackTo }),
       ...(refine === undefined ? {} : {
-        refine: isJudge(refine) ? review({ judge: refine }) : review({ rounds: refine }),
+        refine: isDecision(refine) ? review({ decision: refine }) : review({ rounds: refine }),
       }),
       ...(named.config.desc === undefined ? {} : { desc: named.config.desc }),
       ...(named.config.gate === undefined ? {} : { gate: named.config.gate }),

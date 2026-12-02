@@ -5,7 +5,7 @@ description: "@obversa/engine-anthropic-api: text-only requests straight to the 
 
 `@obversa/engine-anthropic-api` calls the Anthropic Messages API directly:
 it streams tokens as they arrive and starts no command-line process. Use it
-for a seat that only needs text, a judge or a scorer, where a coding agent's
+for a seat that only needs text, a decision or a scorer, where a coding agent's
 tools and workspace would be wasted.
 
 It loads none of your own setup, so it always runs clean and has no `clean` option. Its
@@ -101,7 +101,7 @@ engine to `run()` in `engines` or bind it to a graph node.
 
 ## Next steps
 
-- [Evals in an agent workflow](/reviewing/evals): the judge and scorer seats
+- [Evals in an agent workflow](/reviewing/evals): the decision and scorer seats
   this engine suits.
 - [Claude Agent SDK Engine](/packages/engine-claude-agent-sdk): Claude with
   tools and memory, through the host's sign-in.

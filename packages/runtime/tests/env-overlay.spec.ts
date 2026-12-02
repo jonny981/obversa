@@ -237,11 +237,11 @@ describe('agentJob request env', () => {
   });
 });
 
-describe('agentCheck judge request env', () => {
-  it('carries the environment + overlay merge to the judge engine', async () => {
+describe('agentCheck decision request env', () => {
+  it('carries the environment + overlay merge to the decision engine', async () => {
     const repo = await tmpRepo();
     const reqs: AgentRequest[] = [];
-    const judge = new MockEngine((req) => {
+    const decision = new MockEngine((req) => {
       reqs.push(req);
       return JSON.stringify({ verdict: 'yes', confidence: 0.95, reason: 'ok' });
     });
@@ -257,7 +257,7 @@ describe('agentCheck judge request env', () => {
     );
     const { outcome } = await run(job, {
       engine: 'mock',
-      engines: { mock: judge },
+      engines: { mock: decision },
       cwd: repo,
       environment: envir,
     });
@@ -323,9 +323,9 @@ describe('captured output scrubbing', () => {
     expect(r?.output).toContain('port: 3456');
   });
 
-  it('scrubs pinned values a judge echoes before they reach reason/output', async () => {
+  it('scrubs pinned values a decision echoes before they reach reason/output', async () => {
     const repo = await tmpRepo();
-    const judge = new MockEngine((req) =>
+    const decision = new MockEngine((req) =>
       JSON.stringify({
         verdict: 'no',
         confidence: 0.1,
@@ -345,7 +345,7 @@ describe('captured output scrubbing', () => {
       ),
       {
         engine: 'mock',
-        engines: { mock: judge },
+        engines: { mock: decision },
         cwd: repo,
         onEvent: (e: LoopEvent) => {
           if (e.kind === 'loop:condition' && e.which === 'until') result = e.result;

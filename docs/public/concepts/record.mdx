@@ -157,7 +157,7 @@ entry.
 - **Each `dag:node` done line** carries the `usage` and `cost` of the node's
   calls in that attempt, the calls of its `when` check included. When the
   node runs in its own worktree and an agent resolves the merge back, the
-  calls of that merge count too. When a judge accepts a review that failed,
+  calls of that merge count too. When a decision accepts a review that failed,
   the review gets a second done line for the same attempt. That line
   carries the same `usage`, `cost` and `durationMs` as the first. When a
   resume of the same workflow skips a node that finished, the node's new
@@ -213,7 +213,7 @@ attempt. The line carries:
 - **`findings`**: the ids of the findings the round was sent back to
   answer, in the review round that raised them. An id is `finding-` and
   the finding's place in that review's list, so the first is `finding-1`.
-  A judge's `refine:judge` line uses the same ids.
+  A decision's `refine:decision` line uses the same ids.
 
 A node's change is written whether its run passed, failed or threw. A node
 that runs in its own worktree has its change read in that worktree. Otherwise the change counts everything in

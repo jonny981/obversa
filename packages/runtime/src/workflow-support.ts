@@ -2,6 +2,9 @@ import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { cloneFrozenJson, type JsonObject } from '@obversa/api';
+import { ROUNDS, STALE_UNTIL } from './core/context.js';
+import { checkpointInteraction, savedInteraction } from './core/interaction.js';
 import { agentJob } from './core/job.js';
 import { LoopError } from './core/errors.js';
 import { seatIdentity, seatList } from './core/seat.js';
@@ -18,7 +21,7 @@ export {
   requireNoFiles,
   requireNonEmptyFiles,
 } from './core/refine.js';
-export { hasHardTokenBudget } from './core/budget.js';
+export { hasHardTokenBudget, tokenBudgetSnapshot } from './core/budget.js';
 export type { ReviewerSeat } from './core/types.js';
 import type { ReviewerSeat } from './core/types.js';
 
@@ -127,7 +130,7 @@ export function panelReviewers(
       `Review target: ${reviewTarget ?? 'the supplied files and test evidence'}.`,
       stage?.desc ? `Task: ${stage.desc}` : undefined,
       stage?.gate ? `Gate: ${stage.gate}` : undefined,
-      'Judge only that target against this stage gate; do not require files from another stage.',
+      'Assess only that target against this stage gate; do not require files from another stage.',
       reviewer.scope ? `Scope: ${reviewer.scope}` : undefined,
     ].filter(Boolean).join('\n');
     const review = teamAgent(
@@ -169,3 +172,17 @@ export function panelReviewers(
 export { INVALID_TEAM_DECISION, objectAt, outcomeFromAgentText } from './workflow-agent-response.js';
 /** The feedback block a writer's prompt carries on a send-back, so a workflow can size its prompts against an engine's limit. */
 export { feedbackBlock } from './core/feedback.js';
+
+/** Cache an answer by its declared inputs, even if a surrounding loop advances. */
+export function decisionCheckpoint(ctx: JobContext, digest: string, data?: JsonObject): JsonObject | undefined {
+  if (!/^sha256:[a-f0-9]{64}$/.test(digest)) throw new TypeError('decision checkpoint needs a SHA-256 digest');
+  const key = 'obversa:decision:' + digest;
+  const memoryKey = JSON.stringify([key, ctx.workspace.dir]);
+  const scoped = { ...ctx, [ROUNDS]: {}, [STALE_UNTIL]: 0 };
+  if (data !== undefined) {
+    const snapshot = cloneFrozenJson(data) as JsonObject;
+    checkpointInteraction(scoped, [key], digest, snapshot, true);
+    ctx.state[memoryKey] = snapshot;
+  }
+  return (ctx.state[memoryKey] as JsonObject | undefined) ?? savedInteraction(scoped, [key], digest);
+}

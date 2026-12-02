@@ -26,7 +26,7 @@ import type {
   DagNode,
   Job,
   JobContext,
-  Judge,
+  Decision,
   Outcome,
   ResumedStageRecords,
   Workspace,
@@ -50,7 +50,7 @@ import type { EnvHandle } from '../env/environment.js';
 import { LoopError } from './errors.js';
 import { revisionFromOutcome } from './feedback.js';
 import { answeredFindingIds, watchRoundChange, type RoundChange } from './round-change.js';
-import { checkResult, consultJudge, goalVerdicts, judgedFindings, judgeRound, judgeState, minorFindings, productDecisionFeedback, readJudgedWork, type JudgeCheck, type JudgeRound, type JudgeState, type JudgeWork, type SkippedFinding } from './judge.js';
+import { checkResult, consultJudge, goalVerdicts, judgedFindings, judgeRound, judgeState, minorFindings, productDecisionFeedback, readJudgedWork, type DecisionCheck, type DecisionRound, type JudgeState, type DecisionWork, type SkippedFinding } from './judge.js';
 import { compileNodeJob, isReview } from './refine.js';
 import { checkpointInteraction, interactionDeclaration, interactionIdentity, jsonSnapshot, outcomeSnapshot, savedInteraction, type InteractionResponse } from './interaction.js';
 import { DEFAULT_FANOUT_CONCURRENCY } from './concurrency.js';
@@ -200,15 +200,15 @@ export function dag(config: DagConfig): Job {
 
   const stopOnError = config.stopOnError ?? true;
   // The node's own `refine` decides every send-back to it: `rounds` or a
-  // judge's `cap` bounds the re-runs; a judge with no cap sets no limit and
+  // decision's `cap` bounds the re-runs; a decision with no cap sets no limit and
   // is consulted on every request, a request with a block finding and the
   // one after its cap included.
-  const targetJudge = (target: string): Judge | undefined => nodes.get(target)?.refine?.judge;
+  const targetJudge = (target: string): Decision | undefined => nodes.get(target)?.refine?.decision;
   const targetLimit = (target: string): number | undefined => {
     const refine = nodes.get(target)?.refine;
     if (refine === undefined) return 0;
     if (refine.rounds === 'unbounded') return undefined;
-    return refine.judge !== undefined ? refine.judge.cap : refine.rounds ?? 0;
+    return refine.decision !== undefined ? refine.decision.cap : refine.rounds ?? 0;
   };
   // The declared shape a resumed run's record must match.
   const resumeIdentity = (config as DagConfig & { [RESUME_IDENTITY]?: string })[RESUME_IDENTITY]
@@ -306,18 +306,18 @@ export function dag(config: DagConfig): Job {
     const startsAgain = prior !== undefined
       && !(prior.identity === resumeIdentity && prior.workspace === parent.workspace.dir);
     // The saved rounds belong to the same invocation in the same round.
-    const checkpointPath = [...path, '@judge-kickback'];
+    const checkpointPath = [...path, '@decision-kickback'];
     const saved = prior === undefined ? undefined : savedInteraction(parent, checkpointPath, identity);
     let pending = saved?.pending as unknown as { from: string; count: number; state: JudgeState } | undefined;
-    // A judge whose call failed: it is re-asked for the same send-back at
+    // A decision whose call failed: it is re-asked for the same send-back at
     // the same round on resume — unlike `pending`, it waits on no person.
     let judgeRetry = saved?.judgeRetry as unknown as { from: string; count: number; state: JudgeState } | undefined;
     const targetCounts = new Map<string, number>(Object.entries(saved?.targetCounts ?? {}) as [string, number][]);
-    const judgeHistory = new Map<string, JudgeRound[]>(Object.entries(saved?.history ?? {}) as [string, JudgeRound[]][]);
-    // Each target's file as its judge last read it, so each round of the
-    // judge's history records how many lines that round changed.
+    const judgeHistory = new Map<string, DecisionRound[]>(Object.entries(saved?.history ?? {}) as [string, DecisionRound[]][]);
+    // Each target's file as its decision last read it, so each round of the
+    // decision's history records how many lines that round changed.
     const judgeDrafts = new Map<string, string>(Object.entries(saved?.drafts ?? {}) as [string, string][]);
-    // The findings a target's judge skipped, kept across rounds. Every node
+    // The findings a target's decision skipped, kept across rounds. Every node
     // that declares it sends work back to the target reads them on its next
     // run as `ctx.skippedFindings`.
     const judgeSkipped = new Map<string, SkippedFinding[]>(Object.entries(saved?.skipped ?? {}) as unknown as [string, SkippedFinding[]][]);
@@ -329,25 +329,25 @@ export function dag(config: DagConfig): Job {
     // bounded by the same count `checkCounts` is.
     const failCounts = new Map<string, number>(Object.entries(saved?.failCounts ?? {}) as [string, number][]);
     // Each node's own check results of its latest round, ahead of the graph's
-    // check steps in the evidence its judge reads.
-    const nodeChecks = new Map<string, JudgeCheck[]>(Object.entries(saved?.nodeChecks ?? {}) as unknown as [string, JudgeCheck[]][]);
+    // check steps in the evidence its decision reads.
+    const nodeChecks = new Map<string, DecisionCheck[]>(Object.entries(saved?.nodeChecks ?? {}) as unknown as [string, DecisionCheck[]][]);
     // The goal check verdicts of a node that runs its own goal check, saved as
-    // they come, so a judge reads them after a resume reuses the node.
-    const goalPath = [...path, '@judge-goal'];
+    // they come, so a decision reads them after a resume reuses the node.
+    const goalPath = [...path, '@decision-goal'];
     const savedGoals = prior === undefined ? undefined : savedInteraction(parent, goalPath, identity)?.goals;
     const goals = new Map<string, readonly GoalRequirement[]>(Object.entries(savedGoals ?? {}) as unknown as [string, GoalRequirement[]][]);
     let goalsSaved = savedGoals !== undefined;
-    // The git workspace as it was when the work began, which a judge compares
+    // The git workspace as it was when the work began, which a decision compares
     // the work with. It is saved as soon as it is taken, so a resume compares
     // with it too, even after a pause before any round.
-    const judgedNodes = names.filter((name) => nodes.get(name)!.refine?.judge !== undefined);
+    const judgedNodes = names.filter((name) => nodes.get(name)!.refine?.decision !== undefined);
     const judges = judgedNodes.length > 0;
-    const basePath = [...path, '@judge-base'];
+    const basePath = [...path, '@decision-base'];
     const savedBase = prior === undefined ? undefined : savedInteraction(parent, basePath, identity)?.tree;
     const base = typeof savedBase === 'string' ? savedBase
       : judges ? await workTree({ cwd: parent.workspace.dir, signal: parent.signal, ...(parent.fingerprintExcludePaths ? { excludePaths: parent.fingerprintExcludePaths } : {}) }) : undefined;
-    // The outcome a node gave itself, by the outcome a judge put in its place:
-    // a check the judge let stand, or stopped the rounds on, still reads as
+    // The outcome a node gave itself, by the outcome a decision put in its place:
+    // a check the decision let stand, or stopped the rounds on, still reads as
     // the command's own result.
     const ownOutcome = new WeakMap<Outcome, Outcome>();
     // The outcomes of nodes that never started (a failed dependency, or a
@@ -358,7 +358,7 @@ export function dag(config: DagConfig): Job {
       unstarted.add(outcome);
       return outcome;
     };
-    // A round's evidence for a target's judge: every check's latest result,
+    // A round's evidence for a target's decision: every check's latest result,
     // and the goal check's verdicts, from the target's own goal check or a
     // goal node for the same target.
     const roundEvidence = (target: string) => ({
@@ -371,7 +371,7 @@ export function dag(config: DagConfig): Job {
       })],
       goal: [...(goals.get(target) ?? []), ...order.flatMap((name) => goalVerdicts(results.get(name), target) ?? [])],
     });
-    const targetWork = (name: string): JudgeWork => {
+    const targetWork = (name: string): DecisionWork => {
       const node = nodes.get(name)!;
       return {
         ...(config.brief !== undefined ? { brief: config.brief } : {}),
@@ -393,7 +393,7 @@ export function dag(config: DagConfig): Job {
         : randomUUID(),
       ...rounds,
     });
-    parent.emit({ kind: 'dag:start', ts: ts(), path, depth, nodes: names, ...(judges ? { judged: judgedNodes } : {}) });
+    parent.emit({ kind: 'dag:start', ts: ts(), path, depth, nodes: names, ...(judges ? { decisionNodes: judgedNodes } : {}) });
     // After the start, which a record reader takes as the point to forget
     // an earlier run's checkpoints from.
     if (base !== undefined && base !== savedBase) checkpointInteraction(parent, basePath, identity, { tree: base }, true);
@@ -492,7 +492,7 @@ export function dag(config: DagConfig): Job {
       return skipped.length ? skipped : undefined;
     };
     // A node that runs its own review rounds counts them here, with the
-    // send-backs to it, and its judge reads and adds to the same history.
+    // send-backs to it, and its decision reads and adds to the same history.
     const targetRounds = (name: string): TargetRounds => ({
       get builds() { return targetCounts.get(name) ?? 0; },
       set builds(value) { if (value !== (targetCounts.get(name) ?? 0)) targetCounts.set(name, value); },
@@ -531,7 +531,7 @@ export function dag(config: DagConfig): Job {
     // or judged, the graph saves them, with the passed outcomes, whenever a
     // node finishes, a send-back is accepted, or the graph pauses. A resume
     // after a pause, an abort, a crash, a failure or a pass counts on from the same round, with
-    // the same judge history. A node that did not pass runs again on the
+    // the same decision history. A node that did not pass runs again on the
     // resume, as the same attempt.
     // A skipped node is not kept: the resume asks its condition again.
     const kept = (o: Outcome): boolean =>
@@ -540,7 +540,7 @@ export function dag(config: DagConfig): Job {
     const wroteSoFar = () => Object.fromEntries([...results]
       .map(([name, o]) => [name, wroteFiles(nodes.get(name)!, o)] as const)
       .filter(([, files]) => files.length));
-    // The outcome each saved node gave itself, where a judge put another in its place.
+    // The outcome each saved node gave itself, where a decision put another in its place.
     const ownOutcomes = (saving: readonly string[]) => Object.fromEntries(saving.flatMap((name) => {
       const own = ownOutcome.get(results.get(name)!);
       return own === undefined ? [] : [[name, outcomeSnapshot(own)]];
@@ -787,7 +787,7 @@ export function dag(config: DagConfig): Job {
       phase: 'done' | 'skip',
     ): Outcome => {
       // A pass after send-backs still carries the findings the target's
-      // judge held back from round 2 on: the list a person reads before the
+      // decision held back from round 2 on: the list a person reads before the
       // work lands. A pass that names its own list keeps it, with the
       // collected entries it does not already have added on.
       const minors = outcome.status === 'pass'
@@ -875,7 +875,7 @@ export function dag(config: DagConfig): Job {
         // memo/results were cleared for the dirty subgraph, so run() re-enters).
         attempts.set(name, (attempts.get(name) ?? 0) + 1);
         // A node that runs again, a failed one on a resume included, earns a
-        // fresh verdict; its target's rounds and judge history stay.
+        // fresh verdict; its target's rounds and decision history stay.
         rejected.delete(name);
         // Whole node is guarded: a throw anywhere (dep resolution, `when`, the
         // job) becomes a recorded outcome, so the DAG always reaches `dag:end`.
@@ -981,9 +981,9 @@ export function dag(config: DagConfig): Job {
     // Cross-node feedback: a node may return a send-back asking an earlier
     // node to redo work. We re-run the target + its dependents (the cycle lives
     // in execution, the graph stays acyclic). The target's own `refine`
-    // bounds and steers the re-runs: `rounds` or a judge's `cap` bounds them;
-    // a judge with no cap re-runs until it stops the rounds or the review
-    // passes. A target the sender never declared fails the sender. The judge
+    // bounds and steers the re-runs: `rounds` or a decision's `cap` bounds them;
+    // a decision with no cap re-runs until it stops the rounds or the review
+    // passes. A target the sender never declared fails the sender. The decision
     // saves its own state when it pauses to ask a question.
     let judgePaused = false;
     const emitKickback = (
@@ -1042,7 +1042,7 @@ export function dag(config: DagConfig): Job {
       const { reason } = request;
       // The round is the target's build under review: one more than its
       // builds before it, the send-backs to it that were carried out and
-      // the rounds it ran on its own reviews. A request the judge lets
+      // the rounds it ran on its own reviews. A request the decision lets
       // stand, or a second reviewer of the same build, is the same round.
       const waiting = pending?.from === from ? pending : judgeRetry?.from === from ? judgeRetry : undefined;
       const count = waiting !== undefined ? waiting.count : (targetCounts.get(to) ?? 0) + 1;
@@ -1052,13 +1052,13 @@ export function dag(config: DagConfig): Job {
       // The one round rule: the target's own `refine` counts its rounds.
       const round = roundRule(count, limit);
 
-      // A judge stands between the review's verdict and the send-back,
+      // A decision stands between the review's verdict and the send-back,
       // for every finding, a block included. The
       // request after the cap's last kickback is the last round's review:
-      // the judge is still asked, and no kickback follows its answer.
+      // the decision is still asked, and no kickback follows its answer.
       const requestFindings = request.findings ?? [];
-      // A revision that skips the judge (an unmet requirement) goes straight back.
-      const cfgJudge = request.skipJudge ? undefined : targetJudge(to);
+      // A revision that skips the decision (an unmet requirement) goes straight back.
+      const cfgJudge = request.skipDecision ? undefined : targetJudge(to);
       const { lastRound } = round;
       let effectiveReason = reason;
       let effectiveFindings = request.findings;
@@ -1067,20 +1067,20 @@ export function dag(config: DagConfig): Job {
       // review it lands on, each time one is asked and answered: the person
       // answering is the bound. `converging` marks a send-back the spent cap
       // granted because the acted-on count fell. Both set only inside the
-      // judge block.
+      // decision block.
       let granted = false;
       let converging = false;
       if (cfgJudge !== undefined) {
         const history = judgeHistory.get(to) ?? [];
         const work = targetWork(to);
         const { draft, changedLines, tree } = await readJudgedWork(parent.workspace.dir, work, { draft: judgeDrafts.get(to), tree: history.at(-1)?.tree }, parent.fingerprintExcludePaths);
-        // A judge paused on a failed call, like a pending product
+        // A decision paused on a failed call, like a pending product
         // decision, is asked again over the state it saved: the same
         // draft, findings and evidence its first call read.
         const state: JudgeState = waiting !== undefined ? waiting.state : judgeState({
-          work, draft, tree, ...roundEvidence(to), productFeedback: productFeedback.get(to) ?? [], latestFindings: requestFindings, skipped: judgeSkipped.get(to) ?? [], rounds: history, round: round.judge,
+          work, draft, tree, ...roundEvidence(to), productFeedback: productFeedback.get(to) ?? [], latestFindings: requestFindings, skipped: judgeSkipped.get(to) ?? [], rounds: history, round: round.decision,
         });
-        // The judge runs as part of the node that sent the work back:
+        // The decision runs as part of the node that sent the work back:
         // inside that node's timeout and the graph's concurrency limit.
         const result = await concurrency(() => consultJudge(cfgJudge, state, nodeCtx(from, undefined), [...path, from], {
           target: to, identity: interactionIdentity({ identity, from, to }), pending: pending?.from === from,
@@ -1102,7 +1102,7 @@ export function dag(config: DagConfig): Job {
         if (draft === undefined) judgeDrafts.delete(to); else judgeDrafts.set(to, draft);
         // The decision replaces the saved question: a resume keeps the round.
         saveRounds();
-        // When the judge stops the rounds, or after the last round the cap
+        // When the decision stops the rounds, or after the last round the cap
         // allows, `from`'s failure stands with its findings, and its outcome
         // says why the run stopped there.
         const stopWith = (why: string) => {
@@ -1124,7 +1124,7 @@ export function dag(config: DagConfig): Job {
           const failed = results.get(from)!;
           const minors = minorFindings(judgeSkipped.get(to) ?? []);
           // The target's standing pass carries the collected list too: it
-          // ran before the judge called these findings minor, so its
+          // ran before the decision called these findings minor, so its
           // recorded outcome is updated in place, keeping the entries its
           // own reviews already collected.
           const standing = results.get(to);
@@ -1158,8 +1158,8 @@ export function dag(config: DagConfig): Job {
         granted = 'answer' in result && lastRound && limit !== undefined;
         if ('answer' in result) {
           // A person's answer goes back to the target as this round's
-          // feedback; the judge sees the result only after it is reviewed.
-          // The judge decided each finding before asking: the answer goes with the findings those decisions send back.
+          // feedback; the decision sees the result only after it is reviewed.
+          // The decision decided each finding before asking: the answer goes with the findings those decisions send back.
           const answered = judgedFindings(requestFindings, { findings: result.state.decided }, result.state.skipped ?? [], count);
           judgeSkipped.set(to, answered.skipped);
           // The person's call can let the work stand — an approval, "hold
@@ -1174,7 +1174,7 @@ export function dag(config: DagConfig): Job {
             continue;
           }
           productDecision = productDecisionFeedback(result.answer, answered.acted, { target: to, source: request.source ?? from, granted, ...(result.state.handoff === true ? { handoff: true } : {}) });
-          effectiveReason = `${reason} (a person answered the judge's ${result.state.handoff === true ? 'hand-off' : 'product decision'})`;
+          effectiveReason = `${reason} (a person answered the decision's ${result.state.handoff === true ? 'hand-off' : 'product decision'})`;
         }
         const decision = 'decision' in result ? result.decision : undefined;
         converging = decision?.converging === true;
@@ -1185,7 +1185,7 @@ export function dag(config: DagConfig): Job {
         if (decision?.again === false) {
           emitKickback(from, to, `${reason} (${decision.reason})`, false, count, limit, decision.reason);
           if (decision.stop === 'ship') {
-            // Holds or over-polishing: the work stands with the judge's reason.
+            // Holds or over-polishing: the work stands with the decision's reason.
             await shipWith(decision.reason);
             continue;
           }
@@ -1339,9 +1339,9 @@ export function dag(config: DagConfig): Job {
 
 /** A one-line summary of a node's `refine` for the plan render. */
 function refineSummary(refine: NonNullable<DagNode['refine']>): string {
-  const policy = refine.judge === undefined
+  const policy = refine.decision === undefined
     ? `rounds ${refine.rounds ?? 0}`
-    : `judge${refine.judge.cap === undefined ? '' : ` cap ${refine.judge.cap}`}`;
+    : `decision${refine.decision.cap === undefined ? '' : ` cap ${refine.decision.cap}`}`;
   const checks = [
     refine.checks.length ? `${refine.checks.length} check${refine.checks.length === 1 ? '' : 's'}` : null,
     refine.goal === undefined ? null : 'goal',

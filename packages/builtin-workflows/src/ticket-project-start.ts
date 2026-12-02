@@ -2,7 +2,8 @@ import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { validateCallbackRequest, validateCallbackResponse, type RunOptions } from '@obversa/runtime';
+import { validateCallbackRequest, validateCallbackResponse, type JsonValue, type RunOptions } from '@obversa/runtime';
+import { renderTicketMermaid } from './ticket-mermaid.js';
 import { runProject, checkProjectSetup, type defineJob, type ProjectSettings } from './ticket-project.js';
 
 export type { ProjectSettings, ProjectBindings, BindProject } from './ticket-project.js';
@@ -37,9 +38,14 @@ function bindingPaths(workflow: URL, settings: ProjectSettings) {
 export async function answerTicketApproval(
   workflowUrl: string | URL, settings: ProjectSettings, ticket: string, requestId: string, approved: boolean,
 ): Promise<void> {
-  if (!ticket.trim() || !requestId.trim() || typeof approved !== 'boolean') {
-    throw new TypeError('An approval answer needs the ticket, request ID and decision');
-  }
+  if (typeof approved !== 'boolean') throw new TypeError('An approval answer must be true or false');
+  return answerTicketRequest(workflowUrl, settings, ticket, requestId, { approved }, false);
+}
+
+async function answerTicketRequest(
+  workflowUrl: string | URL, settings: ProjectSettings, ticket: string, requestId: string, response: JsonValue, typed: boolean,
+): Promise<void> {
+  if (!ticket.trim() || !requestId.trim()) throw new TypeError('An answer needs the ticket and request ID');
   if (typeof settings.bindings !== 'function') throw new TypeError('Connect the project bindings in obversa.config.ts');
   const resolved = bindingPaths(file(workflowUrl, 'Workflow'), settings);
   let callbacks;
@@ -53,9 +59,10 @@ export async function answerTicketApproval(
   const pending = (await callbacks.listPending()).find(request => request.requestId === requestId);
   if (!pending) throw new Error('No pending approval ' + requestId + ' for ticket ' + ticket);
   const request = validateCallbackRequest(pending);
-  const response = { approved };
+  if (isTypedDecision(request) !== typed) throw new Error(typed
+    ? 'This request needs the approve or reject command' : 'This request needs the answer command');
   const validation = validateCallbackResponse(response, request.responseSchema);
-  if (!validation.ok) throw new Error('This request does not accept an approval answer: ' + validation.reason);
+  if (!validation.ok) throw new Error('This request does not accept that answer: ' + validation.reason);
   const router = 'ticket operator';
   const claim = await callbacks.claim(requestId, router);
   if (!claim.ok) throw new Error('Could not claim approval ' + requestId + ': ' + claim.kind);
@@ -68,7 +75,12 @@ export async function answerTicketApproval(
   }
 }
 
-function approvalCommand(runnerPath: string, verb: 'approve' | 'reject', ticket: string, requestId: string) {
+function isTypedDecision(request: ReturnType<typeof validateCallbackRequest>) {
+  const input = request.input;
+  return input !== null && typeof input === 'object' && !Array.isArray(input) && (input as { kind?: string }).kind === 'typed-decision';
+}
+
+function requestCommand(runnerPath: string, verb: 'approve' | 'reject' | 'answer', ticket: string, requestId: string) {
   const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
   return ['pnpm exec tsx', quote(resolve(runnerPath)), verb, quote(ticket), quote(requestId)].join(' ');
 }
@@ -101,10 +113,11 @@ export async function startProject(workflowUrl: string | URL, settings: ProjectS
   if (!await hasPendingProject(loaded.records)) checkProjectSetup(workflow, settings, declaration);
   const bindings = await settings.bindings(loaded);
   const panels = Object.values(declaration.body.nodes).filter(node => 'body' in node);
-  const used = new Set(panels.flatMap(node => [node.body.engine, ...node.review.reviewers.map(role => role.review.engine),
-    ...[node.review.synthesise, node.review.verify].flatMap(role => role ? [role.engine] : [])]));
-  const sameChange = panels.some(node => node.review.synthesise) ? undefined : settings.sameChange;
-  if (sameChange !== undefined) used.add(sameChange);
+  const decisionEngines = Object.values(declaration.body.nodes).flatMap(node =>
+    'kind' in node && node.kind === 'decision' ? [node.engine] : []);
+  const used = new Set([...decisionEngines, ...panels.flatMap(node => [node.body.engine,
+    ...node.review.reviewers.map(role => role.review.engine),
+    ...[node.review.synthesise, node.review.verify].flatMap(role => role ? [role.engine] : [])])]);
   async function bind(alias: string) {
     const spec = Object.hasOwn(settings.engines, alias) && settings.engines[alias];
     if (!spec) throw new TypeError('No engine configured for ' + alias);
@@ -116,14 +129,28 @@ export async function startProject(workflowUrl: string | URL, settings: ProjectS
     return bindings.engines[adapter]!(model);
   }
   const engines = Object.fromEntries(await Promise.all([...used].map(async alias => [alias, await bind(alias)] as const)));
-  const legacyAlias = settings.judge;
+  function showDecisionAnswer(ticket: string, outcome: { readonly data?: unknown }) {
+    if (!report || !runnerPath) return;
+    try {
+      const request = validateCallbackRequest(outcome.data);
+      if (isTypedDecision(request)) {
+        report(request.decisionText);
+        const schema = request.responseSchema as { properties?: Record<string, { enum?: JsonValue[] }> };
+        for (const [name, property] of Object.entries(schema.properties ?? {})) {
+          if (property.enum) report(name + ' accepts ' + property.enum.map(value => JSON.stringify(value)).join(' or '));
+        }
+        report('To answer, run ' + requestCommand(runnerPath, 'answer', ticket, request.requestId) + " '<JSON object>'");
+      }
+    } catch { /* Only callback-shaped pauses carry a request. */ }
+  }
   return runProject(workflow, {
-    engines, ...(sameChange !== undefined && { sameChange }), ...(legacyAlias === undefined ? {} : { judge: legacyAlias }), records: loaded.records, report, tracker: bindings.tracker, curate: bindings.curate,
+    engines, records: loaded.records, decisionBudget: budget, decisionTimeoutMs: timeout, report, onDecisionWait: showDecisionAnswer, tracker: bindings.tracker, curate: bindings.curate,
     ...(settings.projectRules === undefined ? {} : { projectRules: settings.projectRules }),
     ...(settings.openItems === undefined ? {} : { openItems: settings.openItems }),
     host: {
       branch: bindings.host.branch,
       target: bindings.host.target,
+      ...(bindings.host.approvals && { approvals: id => bindings.host.approvals!(id) }),
       async open(id, base) {
         const session = await bindings.host.open(id, base);
         const deadline = AbortSignal.timeout(timeout);
@@ -136,26 +163,43 @@ export async function startProject(workflowUrl: string | URL, settings: ProjectS
               || event.phase !== 'done' || event.outcome?.status !== 'paused') return;
             let request;
             try { request = validateCallbackRequest(event.outcome.data); } catch { return; }
-            if (shown.has(request.requestId) || !validateCallbackResponse({ approved: true }, request.responseSchema).ok) return;
+            if (shown.has(request.requestId)) return;
             shown.add(request.requestId);
-            report('To approve, run ' + approvalCommand(runnerPath, 'approve', id, request.requestId));
-            report('To reject, run ' + approvalCommand(runnerPath, 'reject', id, request.requestId));
+            if (isTypedDecision(request)) {
+              showDecisionAnswer(id, event.outcome);
+              return;
+            }
+            if (!validateCallbackResponse({ approved: true }, request.responseSchema).ok) return;
+            report('To approve, run ' + requestCommand(runnerPath, 'approve', id, request.requestId));
+            report('To reject, run ' + requestCommand(runnerPath, 'reject', id, request.requestId));
           },
           signal: session.signal ? AbortSignal.any([session.signal, deadline]) : deadline,
           budget: hardBudget(session.budget, budget),
         };
       },
     },
-  }, declaration, legacyAlias === undefined ? undefined : () => bind(legacyAlias));
+  }, declaration);
 }
 
 /** Command-line entry for a copied workflow. A pause has the same exit code as the runtime. */
 export async function projectMain(workflow: URL, declaration: Declaration, settings: ProjectSettings, args: readonly string[] = process.argv.slice(2)): Promise<number> {
   try {
+    if (args.length === 1 && args[0] === 'diagram') {
+      console.log(renderTicketMermaid(declaration));
+      return 0;
+    }
     if (args.length) {
-      const [action, ticket, requestId] = args;
+      const [action, ticket, requestId, json] = args;
+      if (args.length === 4 && action === 'answer' && ticket && requestId && json) {
+        let response: JsonValue;
+        try { response = JSON.parse(json); }
+        catch { throw new TypeError('Pass a JSON object with the requested property values'); }
+        await answerTicketRequest(workflow, settings, ticket, requestId, response, true);
+        console.log('Recorded decision answer for ' + ticket);
+        return 0;
+      }
       if (args.length !== 3 || (action !== 'approve' && action !== 'reject') || !ticket || !requestId) {
-        throw new TypeError('Use approve TICKET REQUEST_ID or reject TICKET REQUEST_ID');
+        throw new TypeError('Use approve TICKET REQUEST_ID, reject TICKET REQUEST_ID, answer TICKET REQUEST_ID JSON, or diagram');
       }
       await answerTicketApproval(workflow, settings, ticket, requestId, action === 'approve');
       console.log('Recorded ' + (action === 'approve' ? 'approval' : 'rejection') + ' for ' + ticket);

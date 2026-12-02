@@ -75,13 +75,13 @@ function findingLine(finding: FeedbackFinding): string {
   const disputed = finding.disputed
     ? ` Disputed: ${(finding.votes ?? []).map((vote) => `${vote.reviewer} ${vote.vote} (${oneLine(vote.reason)})`).join('; ')}.`
     : '';
-  // The judge's level and confidence ride a finding it sent back unsure:
+  // The decision's level and confidence ride a finding it sent back unsure:
   // its answer sat under the hand-off floor, so the builder knows how much
   // weight to give the call.
-  const unsure = finding.judgeLevel !== undefined && finding.judgeConfidence !== undefined
-    ? ` unsure (${finding.judgeLevel}, ${finding.judgeConfidence.toFixed(2)} confidence)` : '';
-  const judge = finding.judgeReason ? ` Why the judge sent it back${unsure}: ${oneLine(finding.judgeReason)}` : '';
-  return `- ${reviewer}[${severity}]: ${oneLine(finding.evidence)}${decision}${recommendation}${disputed}${judge}`;
+  const unsure = finding.decisionLevel !== undefined && finding.decisionConfidence !== undefined
+    ? ` unsure (${finding.decisionLevel}, ${finding.decisionConfidence.toFixed(2)} confidence)` : '';
+  const explanation = finding.decisionReason ? ` Why the decision sent it back${unsure}: ${oneLine(finding.decisionReason)}` : '';
+  return `- ${reviewer}[${severity}]: ${oneLine(finding.evidence)}${decision}${recommendation}${disputed}${explanation}`;
 }
 
 function defaultReason(findings: FeedbackFinding[] | undefined): string {
@@ -1090,7 +1090,7 @@ export function reviewContext(config: ReviewContextConfig) {
       // Unlike the git probes, an unspawnable or aborted command would otherwise
       // reject out of reviewContext and throw the whole review. Guard it, and
       // never report `exit: 0` for a command that did not actually run — that
-      // would tell the judge the tests passed.
+      // would tell the decision the tests passed.
       const result = await runRuntimeProcess({
         executable: config.tests.command,
         args: config.tests.args ?? [],

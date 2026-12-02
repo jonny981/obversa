@@ -34,6 +34,12 @@ export function hasHardTokenBudget(ctx: BudgetContext): boolean {
   return budget !== undefined && !budget.soft && Number.isFinite(budget.limit) && budget.limit > 0;
 }
 
+/** Return the recorded token spend without exposing the mutable budget. */
+export function tokenBudgetSnapshot(ctx: BudgetContext) {
+  const budget = ctx.budget;
+  return budget && { limit: budget.limit, spent: budget.spent(), remaining: budget.remaining() };
+}
+
 export class Budget {
   readonly limit: number;
   readonly headroom: number;

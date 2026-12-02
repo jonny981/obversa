@@ -1,7 +1,7 @@
 import {
   commandSucceeds,
   gateJob,
-  isJudge,
+  isDecision,
   review,
   type Job,
   type Review,
@@ -73,8 +73,8 @@ export function assertRefineBudget(budget: RefineBudget, targets: readonly strin
     if (!targets.includes(target)) {
       throw new TypeError(`refine names a target that takes no send-backs: ${target}`);
     }
-    // A judge validates its own cap in `judge()`; nothing more to check here.
-    if (isJudge(limit)) continue;
+    // A decision validates its own cap in `decision()`; nothing more to check here.
+    if (isDecision(limit)) continue;
     if (!Number.isInteger(limit) || limit < 0) {
       throw new TypeError('refine must be a non-negative integer or target budget map');
     }
@@ -86,7 +86,7 @@ export function assertRefineBudget(budget: RefineBudget, targets: readonly strin
  * target. */
 export function nodeRefine(budget: RefineBudget, name: string): Review {
   const limit = typeof budget === 'number' ? budget : (budget[name] ?? 0);
-  return isJudge(limit) ? review({ judge: limit }) : review({ rounds: limit });
+  return isDecision(limit) ? review({ decision: limit }) : review({ rounds: limit });
 }
 
 export function teamTest(input: TeamInput): Job {

@@ -1,5 +1,5 @@
 /**
- * A judge: a seat that answers typed questions about a piece of work and the
+ * A decision: a seat that answers typed questions about a piece of work and the
  * rounds spent on it so far, in place of a plain review-round count. Used on
  * a `workflow()` stage's `refine` and in a `dag()` node's `review()`, between
  * a review's verdict and the send-back.
@@ -28,15 +28,15 @@ import type {
   FindingLevel,
   GoalRequirement,
   Job,
-  Judge,
-  JudgeAnswer,
-  JudgeCheck,
-  JudgeQuestions,
+  Decision,
+  DecisionAnswer,
+  DecisionCheck,
+  DecisionQuestions,
   JobContext,
-  JudgePacket,
-  JudgeQuestion,
-  JudgeRound,
-  JudgeWork,
+  DecisionPacket,
+  DecisionQuestion,
+  DecisionRound,
+  DecisionWork,
   RepeatFinding,
   SkippedFinding,
 } from './types.js';
@@ -44,20 +44,20 @@ import type {
 export type {
   FindingDecision,
   FindingLevel,
-  Judge,
-  JudgeAnswer,
-  JudgeCheck,
-  JudgePacket,
-  JudgeQuestion,
-  JudgeQuestions,
-  JudgeRound,
-  JudgeWork,
+  Decision,
+  DecisionAnswer,
+  DecisionCheck,
+  DecisionPacket,
+  DecisionQuestion,
+  DecisionQuestions,
+  DecisionRound,
+  DecisionWork,
   RepeatFinding,
   SkippedFinding,
 } from './types.js';
 
 /**
- * The confidence each judge action needs before the runtime takes it, in
+ * The confidence each decision action needs before the runtime takes it, in
  * one place. Set per action, by the cost of being wrong, and tuned against
  * labelled findings with `tools/calibrate-judge.mjs`; the values below are
  * the starting bars, not measured ones.
@@ -75,7 +75,7 @@ export type {
  *   its own: the finding goes back with a round that is going back anyway,
  *   and is held back when none is.
  */
-export const JUDGE_CONFIDENCE = Object.freeze({
+export const DECISION_CONFIDENCE = Object.freeze({
   sendBack: 0.7,
   sendBackBlocking: 0.6,
   stop: 0.8,
@@ -92,7 +92,7 @@ export const JUDGE_CONFIDENCE = Object.freeze({
  * (e.g. for a use case this wording doesn't fit); `what` names the thing
  * being judged in the wording.
  */
-export function stopQuestions(what = 'the draft'): JudgeQuestions {
+export function stopQuestions(what = 'the draft'): DecisionQuestions {
   return {
     product_decision: {
       type: 'noul',
@@ -117,44 +117,44 @@ export function stopQuestions(what = 'the draft'): JudgeQuestions {
 }
 
 /**
- * A judge for `refine` or a node's `review()`: `seat` runs with workspace mode
+ * A decision for `refine` or a node's `review()`: `seat` runs with workspace mode
  * none (it reads no file itself; everything it needs rides in the prompt),
  * and `questions` defaults to `stopQuestions()`. With no `cap`, the rounds
- * end when the judge stops them or the review passes. A `cap` is an
+ * end when the decision stops them or the review passes. A `cap` is an
  * optional backstop: `cap: N` allows at most N refinements after the first
  * build, so N+1 builds the reviews paid for. A failed check or a missing
  * file sends the work back on the check budget instead (a `dag()` node's
  * `checkRounds`; 3 on a `workflow()` stage a panel reviews), which the cap
  * does not count.
- * The judge is asked about the review of the
+ * The decision is asked about the review of the
  * last build too, and only a stop that lets the work stand passes. `perFinding`
- * asks the judge to call each finding as well: it scores each one from
+ * asks the decision to call each finding as well: it scores each one from
  * cosmetic to blocking, and the runtime sends back only a finding scored
  * impactful or blocking whose answer clears the send-back bar for its level
- * (see `JUDGE_CONFIDENCE`), plus every finding whose answer sits under the
+ * (see `DECISION_CONFIDENCE`), plus every finding whose answer sits under the
  * hand-off floor once any finding is going back: the unsure call rides the
  * send-back with its level, confidence and reason on it, so the record
  * says it went back unsure. It
  * defaults to true with the default questions and to false with a caller's
  * own.
- * A finding the judge holds back never goes back to the builder; it is
+ * A finding the decision holds back never goes back to the builder; it is
  * collected on `minorFindings`, with its level and confidence, for a person
  * to read before the work lands. An unsure one joins that list when no
  * finding goes back. On any pause the person's
- * `"hold"` also keeps back a finding the judge acted on, and an approval
+ * `"hold"` also keeps back a finding the decision acted on, and an approval
  * holds every acted finding they do not name.
- * A `product_decision` the judge asks after the last review the cap allows
+ * A `product_decision` the decision asks after the last review the cap allows
  * buys one more round for a change the person asks for, marked
  * `productDecision` — each time one is asked and answered, so a requested
  * change always reaches the builder. An answer that sends nothing back
  * lets the work stand as a pass instead.
  */
-export function judge(seat: Judge['seat'], opts: { cap?: number; questions?: JudgeQuestions; perFinding?: boolean; interaction?: InteractionBinding } = {}): Judge {
+export function decision(seat: Decision['seat'], opts: { cap?: number; questions?: DecisionQuestions; perFinding?: boolean; interaction?: InteractionBinding } = {}): Decision {
   if (opts.cap !== undefined && (!Number.isSafeInteger(opts.cap) || opts.cap < 1)) {
-    throw new TypeError('judge cap must be a whole number of refinements, 1 or more');
+    throw new TypeError('decision cap must be a whole number of refinements, 1 or more');
   }
   return {
-    kind: 'judge', seat, ...(opts.cap !== undefined ? { cap: opts.cap } : {}), questions: opts.questions ?? stopQuestions(),
+    kind: 'decision', seat, ...(opts.cap !== undefined ? { cap: opts.cap } : {}), questions: opts.questions ?? stopQuestions(),
     perFinding: opts.perFinding ?? opts.questions === undefined,
     ...(opts.interaction ? { interaction: opts.interaction } : {}),
   };
@@ -196,8 +196,8 @@ const LEVEL_REASON: Record<FindingLevel, string> = {
  * `minorFindings` only when none is. The finding's entry under
  * `how.findings` carries the brief lines it touches and its diff hunk.
  */
-export function findingQuestions(findings: readonly FeedbackFinding[]): JudgeQuestions {
-  const questions: Record<string, JudgeQuestion> = {};
+export function findingQuestions(findings: readonly FeedbackFinding[]): DecisionQuestions {
+  const questions: Record<string, DecisionQuestion> = {};
   for (const [index, finding] of findings.entries()) {
     const severity = normalizeFeedbackSeverity(finding.severity);
     const recommendation = finding.recommendation ? ` Recommendation: ${finding.recommendation}` : '';
@@ -210,13 +210,13 @@ export function findingQuestions(findings: readonly FeedbackFinding[]): JudgeQue
   return questions;
 }
 
-export function isJudge(value: unknown): value is Judge {
-  return typeof value === 'object' && value !== null && (value as { kind?: unknown }).kind === 'judge';
+export function isDecision(value: unknown): value is Decision {
+  return typeof value === 'object' && value !== null && (value as { kind?: unknown }).kind === 'decision';
 }
 
 const SEVERITIES: readonly FeedbackActionSeverity[] = ['block', 'should-fix', 'nice-to-have', 'approve'];
 
-/** Every finding, counted by severity, the judge reads numbers, not a list to recount itself. */
+/** Every finding, counted by severity, the decision reads numbers, not a list to recount itself. */
 export function countBySeverity(findings: readonly FeedbackFinding[]): Record<FeedbackActionSeverity, number> {
   const counts = Object.fromEntries(SEVERITIES.map((severity) => [severity, 0])) as Record<FeedbackActionSeverity, number>;
   for (const finding of findings) counts[normalizeFeedbackSeverity(finding.severity)] += 1;
@@ -224,8 +224,8 @@ export function countBySeverity(findings: readonly FeedbackFinding[]): Record<Fe
 }
 
 /**
- * What the judge sees. `cap` rides along so it can reason about how much
- * room is left; it is absent when the judge has no cap.
+ * What the decision sees. `cap` rides along so it can reason about how much
+ * room is left; it is absent when the decision has no cap.
  */
 export interface JudgeState {
   readonly productFeedback?: readonly InteractionResponse[];
@@ -235,31 +235,31 @@ export interface JudgeState {
   /** The target's own `desc` and `gate`. */
   readonly desc?: string;
   readonly gate?: string;
-  /** The git workspace's files when the work began, and as the judge reads them this round. */
+  /** The git workspace's files when the work began, and as the decision reads them this round. */
   readonly base?: string;
   readonly tree?: string;
   /** This round's checks, and the goal check's verdicts, when there are any. */
-  readonly checks?: readonly JudgeCheck[];
+  readonly checks?: readonly DecisionCheck[];
   readonly goal?: readonly GoalRequirement[];
   /** The file being refined, relative to the workspace, when there is one. */
   readonly file?: string;
   /** That file's current content, when there is one. */
   readonly draft?: string;
   readonly latestFindings: readonly FeedbackFinding[];
-  /** Findings the judge held back in earlier rounds, with its reasons. */
+  /** Findings the decision held back in earlier rounds, with its reasons. */
   readonly skipped?: readonly SkippedFinding[];
-  /** The judge's calls on each finding of the round it sent to a person; once the person answers, each carries the call their answer settles (`act` or `hold`, see `personCalls`), so the answer reaches the builder with the findings that go back. */
+  /** The decision's calls on each finding of the round it sent to a person; once the person answers, each carries the call their answer settles (`act` or `hold`, see `personCalls`), so the answer reaches the builder with the findings that go back. */
   readonly decided?: readonly FindingDecision[];
   /** The question a pending ask puts to the person, saved so a resume asks the same one. */
   readonly ask?: string;
-  /** The pending ask is a hand-off: the judge's answer was under its action's bar or named no fitting option, so a person decides. */
+  /** The pending ask is a hand-off: the decision's answer was under its action's bar or named no fitting option, so a person decides. */
   readonly handoff?: true;
-  readonly rounds: readonly JudgeRound[];
+  readonly rounds: readonly DecisionRound[];
   readonly round: number;
   readonly cap?: number;
   /** This round's review is the last one the cap allows: no build round follows it unless a product answer buys one. */
   readonly lastRound?: true;
-  /** The saved product question is one the spent cap raised, not one the judge chose: its answer buys a round on whatever past-cap round it lands. */
+  /** The saved product question is one the spent cap raised, not one the decision chose: its answer buys a round on whatever past-cap round it lands. */
   readonly capPause?: true;
 }
 
@@ -280,16 +280,16 @@ function linesIn(changes: readonly TreeChange[]): number {
 }
 
 /**
- * Read the work a judge reviews: the file's content, when the target names
+ * Read the work a decision reviews: the file's content, when the target names
  * one and it is written, and the git workspace's files as a tree, when it is
- * a git repository. The lines changed since the judge last read the work
+ * a git repository. The lines changed since the decision last read the work
  * (`previous`) are counted in the file when there is one, and otherwise
  * across the git workspace, from the tree the work began with on the first
  * round.
  */
 export async function readJudgedWork(
   dir: string,
-  work: JudgeWork,
+  work: DecisionWork,
   previous: { readonly draft?: string; readonly tree?: string },
   excludePaths?: readonly string[],
 ): Promise<{ draft?: string; changedLines?: number; tree?: string }> {
@@ -307,17 +307,17 @@ export async function readJudgedWork(
   return { ...read, changedLines: linesIn(await treeChanges({ cwd: dir }, previous.tree ?? work.base!, tree)) };
 }
 
-/** What the judge reads for one round, built the same way in every form. */
+/** What the decision reads for one round, built the same way in every form. */
 export function judgeState(input: {
-  readonly work: JudgeWork;
+  readonly work: DecisionWork;
   readonly draft: string | undefined;
   readonly tree?: string;
-  readonly checks?: readonly JudgeCheck[];
+  readonly checks?: readonly DecisionCheck[];
   readonly goal?: readonly GoalRequirement[];
   readonly productFeedback: readonly InteractionResponse[];
   readonly latestFindings: readonly FeedbackFinding[];
   readonly skipped: readonly SkippedFinding[];
-  readonly rounds: readonly JudgeRound[];
+  readonly rounds: readonly DecisionRound[];
   readonly round: { readonly round: number; readonly cap?: number; readonly lastRound?: true };
 }): JudgeState {
   const { work } = input;
@@ -341,10 +341,10 @@ export function judgeState(input: {
 }
 
 /**
- * One round of the judge's history, added once the judge has answered it:
- * the round's findings, the lines it changed, the tree the judge read, and
- * what the judge decided. A person's answer to a product decision is
- * recorded as the judge's request for it, with the calls the answer
+ * One round of the decision's history, added once the decision has answered it:
+ * the round's findings, the lines it changed, the tree the decision read, and
+ * what the decision decided. A person's answer to a product decision is
+ * recorded as the decision's request for it, with the calls the answer
  * settled — a saved `pending` finding carries the person's `act` or
  * `hold`, so the count of findings acted on this round is read off what
  * went back.
@@ -353,15 +353,15 @@ export function judgeRound(
   state: JudgeState,
   changedLines: number | undefined,
   result: { readonly decision: JudgeDecision } | { readonly state: JudgeState; readonly answer: InteractionResponse },
-): JudgeRound {
+): DecisionRound {
   const judged = 'decision' in result
     ? { reason: result.decision.reason, ...(result.decision.findings ? { findings: result.decision.findings } : {}) }
-    : { reason: `the judge asked a person "${result.state.ask ?? 'What product decision should guide this review?'}" and they answered "${result.answer.prompt}"`, ...(result.state.decided ? { findings: result.state.decided } : {}) };
+    : { reason: `the decision asked a person "${result.state.ask ?? 'What product decision should guide this review?'}" and they answered "${result.answer.prompt}"`, ...(result.state.decided ? { findings: result.state.decided } : {}) };
   return {
     round: state.round, findings: state.latestFindings, counts: countBySeverity(state.latestFindings),
     ...(changedLines !== undefined ? { changedLines } : {}),
     ...(state.tree !== undefined ? { tree: state.tree } : {}),
-    judged,
+    assessment: judged,
   };
 }
 
@@ -382,7 +382,7 @@ export function goalVerdicts(outcome: Outcome | undefined, target?: string): Goa
 }
 
 /** A step's result as a check, when the step is a check (`commandJob`, `gateJob`, a `run:` stage). */
-export function checkResult(name: string, job: Job, outcome: Outcome): JudgeCheck | undefined {
+export function checkResult(name: string, job: Job, outcome: Outcome): DecisionCheck | undefined {
   const meta = jobMeta(job);
   if (meta?.kind !== 'gate' || (outcome.data as { skipped?: unknown } | undefined)?.skipped === true) return undefined;
   const output = outcome.status === 'pass' ? undefined : typeof outcome.data === 'string' ? outcome.data : outcome.summary;
@@ -394,7 +394,7 @@ export function checkResult(name: string, job: Job, outcome: Outcome): JudgeChec
   };
 }
 
-/** How many characters, as JSON, a judge reads when the run does not say. */
+/** How many characters, as JSON, a decision reads when the run does not say. */
 export const DEFAULT_JUDGE_CONTEXT_LIMIT = 50_000;
 
 /** A word of a finding as a path, with a line when one follows it (`src/app.ts:42`, `Dockerfile:12`). */
@@ -588,8 +588,8 @@ function capped(cap: number) {
   };
 }
 
-/** What the judge reads with no part longer than `cap` characters, and the notes of what that cut. */
-function packetWithin(full: JudgePacket, cap: number, cutWhenLists: boolean): JudgePacket {
+/** What the decision reads with no part longer than `cap` characters, and the notes of what that cut. */
+function packetWithin(full: DecisionPacket, cap: number, cutWhenLists: boolean): DecisionPacket {
   const size = capped(cap);
   const { why, what, how, when: { rounds: allRounds, skipped: allSkipped, changedSinceLastRound: allSince, ...place } } = full;
   const text = (key: 'useCase' | 'desc' | 'gate', name: string) => {
@@ -663,10 +663,10 @@ function packetWithin(full: JudgePacket, cap: number, cutWhenLists: boolean): Ju
  * the names, numbers and commands around them pass the limit on their own,
  * the packet stays over it and says so.
  */
-function fitPacket(full: JudgePacket, limit: number): JudgePacket {
-  const fits = (packet: JudgePacket) => JSON.stringify(packet).length <= limit;
+function fitPacket(full: DecisionPacket, limit: number): DecisionPacket {
+  const fits = (packet: DecisionPacket) => JSON.stringify(packet).length <= limit;
   if (fits(full)) return full;
-  const search = (cutWhenLists: boolean): JudgePacket | undefined => {
+  const search = (cutWhenLists: boolean): DecisionPacket | undefined => {
     if (!fits(packetWithin(full, 0, cutWhenLists))) return undefined;
     let low = 0;
     let high = JSON.stringify(full).length;
@@ -686,7 +686,7 @@ function fitPacket(full: JudgePacket, limit: number): JudgePacket {
 }
 
 /**
- * Assemble what the judge reads, in code: why the work exists, what changed,
+ * Assemble what the decision reads, in code: why the work exists, what changed,
  * how this round went, and where the rounds stand, kept to `limit`
  * characters as `fitPacket` says, with `cut` naming each cut. Each finding
  * carries the brief lines it touches and every diff hunk it cites; the whole
@@ -696,7 +696,7 @@ function fitPacket(full: JudgePacket, limit: number): JudgePacket {
  * the per-finding scores are decided it goes into `actedOnThisRound`, and
  * `actedCountFalling` compares it against the last judged round.
  */
-export async function judgePacket(state: JudgeState, dir: string, limit: number, thisRoundActed?: number): Promise<JudgePacket> {
+export async function judgePacket(state: JudgeState, dir: string, limit: number, thisRoundActed?: number): Promise<DecisionPacket> {
   const git = { cwd: dir };
   const changed = state.base !== undefined && state.tree !== undefined ? await treeChanges(git, state.base, state.tree) : [];
   const changedPaths = changed.map(({ path }) => path);
@@ -732,11 +732,11 @@ export async function judgePacket(state: JudgeState, dir: string, limit: number,
   const limitLine = roundLimit(state);
   const since = previous !== undefined && state.tree !== undefined ? await treeChanges(git, previous, state.tree) : undefined;
   const actedIn = (entry: (typeof state.rounds)[number] | undefined) =>
-    entry?.judged?.findings?.filter((finding) => finding.decision === 'act').length;
+    entry?.assessment?.findings?.filter((finding) => finding.decision === 'act').length;
   // The counts compare build rounds, the same way the spent cap does: a
   // second send-back judging this same build is this round's own earlier
   // review, not the round its count falls from.
-  const judgedRounds = state.rounds.filter((entry) => entry.judged !== undefined && entry.round < state.round);
+  const judgedRounds = state.rounds.filter((entry) => entry.assessment !== undefined && entry.round < state.round);
   const lastActed = actedIn(judgedRounds.at(-1));
   const beforeActed = actedIn(judgedRounds.at(-2));
   return fitPacket({
@@ -771,7 +771,7 @@ export async function judgePacket(state: JudgeState, dir: string, limit: number,
         ? lastActed !== undefined ? { actedCountFalling: thisRoundActed < lastActed } : {}
         : lastActed !== undefined && beforeActed !== undefined ? { actedCountFalling: lastActed < beforeActed } : {}),
       ...(repeats.length ? { repeats } : {}),
-      rounds: state.rounds.map(({ round, counts, changedLines, judged }) => ({
+      rounds: state.rounds.map(({ round, counts, changedLines, assessment: judged }) => ({
         round, counts,
         ...(changedLines !== undefined ? { changedLines } : {}),
         ...(judged?.findings !== undefined ? { acted: judged.findings.filter((finding) => finding.decision === 'act').length } : {}),
@@ -786,17 +786,17 @@ export async function judgePacket(state: JudgeState, dir: string, limit: number,
 export interface JudgeDecision {
   /** Send the work back for another round. */
   readonly again: boolean;
-  /** Always names the judge, so a kickback or a stop is traceable to it. */
+  /** Always names the decision, so a kickback or a stop is traceable to it. */
   readonly reason: string;
   /**
    * What a stop means, when `again` is false. `ship`: the work holds as it
-   * is, so it stands as a pass carrying the judge's reason. `fail`: another
+   * is, so it stands as a pass carrying the decision's reason. `fail`: another
    * round will not fix it, so the run stops there and the requesting side's
    * own failure stands. `product_decision` asks a person, then sends the work
-   * back to the builder with their answer as another round; the judge is
+   * back to the builder with their answer as another round; the decision is
    * asked again only after that round is reviewed. `person` is the same
    * hand-off for an answer too weak to act on or a `none_applies` — the
-   * judge's answer could not be trusted to route the run, so a person
+   * decision's answer could not be trusted to route the run, so a person
    * decides instead. After the last round a
    * cap allows, a change the person asks for on an answered product
    * decision buys one more round, marked `productDecision` on the
@@ -814,12 +814,12 @@ export interface JudgeDecision {
    */
   readonly converging?: true;
   /**
-   * Set on a `product_decision` the spent cap itself raised: the judge still
+   * Set on a `product_decision` the spent cap itself raised: the decision still
    * acted on findings and their count was not falling, so a person is asked
    * whether the run goes on. Their call on each finding decides it (see
    * `personCalls`): a finding they hold joins `minorFindings`, and the
    * acted findings they do not hold go back in a round past the cap, like
-   * a judge-chosen product decision's. When they hold every acted finding,
+   * a decision-chosen product decision's. When they hold every acted finding,
    * or approve the work naming none to act on, nothing goes back and the
    * work stands as a pass.
    */
@@ -831,18 +831,18 @@ export interface JudgeDecision {
    * back (`findings: 1 act, 2 held`), or `no clear answer`.
    */
   readonly rule: string;
-  /** The decision on each finding, when the judge decides each finding. */
+  /** The decision on each finding, when the decision decides each finding. */
   readonly findings?: readonly FindingDecision[];
   /**
    * This round's findings that do not go back to the builder. Each carries
-   * its id, the level the judge scored it and the answer's confidence, and
-   * the judge's reason. For a person to read before the work lands.
+   * its id, the level the decision scored it and the answer's confidence, and
+   * the decision's reason. For a person to read before the work lands.
    */
   readonly minorFindings?: readonly FeedbackFinding[];
 }
 
 /** A `noul` or `probability` answer's value, when it is a number in [0,1]. */
-function noulValue(answer: JudgeAnswer | undefined): number | undefined {
+function noulValue(answer: DecisionAnswer | undefined): number | undefined {
   const value = answer?.noul ?? answer?.probability;
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1 ? value : undefined;
 }
@@ -853,7 +853,7 @@ function noulValue(answer: JudgeAnswer | undefined): number | undefined {
  * answer that carries neither reads 0 — missing confidence is uncertain,
  * never confident, so it never clears a bar.
  */
-function answerConfidence(answer: JudgeAnswer | undefined): number {
+function answerConfidence(answer: DecisionAnswer | undefined): number {
   const reported = answer?.confidence;
   if (typeof reported === 'number' && Number.isFinite(reported) && reported >= 0 && reported <= 1) return reported;
   const given = answer?.probabilities;
@@ -866,7 +866,7 @@ function answerConfidence(answer: JudgeAnswer | undefined): number {
 }
 
 /** The level a `score` answer lands on, and how sure it is — undefined when the answer names no usable score. */
-function scoreCall(question: JudgeQuestion | undefined, answer: JudgeAnswer | undefined): { level: FindingLevel; confidence: number } | undefined {
+function scoreCall(question: DecisionQuestion | undefined, answer: DecisionAnswer | undefined): { level: FindingLevel; confidence: number } | undefined {
   if (question?.type !== 'score' || answer === undefined || answer === null) return undefined;
   const levels = question.criteria;
   let score: number | undefined;
@@ -903,9 +903,9 @@ function scoreCall(question: JudgeQuestion | undefined, answer: JudgeAnswer | un
 }
 
 /**
- * Route on the judge's answers, every action gated on the answer's
- * confidence (the bars live in `JUDGE_CONFIDENCE`). A `product_decision`
- * the judge is sure of — or cannot rule out — asks a person first. The
+ * Route on the decision's answers, every action gated on the answer's
+ * confidence (the bars live in `DECISION_CONFIDENCE`). A `product_decision`
+ * the decision is sure of — or cannot rule out — asks a person first. The
  * chosen `stop_reason` routes the ending when there is one, at or above the
  * hand-off bar; `none_applies` and any answer under it go to a person, as
  * does an ending (`holds`, `over_polishing`, `not_converging` or any other
@@ -929,13 +929,13 @@ function scoreCall(question: JudgeQuestion | undefined, answer: JudgeAnswer | un
  * back, the ending (see `decideEachFinding`). `questions` are the questions
  * each finding was asked; an answer with no reason of its own records the
  * level it landed on. `judged` names the round's findings and its round: a
- * finding the judge holds back stays with the judge, and it is collected on
+ * finding the decision holds back stays with the decision, and it is collected on
  * `minorFindings` too.
  */
 export function judgeDecision(
-  answers: Readonly<Record<string, JudgeAnswer>>,
+  answers: Readonly<Record<string, DecisionAnswer>>,
   findingIds?: readonly string[],
-  questions?: JudgeQuestions,
+  questions?: DecisionQuestions,
   judged?: { readonly findings: readonly FeedbackFinding[]; readonly round: number },
 ): JudgeDecision {
   const round = roundDecision(answers);
@@ -944,25 +944,25 @@ export function judgeDecision(
 }
 
 /**
- * Route on the judge's score for each finding. A `product_decision` or a
+ * Route on the decision's score for each finding. A `product_decision` or a
  * `person` hand-off the round answer asks for stands, with the per-finding
  * decisions attached: a pause the round needs is never traded for another
  * build, however sure the findings' scores are. Otherwise a finding scored
  * `impactful` or `blocking` at or over the send-back bar for its level runs
  * another round. An answer under the hand-off floor settles nothing on its
  * own, so it rides whatever the rest of the round does: it goes back with
- * the findings the judge acts on, carrying its level, confidence and
+ * the findings the decision acts on, carrying its level, confidence and
  * reason to say the call was unsure, and it is held back like any other
  * finding when no finding goes back. When no finding goes back, the round
  * answer decides how the work stands: a gated `holds`, `over_polishing` or
  * `not_converging` ships it as a pass with the held findings attached — a
- * run never ends short while no finding the judge acts on is open — and a
+ * run never ends short while no finding the decision acts on is open — and a
  * `continue` that clears the stop bar with nothing to send back lets the
  * work stand too, a weaker one a person.
  *
  * Every held-back finding of the round is collected on `minorFindings`,
  * with its level and confidence, for a person to read before the work
- * lands. The judge's own answer routes the finding: the reviewer's severity
+ * lands. The decision's own answer routes the finding: the reviewer's severity
  * tag only informs what it reads.
  *
  * `askJudge` checks every asked question is answered before it decides, so
@@ -974,20 +974,20 @@ export function judgeDecision(
  * route alone, with the same reason and rule as before.
  */
 function decideEachFinding(
-  answers: Readonly<Record<string, JudgeAnswer>>,
+  answers: Readonly<Record<string, DecisionAnswer>>,
   findingIds: readonly string[],
   round: JudgeDecision,
-  questions?: JudgeQuestions,
+  questions?: DecisionQuestions,
   judged?: { readonly findings: readonly FeedbackFinding[]; readonly round: number },
 ): JudgeDecision {
   const calls = findingIds.map((id) => scoreCall(questions?.[id], answers[id]));
   // The level decides whether the finding can go back at all; the bar it
   // must clear is the send-back one for its level. `sure` counts the calls
-  // the judge could make on its own answers alone.
+  // the decision could make on its own answers alone.
   const sure = (index: number): boolean => {
     const scored = calls[index];
     if (scored === undefined) return false;
-    const bar = scored.level === 'blocking' ? JUDGE_CONFIDENCE.sendBackBlocking : JUDGE_CONFIDENCE.sendBack;
+    const bar = scored.level === 'blocking' ? DECISION_CONFIDENCE.sendBackBlocking : DECISION_CONFIDENCE.sendBack;
     return (scored.level === 'impactful' || scored.level === 'blocking') && scored.confidence >= bar;
   };
   const acting = calls.reduce<number>((count, _scored, index) => count + (sure(index) ? 1 : 0), 0);
@@ -998,60 +998,60 @@ function decideEachFinding(
     }
     const { level, confidence } = scored;
     // An answer under the hand-off floor settles nothing on its own, but it
-    // costs no extra build to carry: it goes back with a round the judge is
+    // costs no extra build to carry: it goes back with a round the decision is
     // sending back anyway — its level, confidence and reason still on it to
     // say the call was unsure — and is held back like any other finding
     // when nothing is going back.
-    const decision = sure(index) || (confidence < JUDGE_CONFIDENCE.handOff && acting > 0) ? 'act' : 'hold';
+    const decision = sure(index) || (confidence < DECISION_CONFIDENCE.handOff && acting > 0) ? 'act' : 'hold';
     const reason = typeof answers[id]?.reason === 'string' && answers[id]!.reason!.trim() ? answers[id]!.reason!.trim() : LEVEL_REASON[level];
     return { id, decision, level, confidence, reason };
   });
-  // A judge that answered no finding decided nothing about them: every finding stands, as with whole-round judging.
+  // A decision that answered no finding decided nothing about them: every finding stands, as with whole-round judging.
   if (!calls.some((scored) => scored !== undefined)) return round;
   const collected = findings.flatMap((item, index) =>
     item.decision === 'hold' && judged?.findings[index] !== undefined
       ? [{
-        ...judged.findings[index]!, id: item.id, judgeReason: item.reason, round: judged.round,
-        ...(item.level !== undefined ? { judgeLevel: item.level } : {}),
-        ...(item.confidence !== undefined ? { judgeConfidence: item.confidence } : {}),
+        ...judged.findings[index]!, id: item.id, decisionReason: item.reason, round: judged.round,
+        ...(item.level !== undefined ? { decisionLevel: item.level } : {}),
+        ...(item.confidence !== undefined ? { decisionConfidence: item.confidence } : {}),
       }]
       : []);
   const minorFindings = collected.length ? { minorFindings: collected } : {};
   const acted = findings.filter((finding) => finding.decision === 'act').length;
   const rule = `findings: ${acted} act, ${findings.length - acted} held`;
-  // A person being asked anyway still gets the judge's calls on each
+  // A person being asked anyway still gets the decision's calls on each
   // finding; the pause stands over any acted finding.
   if (round.stop === 'product_decision' || round.stop === 'person') {
     return { ...round, findings, ...minorFindings };
   }
-  if (acted) return { again: true, reason: `the judge acts on ${acted} of ${findings.length} findings`, rule, findings, ...minorFindings };
+  if (acted) return { again: true, reason: `the decision acts on ${acted} of ${findings.length} findings`, rule, findings, ...minorFindings };
   // Nothing goes back: a gated ending lets the work stand. One that would
   // fail — a confident `not_converging` — ships instead, with the held
-  // findings attached: failing with no finding the judge acts on open would
+  // findings attached: failing with no finding the decision acts on open would
   // end the run short. A `continue` with nothing to send back lets the work
   // stand as a pass too. That ending needs the stop bar like any other: the
   // answer asking for another round must clear it, and under it a person
   // decides.
   if (!round.again && round.stop === 'fail') {
-    return { again: false, stop: 'ship', reason: `the judge held every finding back; ${round.reason}`, rule, findings, ...minorFindings };
+    return { again: false, stop: 'ship', reason: `the decision held every finding back; ${round.reason}`, rule, findings, ...minorFindings };
   }
   if (!round.again) return { ...round, findings, ...minorFindings };
   const keepGoing = answers.stop_reason?.choice === 'continue'
     ? answerConfidence(answers.stop_reason)
     : noulValue(answers.worth_another_round) ?? 0;
-  if (keepGoing < JUDGE_CONFIDENCE.stop) {
+  if (keepGoing < DECISION_CONFIDENCE.stop) {
     const asked = answers.stop_reason?.choice === 'continue' ? 'continue' : 'worth_another_round';
     return {
       ...handOff(
-        `the judge's ${asked} came at ${keepGoing.toFixed(2)} confidence, under the ${JUDGE_CONFIDENCE.stop} stop bar`,
+        `the decision's ${asked} came at ${keepGoing.toFixed(2)} confidence, under the ${DECISION_CONFIDENCE.stop} stop bar`,
         rule,
-        `The judge answered "${asked}" at ${keepGoing.toFixed(2)} confidence, under the bar for ending a run, but no finding goes back. Does the work stand, or does the run end another way?`,
+        `The decision answered "${asked}" at ${keepGoing.toFixed(2)} confidence, under the bar for ending a run, but no finding goes back. Does the work stand, or does the run end another way?`,
       ),
       findings,
       ...minorFindings,
     };
   }
-  return { again: false, stop: 'ship', reason: 'the judge held every finding back', rule, findings, ...minorFindings };
+  return { again: false, stop: 'ship', reason: 'the decision held every finding back', rule, findings, ...minorFindings };
 }
 
 /** A stop that hands the round to a person: the answer could not be trusted to route it. */
@@ -1059,18 +1059,18 @@ function handOff(reason: string, rule: string, ask: string): JudgeDecision {
   return { again: false, stop: 'person', reason, rule, ask };
 }
 
-function roundDecision(answers: Readonly<Record<string, JudgeAnswer>>): JudgeDecision {
+function roundDecision(answers: Readonly<Record<string, DecisionAnswer>>): JudgeDecision {
   const product = noulValue(answers.product_decision);
-  // A product question the judge is sure of asks a person — and so does one
+  // A product question the decision is sure of asks a person — and so does one
   // it cannot rule out either way, because a product question left open is
   // worse than a person asked.
-  if (product !== undefined && product > 1 - JUDGE_CONFIDENCE.handOff) {
+  if (product !== undefined && product > 1 - DECISION_CONFIDENCE.handOff) {
     return {
       again: false,
       stop: 'product_decision',
-      reason: product >= JUDGE_CONFIDENCE.handOff
-        ? `the judge says a person must settle a product decision (${product.toFixed(2)})`
-        : `the judge could not say whether a product decision is needed (${product.toFixed(2)})`,
+      reason: product >= DECISION_CONFIDENCE.handOff
+        ? `the decision says a person must settle a product decision (${product.toFixed(2)})`
+        : `the decision could not say whether a product decision is needed (${product.toFixed(2)})`,
       rule: `product_decision: ${product.toFixed(2)}`,
       ask: 'What product decision should guide this review?',
     };
@@ -1081,62 +1081,62 @@ function roundDecision(answers: Readonly<Record<string, JudgeAnswer>>): JudgeDec
     const confidence = answerConfidence(answers.stop_reason);
     if (choice === 'none_applies') {
       return handOff(
-        'the judge found no option that fits how to end the rounds',
+        'the decision found no option that fits how to end the rounds',
         rule,
-        'The judge found no option that fits how to end these rounds. What should happen?',
+        'The decision found no option that fits how to end these rounds. What should happen?',
       );
     }
-    if (confidence < JUDGE_CONFIDENCE.handOff) {
+    if (confidence < DECISION_CONFIDENCE.handOff) {
       return handOff(
-        `the judge's answer ${choice} came at ${confidence.toFixed(2)} confidence, under the ${JUDGE_CONFIDENCE.handOff} hand-off bar`,
+        `the decision's answer ${choice} came at ${confidence.toFixed(2)} confidence, under the ${DECISION_CONFIDENCE.handOff} hand-off bar`,
         rule,
-        `The judge answered "${choice}" at ${confidence.toFixed(2)} confidence, under the bar that lets it route the round. What should happen?`,
+        `The decision answered "${choice}" at ${confidence.toFixed(2)} confidence, under the bar that lets it route the round. What should happen?`,
       );
     }
-    if (choice === 'continue') return { again: true, reason: 'the judge chose continue', rule };
-    if (confidence < JUDGE_CONFIDENCE.stop) {
+    if (choice === 'continue') return { again: true, reason: 'the decision chose continue', rule };
+    if (confidence < DECISION_CONFIDENCE.stop) {
       return handOff(
-        `the judge chose ${choice} at ${confidence.toFixed(2)} confidence, under the ${JUDGE_CONFIDENCE.stop} stop bar`,
+        `the decision chose ${choice} at ${confidence.toFixed(2)} confidence, under the ${DECISION_CONFIDENCE.stop} stop bar`,
         rule,
-        `The judge answered "${choice}" at ${confidence.toFixed(2)} confidence, under the bar for ending a run. Should the run end, and how?`,
+        `The decision answered "${choice}" at ${confidence.toFixed(2)} confidence, under the bar for ending a run. Should the run end, and how?`,
       );
     }
     const ship = choice === 'holds' || choice === 'over_polishing';
-    return { again: false, stop: ship ? 'ship' : 'fail', reason: `the judge chose ${choice}`, rule };
+    return { again: false, stop: ship ? 'ship' : 'fail', reason: `the decision chose ${choice}`, rule };
   }
   // The named probability answers route a set that has no stop_reason, each
   // under its bar; a named answer under every bar goes to a person.
   const holds = noulValue(answers.holds);
   const doing = noulValue(answers.worth_doing);
   const worth = noulValue(answers.worth_another_round);
-  if (holds !== undefined && holds >= JUDGE_CONFIDENCE.stop) {
-    return { again: false, stop: 'ship', reason: `the judge says it holds (${holds.toFixed(2)})`, rule: `holds: ${holds.toFixed(2)}` };
+  if (holds !== undefined && holds >= DECISION_CONFIDENCE.stop) {
+    return { again: false, stop: 'ship', reason: `the decision says it holds (${holds.toFixed(2)})`, rule: `holds: ${holds.toFixed(2)}` };
   }
-  if (doing !== undefined && 1 - doing >= JUDGE_CONFIDENCE.stop) {
-    return { again: false, stop: 'ship', reason: `the judge says the findings are not worth doing (${doing.toFixed(2)})`, rule: `worth_doing: ${doing.toFixed(2)}` };
+  if (doing !== undefined && 1 - doing >= DECISION_CONFIDENCE.stop) {
+    return { again: false, stop: 'ship', reason: `the decision says the findings are not worth doing (${doing.toFixed(2)})`, rule: `worth_doing: ${doing.toFixed(2)}` };
   }
-  if (worth !== undefined && 1 - worth >= JUDGE_CONFIDENCE.stop) {
-    return { again: false, stop: 'fail', reason: `the judge says another round is not worth it (${worth.toFixed(2)})`, rule: `worth_another_round: ${worth.toFixed(2)}` };
+  if (worth !== undefined && 1 - worth >= DECISION_CONFIDENCE.stop) {
+    return { again: false, stop: 'fail', reason: `the decision says another round is not worth it (${worth.toFixed(2)})`, rule: `worth_another_round: ${worth.toFixed(2)}` };
   }
-  if (worth !== undefined && worth >= JUDGE_CONFIDENCE.handOff) {
-    return { again: true, reason: `the judge says another round is worth it (${worth.toFixed(2)})`, rule: `worth_another_round: ${worth.toFixed(2)}` };
+  if (worth !== undefined && worth >= DECISION_CONFIDENCE.handOff) {
+    return { again: true, reason: `the decision says another round is worth it (${worth.toFixed(2)})`, rule: `worth_another_round: ${worth.toFixed(2)}` };
   }
   if (holds !== undefined || doing !== undefined || worth !== undefined) {
     return handOff(
-      'the judge\'s answers are under every bar that would route the round',
+      'the decision\'s answers are under every bar that would route the round',
       'no clear answer',
-      'The judge\'s answers did not clearly decide the round. What should happen?',
+      'The decision\'s answers did not clearly decide the round. What should happen?',
     );
   }
   return handOff(
-    'the judge gave no clear answer',
+    'the decision gave no clear answer',
     'no clear answer',
-    'The judge gave no clear answer on how the round should end. What should happen?',
+    'The decision gave no clear answer on how the round should end. What should happen?',
   );
 }
 
 /**
- * The line the judge reads about the round limit: none with no cap, the
+ * The line the decision reads about the round limit: none with no cap, the
  * last round a cap allows when only a granted round follows this review,
  * and a granted round — on either, a change the person asks for on an
  * answered product decision buys one more round. Absent otherwise.
@@ -1151,16 +1151,16 @@ function roundLimit(state: JudgeState): string | undefined {
 }
 
 /**
- * What the spent cap does with the judge's decision on the review of the
+ * What the spent cap does with the decision's decision on the review of the
  * last build it allowed. A stop that lets the work stand passes, and a
- * product decision still asks a person. A judge that still acts on findings
+ * product decision still asks a person. A decision that still acts on findings
  * goes back for one more round while their count is falling from the round
  * before (`converging`, granted); when it is not falling a person is asked
- * instead, with the round's findings and the judge's calls on them attached
+ * instead, with the round's findings and the decision's calls on them attached
  * (`capPause`, a product decision the cap itself raised). Anything else is
  * a stop that fails, with the cap named: a whole-round `continue` or
  * `not_converging` with nothing acted on ends there, so a run never ends as
- * a silent fail while findings the judge called impactful are still open.
+ * a silent fail while findings the decision called impactful are still open.
  */
 function atTheCap(decided: JudgeDecision, state: JudgeState): JudgeDecision {
   if (decided.stop === 'ship' || decided.stop === 'product_decision' || decided.stop === 'person') return decided;
@@ -1169,7 +1169,7 @@ function atTheCap(decided: JudgeDecision, state: JudgeState): JudgeDecision {
     // The round before is the previous build's judged round: a later entry
     // for this same round is another review of this build, not the round
     // its count should fall from.
-    const before = state.rounds.findLast((entry) => entry.round < state.round)?.judged?.findings?.filter((finding) => finding.decision === 'act').length;
+    const before = state.rounds.findLast((entry) => entry.round < state.round)?.assessment?.findings?.filter((finding) => finding.decision === 'act').length;
     if (before !== undefined && acted < before) {
       return { ...decided, converging: true, reason: `${decided.reason}; the cap of ${state.cap} is spent, and the findings acted on fell from ${before} to ${acted}: one more round is granted` };
     }
@@ -1179,7 +1179,7 @@ function atTheCap(decided: JudgeDecision, state: JudgeState): JudgeDecision {
       again: false,
       stop: 'product_decision',
       capPause: true,
-      ask: `The cap of rounds is spent and the findings the judge would act on are not falling: what should the builder do about them? Name "act" or "hold" under each finding id in feedback.findings (${ids.join(', ')}). A finding you hold joins minorFindings. One you name nothing for goes back with your answer, unless you approve the work. If nothing goes back, the work stands as a pass.`,
+      ask: `The cap of rounds is spent and the findings the decision would act on are not falling: what should the builder do about them? Name "act" or "hold" under each finding id in feedback.findings (${ids.join(', ')}). A finding you hold joins minorFindings. One you name nothing for goes back with your answer, unless you approve the work. If nothing goes back, the work stands as a pass.`,
       reason: `${decided.reason}; the cap of ${state.cap} is spent and the findings acted on are not falling${before === undefined ? '' : ` (${before} the round before, ${acted} now)`}: a person decides`,
     };
   }
@@ -1187,68 +1187,68 @@ function atTheCap(decided: JudgeDecision, state: JudgeState): JudgeDecision {
 }
 
 /**
- * Ask the judge, and record its answer. Runs `cfg.seat` as a workspace-mode-
+ * Ask the decision, and record its answer. Runs `cfg.seat` as a workspace-mode-
  * none agent turn over the packet `judgePacket` builds from `state`, parses
- * the reply as the judge engine's own `{ [question]: JudgeAnswer }` shape,
- * and emits `refine:judge` with the `target` it decides about, the round
+ * the reply as the decision engine's own `{ [question]: DecisionAnswer }` shape,
+ * and emits `refine:decision` with the `target` it decides about, the round
  * and the packet's size and cuts, so a person reading the record sees what
  * it answered and why. The packet's `when` carries `limit`, a line about
  * the round limit, when there is no cap or this is the last round.
  *
- * When the judge decides each finding, the round is two asks of one batched
+ * When the decision stage checks each finding, the round is two asks of one batched
  * call each: the generated per-finding `score` questions go first, then the
  * round questions (`cfg.questions`) over a packet whose `when` already
  * carries `actedOnThisRound`, the count those answers decided. With no
  * per-finding questions it is one call over the complete question set.
  *
- * What the judge was sent is recorded first (`refine:judge-request`,
+ * What the decision was sent is recorded first (`refine:decision-request`,
  * every string scrubbed), so a call that never comes back still leaves the
  * request. A call that ends in any status but pass, a reply that does not
  * parse as an answers object, and a reply that leaves an asked question
- * without a usable answer each end the judge step with a visible failure
+ * without a usable answer each end the decision step with a visible failure
  * kept in `paused`: the engine's own error for a failed call, a validation
  * error for a bad reply — never empty answers routed as `no clear answer`,
- * never another build bought by a judge that did not decide.
+ * never another build bought by a decision that did not decide.
  *
  * After the last review the cap allows (`state.lastRound`), `atTheCap`
  * rewrites the decision: only a stop that lets the work stand passes, and
  * it records the open findings; a `product_decision` still asks a person; a
- * still-acting judge is granted one more round while the count it acts on
+ * still-acting decision is granted one more round while the count it acts on
  * falls, and is asked through a person when it does not; anything else is a
  * stop that fails, with the cap named in the reason.
  */
 export async function askJudge(
-  cfg: Judge,
+  cfg: Decision,
   state: JudgeState,
   ctx: JobContext,
   path: readonly string[],
   target: string,
-): Promise<{ answers: Readonly<Record<string, JudgeAnswer>>; decision: JudgeDecision } | { paused: Outcome }> {
+): Promise<{ answers: Readonly<Record<string, DecisionAnswer>>; decision: JudgeDecision } | { paused: Outcome }> {
   const perFinding = cfg.perFinding && state.latestFindings.length > 0;
   const eachFinding = perFinding ? findingQuestions(state.latestFindings) : undefined;
-  const limit = ctx.judgeContextLimit ?? DEFAULT_JUDGE_CONTEXT_LIMIT;
+  const limit = ctx.decisionContextLimit ?? DEFAULT_JUDGE_CONTEXT_LIMIT;
   let effective: AgentResult['effective'] | undefined;
   const env = resolveEnv(ctx);
   /**
-   * One batched call to the judge, recorded before it runs. The `stopped`
+   * One batched call to the decision, recorded before it runs. The `stopped`
    * shapes a pause that keeps the real failure: a call that ends in any
    * status but pass, a reply that does not parse as an answers object, and
    * a reply that leaves an asked question without a usable answer each end
-   * the judge step with a visible failure — never empty answers routed as
-   * `no clear answer`, never another build bought by a judge that did not
+   * the decision step with a visible failure — never empty answers routed as
+   * `no clear answer`, never another build bought by a decision that did not
    * decide.
    */
-  const ask = async (packet: JudgePacket, questions: JudgeQuestions): Promise<{ answers: Record<string, JudgeAnswer> } | { paused: Outcome }> => {
+  const ask = async (packet: DecisionPacket, questions: DecisionQuestions): Promise<{ answers: Record<string, DecisionAnswer> } | { paused: Outcome }> => {
     const keptQuestions = scrubbed(questions, env);
     ctx.emit({
-      kind: 'refine:judge-request', ts: Date.now(), path: [...path], target, round: state.round,
+      kind: 'refine:decision-request', ts: Date.now(), path: [...path], target, round: state.round,
       // What a replay groups requests by: the questions asked and the
       // options that shape the decision, not the run that asked them.
       identity: interactionIdentity({ questions: keptQuestions, cap: cfg.cap, perFinding: cfg.perFinding }),
       packet: scrubbed(packet, env), questions: keptQuestions, seat: cfg.seat.identity,
     });
     const judgeJob = agentJob({
-      label: 'refine:judge',
+      label: 'refine:decision',
       engine: cfg.seat.engine,
       model: cfg.seat.identity.model,
       workspaceMode: 'none',
@@ -1258,10 +1258,10 @@ export async function askJudge(
       prompt: JSON.stringify({ state: packet, questions }),
     });
     // The skipped findings ride in the packet; the prompt stays the JSON above.
-    const outcome = await judgeJob({ ...ctx, depth: ctx.depth + 1, path: [...path, 'refine-judge'], skippedFindings: undefined });
+    const outcome = await judgeJob({ ...ctx, depth: ctx.depth + 1, path: [...path, 'refine-decision'], skippedFindings: undefined });
     const stopped = (error: LoopError, rule: string): { paused: Outcome } => {
       ctx.emit({
-        kind: 'refine:judge', ts: Date.now(), path: [...path], target, round: state.round,
+        kind: 'refine:decision', ts: Date.now(), path: [...path], target, round: state.round,
         answers: {}, reason: error.message, route: 'stop', status: 'paused', rule,
         failure: { code: error.code, message: error.message },
         packet: { size: JSON.stringify(packet).length, ...(packet.cut ? { cut: packet.cut } : {}) },
@@ -1272,20 +1272,20 @@ export async function askJudge(
     if (outcome.status !== 'pass') {
       return stopped(outcome.error ?? new LoopError({
         code: 'ENGINE', phase: 'review', path: [...path],
-        message: outcome.summary ?? 'the judge call produced no usable result',
+        message: outcome.summary ?? 'the decision call produced no usable result',
       }), 'call failed');
     }
-    let answers: Record<string, JudgeAnswer>;
+    let answers: Record<string, DecisionAnswer>;
     try {
       const parsed: unknown = JSON.parse(String(outcome.data ?? ''));
       if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
         throw new Error('not an answers object');
       }
-      answers = parsed as Record<string, JudgeAnswer>;
+      answers = parsed as Record<string, DecisionAnswer>;
     } catch {
       return stopped(new LoopError({
         code: 'VALIDATION', phase: 'review', path: [...path],
-        message: 'the judge\'s reply did not parse as a JSON object of answers',
+        message: 'the decision\'s reply did not parse as a JSON object of answers',
       }), 'unreadable reply');
     }
     // Each asked question must hold a usable answer for its type — a
@@ -1322,7 +1322,7 @@ export async function askJudge(
     if (missing.length > 0) {
       return stopped(new LoopError({
         code: 'VALIDATION', phase: 'review', path: [...path],
-        message: `the judge's reply held no usable answer for ${missing.length} of the ${Object.keys(questions).length} questions it was asked: ${missing.join(', ')}`,
+        message: `the decision's reply held no usable answer for ${missing.length} of the ${Object.keys(questions).length} questions it was asked: ${missing.join(', ')}`,
       }), 'missing answers');
     }
     // Only the answers to this call's own questions count: an answer the
@@ -1330,7 +1330,7 @@ export async function askJudge(
     // finding's score from the call that asked it.
     return { answers: Object.fromEntries(Object.keys(questions).map((key) => [key, answers[key]!])) };
   };
-  let answers: Record<string, JudgeAnswer> = {};
+  let answers: Record<string, DecisionAnswer> = {};
   let packet = await judgePacket(state, ctx.workspace.dir, limit);
   if (eachFinding !== undefined) {
     // The per-finding scores go first: the calls they decide give this
@@ -1353,7 +1353,7 @@ export async function askJudge(
   const decision: JudgeDecision = state.lastRound ? atTheCap(decided, state) : decided;
   const status = decision.stop === 'ship' ? 'pass' : decision.stop === 'fail' ? 'fail' : undefined;
   ctx.emit({
-    kind: 'refine:judge', ts: Date.now(), path: [...path], target, round: state.round, answers, reason: decision.reason,
+    kind: 'refine:decision', ts: Date.now(), path: [...path], target, round: state.round, answers, reason: decision.reason,
     route: decision.again ? 'again' : 'stop', rule: decision.rule, ...(status ? { status } : {}),
     packet: { size: JSON.stringify(packet).length, ...(packet.cut ? { cut: packet.cut } : {}) },
     ...(effective === undefined ? {} : { effective }),
@@ -1365,10 +1365,10 @@ export async function askJudge(
 }
 
 /**
- * Ask the judge, or resume its pending product question. When the judge
+ * Ask the decision, or resume its pending product question. When the decision
  * chooses `product_decision`, or the spent cap raises one (`capPause`), a
  * person is asked, and their answer comes back as `answer` for the caller
- * to send to the builder; the judge is not asked again until that round has
+ * to send to the builder; the decision is not asked again until that round has
  * been built and reviewed. After the last review the cap allows, the person
  * is still asked, and a change they ask for buys one more round, each time
  * one is asked and answered (`productDecisionFeedback` marks it
@@ -1376,7 +1376,7 @@ export async function askJudge(
  * stand as a pass.
  */
 export async function consultJudge(
-  cfg: Judge,
+  cfg: Decision,
   state: JudgeState,
   ctx: JobContext,
   path: readonly string[],
@@ -1386,8 +1386,8 @@ export async function consultJudge(
   if (!options.pending) {
     const judged = await askJudge(cfg, state, ctx, path, options.target);
     if ('paused' in judged) {
-      // A failed judge is retried for the same round on resume: the saved
-      // state replays the completed panel and re-asks the judge; it does
+      // A failed decision is retried for the same round on resume: the saved
+      // state replays the completed panel and re-asks the decision; it does
       // not wait on a person the way a product decision does.
       options.save(state, true);
       return { state, paused: judged.paused };
@@ -1395,7 +1395,7 @@ export async function consultJudge(
     const { decision } = judged;
     if (decision.stop !== 'product_decision' && decision.stop !== 'person') return { state, decision };
     // Kept with the question, so a resumed run still knows which findings
-    // the judge would act on, whether the spent cap raised the question, and
+    // the decision would act on, whether the spent cap raised the question, and
     // whether the ask is a hand-off for an answer too weak to act on.
     asked = {
       ...state,
@@ -1426,14 +1426,14 @@ export async function consultJudge(
  * The call a person's answer settles on each finding of the round:
  * `feedback.findings` may name `"act"` (it goes back to the builder) or
  * `"hold"` (it joins `minorFindings`) per finding id, and that call wins
- * over the judge's. A pending finding a saved question still holds —
+ * over the decision's. A pending finding a saved question still holds —
  * recorded before unsure calls routed with the round — is held when the
  * answer does not name it: the person was asked about it by id, so silence
- * never sends unsure work back. A finding the judge acted on that the answer does not name goes
+ * never sends unsure work back. A finding the decision acted on that the answer does not name goes
  * back with the answer, unless the answer is an approval
- * (`decision: "approved"`), which holds it. The judge's level, confidence
+ * (`decision: "approved"`), which holds it. The decision's level, confidence
  * and reason stay on the resolved call, so the round's record still says
- * how the judge called it; a call the person turned round says so.
+ * how the decision called it; a call the person turned round says so.
  */
 function personCalls(response: InteractionResponse, decided: readonly FindingDecision[]): readonly FindingDecision[] {
   const feedback = response.feedback;
@@ -1446,18 +1446,18 @@ function personCalls(response: InteractionResponse, decided: readonly FindingDec
       : item.decision === 'pending' || (item.decision === 'act' && response.decision === 'approved') ? 'hold'
       : item.decision;
     if (decision === item.decision) return item;
-    return { ...item, decision, ...(item.decision === 'pending' ? {} : { reason: `a person called it ${decision}; the judge: ${item.reason}` }) };
+    return { ...item, decision, ...(item.decision === 'pending' ? {} : { reason: `a person called it ${decision}; the decision: ${item.reason}` }) };
   });
 }
 
 /**
- * The next round's feedback after a person answers the judge's ask: it
+ * The next round's feedback after a person answers the decision's ask: it
  * says it is their decision, quotes their prompt, lists the review findings
  * it answers, and carries their whole response as structured feedback.
  * `granted` marks the round the cap could not pay for: the person was asked
  * after the last review the cap allows, so this one round was granted for
  * their answer, and the send-back says so. `handoff` marks the ask as a
- * hand-off — the judge's answer was under its bar or named no fitting
+ * hand-off — the decision's answer was under its bar or named no fitting
  * option, so the person decided the route — instead of a product decision.
  */
 export function productDecisionFeedback(
@@ -1467,35 +1467,35 @@ export function productDecisionFeedback(
 ): Outcome {
   const { granted, handoff, ...route } = over;
   const reason = handoff === true
-    ? `The judge's answer was not trusted to route this round, so a person was asked. Apply their call in this round.${granted ? ' It was granted past the cap.' : ''} Their call: "${answer.prompt}"`
+    ? `The decision's answer was not trusted to route this round, so a person was asked. Apply their call in this round.${granted ? ' It was granted past the cap.' : ''} Their call: "${answer.prompt}"`
     : `A person made a product decision about the findings below. Apply it in this round.${granted ? ' It was granted for a product answer, past the cap.' : ''} Their decision: "${answer.prompt}"`;
   const outcome = revisionRequest({ ...route, reason, findings: [...findings] }, { data: answer });
   return granted === true ? { ...outcome, productDecision: true } : outcome;
 }
 
 /**
- * The list a person reads before the work lands: every finding the judge
- * held back, each with the judge's reason for holding it and the round it
+ * The list a person reads before the work lands: every finding the decision
+ * held back, each with the decision's reason for holding it and the round it
  * was held back in. The skipped list keeps them across rounds, so it is
  * also where they are collected from.
  */
 export function minorFindings(skipped: readonly SkippedFinding[]): FeedbackFinding[] {
   return skipped
     .map(({ finding, reason, round, level, confidence }) => ({
-      ...finding, judgeReason: reason, round,
-      ...(level !== undefined ? { judgeLevel: level } : {}),
-      ...(confidence !== undefined ? { judgeConfidence: confidence } : {}),
+      ...finding, decisionReason: reason, round,
+      ...(level !== undefined ? { decisionLevel: level } : {}),
+      ...(confidence !== undefined ? { decisionConfidence: confidence } : {}),
     }));
 }
 
 /**
- * What the judge's decisions on a round's findings send on: the findings
+ * What the decision's decisions on a round's findings send on: the findings
  * acted on, each carrying its reason, and the skipped list grown by this
- * round's held-back findings. A finding the judge acted on is the judge's
+ * round's held-back findings. A finding the decision acted on is the decision's
  * own call; one sent back unsure keeps the level and confidence of that
  * call — an acted call under the hand-off floor went back unsure, by the
  * round's own routing or a person's call on a saved question. A round the
- * judge did not decide
+ * decision did not decide
  * each finding of sends every finding and holds none back.
  */
 export function judgedFindings(
@@ -1511,9 +1511,9 @@ export function judgedFindings(
     const item = decision.findings[index]!;
     if (item.decision === 'act') {
       acted.push({
-        ...finding, judgeReason: item.reason, id: item.id,
-        ...(item.confidence !== undefined && item.confidence < JUDGE_CONFIDENCE.handOff
-          ? { ...(item.level !== undefined ? { judgeLevel: item.level } : {}), judgeConfidence: item.confidence }
+        ...finding, decisionReason: item.reason, id: item.id,
+        ...(item.confidence !== undefined && item.confidence < DECISION_CONFIDENCE.handOff
+          ? { ...(item.level !== undefined ? { decisionLevel: item.level } : {}), decisionConfidence: item.confidence }
           : {}),
       });
       continue;

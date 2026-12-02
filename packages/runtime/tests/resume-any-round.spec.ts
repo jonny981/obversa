@@ -5,10 +5,10 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { agentJob, createCallbackClient, dag, fnJob, judge, kickback, loop, person, predicate, review, revisionRequest, run, stage, withEnv, workflow } from '../src/api.ts';
+import { agentJob, createCallbackClient, dag, fnJob, decision, kickback, loop, person, predicate, review, revisionRequest, run, stage, withEnv, workflow } from '../src/api.ts';
 import type { Job, LoopEvent, RunOptions, RunResult } from '../src/api.ts';
 import { makeRecorder, readResumeRecord } from '../src/runtime/persist.ts';
-import { MockEngine, recordedJudge } from '../src/testing.ts';
+import { MockEngine, recordedDecision } from '../src/testing.ts';
 
 let cwd: string;
 
@@ -839,7 +839,7 @@ describe('a recorded step whose file is missing', () => {
     expect(runs).toEqual({ write: 1, polish: 4, review: 4 });
 
     // That resume dies after it saved the send-back, and the file is then lost.
-    await cutAfter(path, (event) => event.kind === 'interaction:checkpoint' && event.path.at(-1) === '@judge-kickback');
+    await cutAfter(path, (event) => event.kind === 'interaction:checkpoint' && event.path.at(-1) === '@decision-kickback');
     await unlink(join(cwd, 'page.md'));
     expect((await result(build(), { recordTo: path, resume: true })).outcome.status).toBe('pass');
     expect(runs.write).toBe(2);
@@ -1748,7 +1748,7 @@ describe('a resume after a change the record does not match steps by', () => {
   type Seen = { builds: string[]; checks: number; reviews: number };
 
   /** A build, a check, and a review that sends the build back with a new
-   * finding each time until its fourth review passes; a recorded judge lets
+   * finding each time until its fourth review passes; a recorded decision lets
    * every send-back go ahead. `rules` is a line of the build's prompt, which
    * a person may edit before the resume. */
   function delivery(rules: string, judgeFile: string, seen: Seen): Job {
@@ -1756,7 +1756,7 @@ describe('a resume after a change the record does not match steps by', () => {
       name: 'delivery',
       nodes: {
         build: {
-              refine: review({ judge: judge(recordedJudge(judgeFile), { perFinding: false }) }),
+              refine: review({ decision: decision(recordedDecision(judgeFile), { perFinding: false }) }),
           job: agentJob({
             label: 'build',
             engine: new MockEngine((request) => { seen.builds.push(request.prompt); return 'built'; }),
@@ -1791,7 +1791,7 @@ describe('a resume after a change the record does not match steps by', () => {
   }
 
   async function judgeAnswers(): Promise<string> {
-    const file = join(cwd, 'judge.json');
+    const file = join(cwd, 'decision.json');
     await writeFile(file, JSON.stringify([{
       product_decision: { noul: 0.05 },
       stop_reason: { choice: 'continue', confidence: 0.95 },
@@ -1863,7 +1863,7 @@ describe('a resume after a change the record does not match steps by', () => {
       options: { timeout },
       roles: { writer: seat(writer, 'writer-mock', ['Write']), reviewer: [seat(reviewer, 'reviewer-mock', ['Read'])] },
       stages: [
-        stage('write', { agent: 'writer', writes: 'page.md', reviewedBy: 'reviewer', retrySafe: true, refine: judge(recordedJudge(judgeFile), { perFinding: false }) }),
+        stage('write', { agent: 'writer', writes: 'page.md', reviewedBy: 'reviewer', retrySafe: true, refine: decision(recordedDecision(judgeFile), { perFinding: false }) }),
         stage('check', {
           sendsBackTo: 'write',
           fn: fnJob('check', () => {

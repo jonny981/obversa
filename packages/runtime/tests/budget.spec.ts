@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { agentJob, loop, run } from '../src/api.ts';
 import type { Engine } from '../src/api.ts';
 import { Budget } from '../src/core/budget.ts';
+import { tokenBudgetSnapshot } from '../src/workflow-support.ts';
 import { fixtureResult, fixtureUsage } from './engine-fixture.ts';
 
 function usageEngine(perCall = 200): Engine {
@@ -28,6 +29,13 @@ function failingAgent() {
 }
 
 describe('Budget', () => {
+  it('gives workflow facts a read-only view of the run’s token spend', async () => {
+    const job = async (ctx: Parameters<ReturnType<typeof agentJob>>[0]) =>
+      ({ status: 'pass' as const, data: tokenBudgetSnapshot(ctx) });
+    expect((await run(job)).outcome.data).toBeUndefined();
+    expect((await run(job, { budget: 150 })).outcome.data).toEqual({ limit: 150, spent: 0, remaining: 150 });
+  });
+
   it('restores spent tokens on resume when no callback or checkpoint has been written', async () => {
     const cwd = await mkdtemp(join(tmpdir(), 'budget-resume-'));
     try {

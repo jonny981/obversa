@@ -25,9 +25,9 @@ import {
   type PipelineStage,
 } from '@obversa/runtime';
 
-/** A review, a reviewer, a check, a judge, an approval or a goal check that a run recorded. */
+/** A review, a reviewer, a check, a decision, an approval or a goal check that a run recorded. */
 export interface ClimbProtection {
-  readonly kind: 'review' | 'reviewer' | 'check' | 'judge' | 'approval' | 'goal check';
+  readonly kind: 'review' | 'reviewer' | 'check' | 'decision' | 'approval' | 'goal check';
   /**
    * Where it ran and what it is called: the full path of the step from the
    * run's record, then its name. An approval is named by the full path of
@@ -239,7 +239,7 @@ const sha256 = (bytes: Buffer | string) => createHash('sha256').update(bytes).di
  * One, plus one for each send-back the record shows and each round a loop
  * runs again. A loop runs again when its check or its review fails. A loop
  * records a round just before it runs that round's build, so a review or a
- * judge that ends the loop adds no round. Each
+ * decision that ends the loop adds no round. Each
  * round after the first counts once for each time its loop starts, because
  * a rate limit makes a loop record the same round again before it runs
  * that round's build again.
@@ -343,7 +343,7 @@ function protectionsOf(event: LoopEvent, worktree: string): ClimbProtection[] {
       return checksOf(event.label, event.result, worktree).map((check) => ({ kind: 'check' as const, label: at(event.path, check) }));
     case 'loop:condition':
       return checksOf(event.which, event.result, worktree).map((check) => ({ kind: 'check' as const, label: at(event.path, check) }));
-    case 'dag:start': return (event.judged ?? []).map((node) => ({ kind: 'judge' as const, label: at(event.path, node) }));
+    case 'dag:start': return (event.decisionNodes ?? []).map((node) => ({ kind: 'decision' as const, label: at(event.path, node) }));
     case 'goal:check': return [{ kind: 'goal check', label: at(event.path, event.label) }];
     case 'job:end': {
       const reviewers = reviewersOf(event.outcome);

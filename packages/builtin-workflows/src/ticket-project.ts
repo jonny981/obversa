@@ -1,27 +1,27 @@
 import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { digestJson } from '@obversa/api';
-import { run, type JobContext, type Outcome, type RunCallbacks, type RunOptions, type TeamSeat } from '@obversa/runtime';
+import { digestJson, type JsonValue } from '@obversa/api';
+import { fnJob, pipeline, run, type JobContext, type Outcome, type RunCallbacks, type RunOptions, type TeamSeat } from '@obversa/runtime';
 
 import { ticketDelivery, type TicketDeliveryConfig } from './ticket-delivery.js';
-import { readContinuePrompt, readPrompt, readSameChangeQuestion, renderPrompt } from './workflow-files.js';
+import { readContinuePrompt, readPrompt, renderPrompt } from './workflow-files.js';
 import { ticketProgress } from './ticket-progress.js';
 import { withTicketProjectRecord } from './ticket-project-record.js';
 
+import { defineQuestions, type TicketDecision } from './ticket-decision-definition.js';
+import { evaluateDecision, validateDecisionSeat } from './typed-decision.js';
+import { ticketInbox } from './ticket-inbox.js';
 type File<Kind extends string> = { readonly kind: Kind; readonly path: string };
 export const prompt = (path: string): File<'prompt'> => ({ kind: 'prompt', path });
-export const questions = (path: string): File<'questions'> => ({ kind: 'questions', path });
 export const curate = () => ({ kind: 'curate' } as const);
-type Judge = { readonly kind: 'judge'; readonly file?: File<'questions'> };
-export function judge(file: File<'questions'>): Judge & { readonly file: File<'questions'> };
-export function judge(): Judge;
-export function judge(file?: File<'questions'>): Judge {
-  return file ? { kind: 'judge', file } : { kind: 'judge' };
-}
-
 export interface ProjectSource { readonly project: string; readonly state: string }
-export interface ProjectTicket { readonly id: string; readonly brief: string; readonly blockedBy?: readonly string[] }
+export interface ProjectTicket {
+  readonly id: string; readonly brief: string;
+  readonly blockedBy?: readonly string[];
+  /** Live dependency states from the tracker, including completed and canceled issues. */
+  readonly blockers?: readonly { readonly id: string; readonly state: string }[];
+}
 
 export const tickets = { linear: (source: ProjectSource) => ({ ...source, kind: 'linear' } as const) };
 export const agentJob = (options: {
@@ -39,7 +39,6 @@ export const pullRequestJob = (options: { readonly base: string }) => ({ ...opti
 type ReviewerName = 'spec' | 'standards' | 'simplify';
 export const reviewPanel = (options: {
   readonly reviewers: readonly { readonly name: ReviewerName; readonly review: ReturnType<typeof agentCheck> }[];
-  readonly judge?: ReturnType<typeof judge>;
   readonly synthesise?: ReturnType<typeof agentCheck>;
   readonly verify?: ReturnType<typeof agentCheck>;
 }) => ({ ...options, kind: 'review-panel' } as const);
@@ -52,7 +51,7 @@ type Build = {
 type Ticket = {
   readonly name: string; readonly worktree: { readonly from: string };
   readonly nodes: Readonly<Record<string,
-    (Build & { readonly kind: 'loop' }) |
+    TicketDecision | (Build & { readonly kind: 'loop' }) |
     { readonly needs: readonly string[]; readonly job: ReturnType<typeof humanGate> | ReturnType<typeof pullRequestJob> }>>;
 };
 type Project = {
@@ -67,8 +66,6 @@ export const defineJob = (job: Project & { readonly kind: 'loop' }) => job;
 
 export interface ProjectSettings {
   readonly engines: Readonly<Record<string, { readonly adapter: string; readonly model: string }>>;
-  readonly judge?: string;
-  readonly sameChange?: string;
   readonly intake?: { readonly excludeBlocked: boolean };
   readonly workerTimeoutMs: number;
   readonly tokenBudget: number;
@@ -96,9 +93,10 @@ export type BindProject = {
 };
 
 export interface ProjectConfig {
+  readonly decisionBudget?: number;
+  readonly decisionTimeoutMs?: number;
+  readonly onDecisionWait?: (ticket: string, outcome: Outcome) => void;
   readonly engines: Readonly<Record<string, TeamSeat>>;
-  readonly judge?: string;
-  readonly sameChange?: string;
   readonly records: string;
   readonly report?: (line: string) => void;
   readonly projectRules?: string;
@@ -157,7 +155,7 @@ function positive(value: unknown, where: string) {
   return value;
 }
 
-function file(value: unknown, kind: 'prompt' | 'questions', where: string) {
+function file(value: unknown, kind: 'prompt', where: string) {
   const path = word(fields(value, where, ['path'], kind).path, where + '.path');
   if (!path.startsWith('./') && !path.startsWith('../')) throw new TypeError(where + '.path must be relative to the workflow');
   return path;
@@ -191,6 +189,43 @@ function checks(value: unknown) {
   });
 }
 
+function compileTicketDecisions<Seat>(nodes: { id: string; node: Readonly<Record<string, unknown>> }[],
+  engine: (alias: unknown, where: string) => Seat, buildId: string) {
+  const phases = ['ready', 'route', 'progress'] as const;
+  type Phase = typeof phases[number];
+  const decisions: Partial<Record<Phase, TicketDecision & { seat: Seat }>> = {};
+  const destinations = { ready: [buildId, 'defer'], route: ['progress', 'done'], progress: ['repeat', 'pause'] };
+  const facts = { ready: ['intake.ticket', 'intake.blockers', 'deliveries'], route: ['checks', 'review'], progress: ['loop.history', 'review', 'budget'] };
+  for (const { id } of nodes) if (!phases.some(phase => id === phase)) throw new TypeError('Unknown ticket decision position ' + id);
+  for (const phase of phases) {
+    const entry = nodes.find(node => node.id === phase);
+    if (!entry) continue;
+    const node = entry.node as unknown as TicketDecision;
+    exact(node.name, phase, phase + '.name');
+    defineQuestions(node.questions);
+    if (!node.on || !Object.hasOwn(node.questions, node.on.property)) throw new TypeError(phase + ': unknown on property ' + node.on?.property);
+    const levels = Object.keys(node.questions[node.on.property]!.levels);
+    const branches = Object.entries(node.on.branches);
+    if (branches.length !== levels.length || branches.some(([key, target]) => !levels.includes(key) || !destinations[phase].includes(target))) {
+      throw new TypeError(phase + ': invalid decision branch');
+    }
+    if (phase === 'ready' && node.questions[node.on.property]!.mode === 'observe' &&
+        destinations.ready.some(target => branches.filter(([, destination]) => destination === target).length !== 1)) {
+      throw new TypeError('Observed readiness needs one level for starting and one for deferring');
+    }
+    for (const ref of Object.values(node.facts)) {
+      if (ref.kind === 'fact' && facts[phase].includes(ref.name)) continue;
+      if (ref.kind === 'decision-output') {
+        const earlier = decisions[ref.stage as Phase];
+        if (earlier && Object.hasOwn(earlier.questions, ref.property)) continue;
+      }
+      throw new TypeError(phase + ' reads an unavailable decision input ' + JSON.stringify(ref));
+    }
+    decisions[phase] = { ...node, seat: engine(node.engine, phase + '.engine') };
+  }
+  return decisions;
+}
+
 function compileProject<Seat>(value: unknown, config: {
   engine: (value: unknown, where: string) => Seat;
   family: (seat: Seat) => string;
@@ -209,7 +244,7 @@ function compileProject<Seat>(value: unknown, config: {
     const node = objectAt(value, id);
     return { id, node, kind: node.kind ?? objectAt(node.job, id + '.job').kind };
   });
-  if (nodes.length !== 3) throw new TypeError('Ticket must have one build loop, one human gate and one pull request');
+  if (nodes.filter(node => node.kind !== 'decision').length !== 3) throw new TypeError('Ticket must have one build loop, one human gate and one pull request');
   function step(kind: string) {
     const matches = nodes.filter(node => node.kind === kind);
     if (matches.length !== 1) throw new TypeError('Ticket needs exactly one ' + kind);
@@ -237,8 +272,7 @@ function compileProject<Seat>(value: unknown, config: {
   };
   fields(writer.memory, 'build.body.memory', [], 'curate');
   const writerSeat = config.engine(writer.engine, 'build.body.engine');
-  const panel = fields(build.review, 'build.review', ['reviewers', 'judge', 'synthesise', 'verify'], 'review-panel');
-  const judgeFile = panel.judge === undefined ? undefined : fields(panel.judge, 'build.review.judge', ['file'], 'judge').file;
+  const panel = fields(build.review, 'build.review', ['reviewers', 'synthesise', 'verify'], 'review-panel');
   if (!Array.isArray(panel.reviewers) || panel.reviewers.length !== 3) throw new TypeError('build.review must declare spec, standards and simplify reviewers');
   const roles = new Set<unknown>(['spec', 'standards', 'simplify']);
   const review = panel.reviewers.map((entry: unknown) => {
@@ -269,10 +303,10 @@ function compileProject<Seat>(value: unknown, config: {
   };
   const files = {
     build: file(writer.prompt, 'prompt', 'build.body.prompt'),
-    ...(judgeFile !== undefined && { judge: file(judgeFile, 'questions', 'build.review.judge.file') }),
     approve: file(gate.prompt, 'prompt', 'approve.job.prompt'),
   };
-  return { name, query, max, loop, files, base, names };
+  const decisions = compileTicketDecisions(nodes.filter(entry => entry.kind === 'decision'), config.engine, buildStep.id);
+  return { name, query, max, loop, files, base, names, decisions };
 }
 
 function workflowFile(value: string | URL): URL {
@@ -315,14 +349,16 @@ function atDeclaration<T>(url: URL, read: () => T): T {
 }
 
 function compileAt(url: URL, declaration: unknown, config: ProjectConfig) {
-  return atDeclaration(url, () => compileProject(declaration, {
+  const project = atDeclaration(url, () => compileProject(declaration, {
     host: config.host,
     engine: (alias, where) => engine(config.engines, alias, where),
     family: seat => seat.identity.modelFamily,
   }));
+  for (const stage of Object.values(project.decisions)) validateDecisionSeat(stage.seat);
+  return project;
 }
 
-function validateProjectFiles(url: URL, config: Pick<ProjectConfig, 'projectRules' | 'openItems' | 'sameChange'>, project: ReturnType<typeof compileProject>) {
+function validateProjectFiles(url: URL, config: Pick<ProjectConfig, 'projectRules' | 'openItems'>, project: ReturnType<typeof compileProject>) {
   const common = {
     ticket: '', brief: '', memory: '',
     ...(typeof config.projectRules === 'string' && { projectRules: config.projectRules }),
@@ -338,7 +374,6 @@ function validateProjectFiles(url: URL, config: Pick<ProjectConfig, 'projectRule
     throw new Error(approve.path + ':1: checkpoint approval requires {{milestone}}');
   }
   renderPrompt(readContinuePrompt(url), { ticket: '', reason: '', open: '' });
-  if (!project.loop.synthesise && config.sameChange) readSameChangeQuestion(url);
   const examples: string[] = [];
   if (project.query.project === 'PROJECT-ID') examples.push('workflow.ts: replace PROJECT-ID with the Linear project ID');
   for (const check of project.loop.until) {
@@ -379,9 +414,8 @@ export function checkProjectSetup(workflowUrl: string | URL, settings: ProjectSe
       // report their effective model family, checked by compileAt before intake.
       family: seat => seat.model,
     }));
-  const pairwise = project.loop.synthesise ? undefined : settings.sameChange;
-  if (pairwise !== undefined && !Object.hasOwn(settings.engines, pairwise)) {
-    throw new TypeError('obversa.config.ts: sameChange has no engine configured for ' + pairwise);
+  for (const stage of Object.values(project.decisions)) {
+    if (/(?:^|[-:/])latest$/i.test(stage.seat.model)) throw new TypeError(stage.name + '.engine needs a pinned decision model');
   }
   const errors = [...(settings.bindings?.setupIssues ?? [])];
   try { validateProjectFiles(url, settings, project); }
@@ -390,7 +424,7 @@ export function checkProjectSetup(workflowUrl: string | URL, settings: ProjectSe
   return new Set([project.loop.body.adapter, ...project.loop.review.map(role => role.seat.adapter),
     ...(project.loop.synthesise ? [project.loop.synthesise.seat.adapter] : []),
     ...(project.loop.verify ? [project.loop.verify.seat.adapter] : []),
-    ...(pairwise ? [settings.engines[pairwise]!.adapter] : [])]);
+    ...Object.values(project.decisions).map(stage => stage.seat.adapter)]);
 }
 
 /** Open the configured bindings to check the connections without polling for work. */
@@ -423,50 +457,48 @@ export async function validateProject(workflowUrl: string | URL, settings: Proje
 }
 
 /** Run the imported declaration. Its module URL resolves relative prompt and question paths. */
-export async function runProject(workflowUrl: string | URL, config: ProjectConfig, declaration: unknown, resolveLegacyJudge?: () => Promise<TeamSeat>): Promise<Outcome | undefined> {
+export async function runProject(workflowUrl: string | URL, config: ProjectConfig, declaration: unknown): Promise<Outcome | undefined> {
   const url = workflowFile(workflowUrl);
   const project = compileAt(url, declaration, config);
   const { target } = config.host;
   const destination = word(target.destination, 'host.target.destination');
   const key = JSON.stringify([config.runId ?? '', project.query, project.base, destination]);
-  const sameChange = project.loop.synthesise || config.sameChange === undefined ? undefined : engine(config.engines, config.sameChange, 'sameChange');
-  const declarationFor = (landingRetrySafe: boolean, oldSeat?: TeamSeat) => digestJson(JSON.parse(JSON.stringify({
-    declaration, url: url.href, destination, ...(oldSeat && { judge: config.judge }), projectRules: config.projectRules, openItems: config.openItems,
-    ...(sameChange && { sameChange: sameChange.identity }),
+  const declarationFor = (landingRetrySafe: boolean) => digestJson(JSON.parse(JSON.stringify({
+    declaration, url: url.href, destination, projectRules: config.projectRules, openItems: config.openItems,
+    decisionSeats: Object.values(project.decisions).map(stage => stage.seat.identity),
     ...(project.loop.synthesise && { synthesise: project.loop.synthesise.seat.identity }),
     ...(project.loop.verify && { verify: project.loop.verify.seat.identity }),
     ...(landingRetrySafe && { landingRetrySafe: true }),
-    seats: [project.loop.body, ...project.loop.review.map(entry => entry.seat), ...(oldSeat ? [oldSeat] : [])].map(seat => seat.identity),
+    seats: [project.loop.body, ...project.loop.review.map(entry => entry.seat)].map(seat => seat.identity),
   }, (_, value) => typeof value === 'function' ? value.toString() : value)));
   const unmarked = declarationFor(false);
   const declarationId = target.landingRetrySafe ? declarationFor(true) : unmarked;
-  let legacySeat: TeamSeat | undefined;
   return withTicketProjectRecord(word(config.records, 'records'), key, async (record) => {
     const attempted = new Set<string>();
+    const deferred = new Set<string>();
     const pauses: Outcome[] = [];
-    const eligible = (item: ProjectTicket) => !record.completed.has(item.id) && !record.pending.has(item.id) &&
-      !item.blockedBy?.some(blocker => !record.completed.has(blocker));
+    const resolved = (state: string) => state === 'completed' || state === 'canceled';
+    const eligible = (item: ProjectTicket) => item.blockers
+      ? item.blockers.every(blocker => resolved(blocker.state))
+      : !item.blockedBy?.some(blocker => !record.completed.has(blocker));
     for (;;) {
       const pending = [...record.pending.values()].find(item => !attempted.has(item.id));
-      let pinnedSeat: TeamSeat | undefined;
-      let retrySafe = target.landingRetrySafe === true && (!pending || pending.declaration === declarationId);
+      const retrySafe = target.landingRetrySafe === true && (!pending || pending.declaration === declarationId);
       if (pending?.declaration && pending.declaration !== declarationId && pending.declaration !== unmarked) {
-        if (project.files.judge && config.judge) {
-          legacySeat ??= config.engines[config.judge] ?? await resolveLegacyJudge?.();
-          if (legacySeat) {
-            retrySafe = target.landingRetrySafe === true && pending.declaration === declarationFor(true, legacySeat);
-            if (retrySafe || pending.declaration === declarationFor(false, legacySeat)) pinnedSeat = legacySeat;
-          }
-        }
-        if (!pinnedSeat) throw new Error('The declaration changed for pending ticket ' + pending.id + '. Restore its workflow and settings to resume.');
+        throw new Error('The declaration changed for pending ticket ' + pending.id + '. Restore its workflow and settings to resume.');
       }
       let value: ProjectTicket | undefined = pending;
+      let decisionOutputs = pending?.decisionOutputs;
+      let readinessSpent = 0;
+      let deadline: AbortSignal | undefined;
       if (value === undefined) {
         if (record.completed.size + record.pending.size >= project.max && pauses.length) break;
         // A saved ticket uses its own captured files. Check editable sources before starting fresh work.
         const checkingFirstTicket = attempted.size === 0;
         if (checkingFirstTicket) validateProjectFiles(url, config, project);
-        value = (await config.tracker.ready(project.query)).find(eligible);
+        value = (await config.tracker.ready(project.query)).find(item =>
+          !record.completed.has(item.id) && !record.pending.has(item.id) && !attempted.has(item.id) && !deferred.has(item.id) &&
+          (project.decisions.ready || eligible(item)));
         if (!value) break;
         if (record.completed.size + record.pending.size >= project.max) {
           pauses.push({ status: 'paused', summary: project.name + ' reached its limit of ' + project.max +
@@ -474,11 +506,69 @@ export async function runProject(workflowUrl: string | URL, config: ProjectConfi
           break;
         }
         if (!checkingFirstTicket) validateProjectFiles(url, config, project);
+        const readiness = project.decisions.ready;
+        if (readiness) {
+          const canStart = eligible(value);
+          const raw: Record<string, JsonValue> = {
+            'intake.ticket': { id: value.id, brief: value.brief },
+            'intake.blockers': value.blockers
+              ? [...value.blockers].sort((a, b) => a.id.localeCompare(b.id)).map(({ id, state }) =>
+                ({ id, state, resolved: resolved(state), delivered: state === 'completed' }))
+              : [...(value.blockedBy ?? [])].sort().map(id => ({ id, delivered: record.completed.has(id) })),
+            deliveries: [...record.completed].sort(),
+          };
+          const facts = Object.fromEntries(Object.entries(readiness.facts).map(([name, ref]) =>
+            [name, raw[ref.kind === 'fact' ? ref.name : '']!]));
+          const id = digestJson({ project: key, declarationId, ticket: value.id, facts, canStart });
+          deadline = config.decisionTimeoutMs ? AbortSignal.timeout(config.decisionTimeoutMs) : undefined;
+          const callbacks = config.host.approvals ? await config.host.approvals(value.id) :
+            (await ticketInbox(config.records, destination)(value.id)).callbacks;
+          const control = readiness.on.property;
+          const destinationForRule = canStart ? project.names.buildNode : 'defer';
+          const level = Object.keys(readiness.on.branches).find(key => readiness.on.branches[key] === destinationForRule);
+          const question = readiness.questions[control]!;
+          let ruleValue: string | number | boolean | null = level ?? null;
+          if (level !== undefined && question.type === 'noul') ruleValue = level === 'true';
+          if (level !== undefined && question.type === 'score') ruleValue = Number(level);
+          const job = pipeline('intake', [{ name: 'ready', retrySafe: true, job: fnJob('ready', async ctx => {
+            const outcome = await evaluateDecision(readiness, facts, { [control]: ruleValue }, ctx);
+            if (canStart || outcome.status !== 'pass') return outcome;
+            const data = outcome.data as { route: string };
+            return { ...outcome, summary: 'Ticket is waiting for unresolved blockers',
+              data: { ...data, decisionRoute: data.route, route: 'defer', blockers: raw['intake.blockers'] } };
+          }) }]);
+          const result = await run(job, {
+            cwd: config.records, recordTo: join(config.records, 'ready-' + id.replace(':', '-') + '.jsonl'), resume: true,
+            callbacks, onCallback: 'exit', budget: config.decisionBudget, signal: deadline,
+          });
+          const outcome = (result.outcome.data as { ready?: Outcome } | undefined)?.ready ?? result.outcome;
+          if (outcome.status === 'fail') return outcome;
+          if (outcome.status !== 'pass') {
+            attempted.add(value.id);
+            config.onDecisionWait?.(value.id, outcome);
+            pauses.push(outcome);
+            continue;
+          }
+          const output = outcome.data as { properties: Record<string, string | number | boolean | null>; route: string };
+          if (output.route === 'defer' || !canStart) {
+            deferred.add(value.id);
+            config.report?.(value.id + (canStart ? ' deferred by ticket readiness' : ' waiting for unresolved blockers'));
+            continue;
+          }
+          if (result.budget && (result.usage.unmeasuredCalls || result.budget.remaining <= 0)) {
+            attempted.add(value.id);
+            pauses.push({ status: 'paused', summary: value.id + (result.usage.unmeasuredCalls
+              ? ': readiness token usage is unknown' : ': readiness consumed the ticket token budget') });
+            continue;
+          }
+          readinessSpent = result.budget?.spent ?? 0;
+          decisionOutputs = { ready: output.properties };
+        }
       }
       attempted.add(value.id);
       const ticket = { id: word(value.id, 'ticket.id'), brief: word(value.brief, 'ticket.brief') };
       const job = ticketDelivery({
-        ticket: ticket.id, brief: ticket.brief, destination, loop: { ...project.loop, ...(sameChange && { sameChange }), ...(pinnedSeat && { judge: pinnedSeat }) }, names: project.names,
+        ticket: ticket.id, brief: ticket.brief, destination, loop: project.loop, decisions: project.decisions, decisionOutputs, names: project.names,
         projectRules: config.projectRules, openItems: config.openItems,
         files: { ...project.files, workflowUrl: url },
         memory: (_, signal) => config.curate.recall(ticket.brief, { signal }),
@@ -487,20 +577,25 @@ export async function runProject(workflowUrl: string | URL, config: ProjectConfi
         landingRetrySafe: retrySafe || undefined,
         land: (candidate, ctx) => target.land(candidate, ctx),
       });
-      if (pending === undefined) await record.start({ ...ticket, declaration: declarationId });
+      if (pending === undefined) await record.start({ ...ticket, declaration: declarationId, ...(decisionOutputs && { decisionOutputs }) });
       const session = await config.host.open(ticket.id, project.base);
       if (session.commit || !session.cwd || !session.callbacks || !session.recordTo || session.recordTo === 'auto') {
         throw new TypeError('The ticket host must provide a worktree, stored approvals and an explicit run record, with automatic commits disabled');
       }
-      const budget = session.budget;
+      let budget = session.budget;
+      if (readinessSpent > 0 && config.decisionBudget !== undefined) {
+        const limit = Math.min(config.decisionBudget, typeof budget === 'number' ? budget : budget?.limit ?? Infinity) - readinessSpent;
+        if (limit <= 0) { pauses.push({ status: 'paused', summary: ticket.id + ': readiness consumed the ticket token budget' }); continue; }
+        budget = typeof budget === 'object' ? { ...budget, limit } : limit;
+      }
       if (project.loop.max === undefined && !(typeof budget === 'number' ? Number.isSafeInteger(budget) && budget > 0 :
         budget && !budget.soft && Number.isSafeInteger(budget.limit) && budget.limit > 0)) {
         throw new TypeError('An uncapped ticket needs a positive hard token budget');
       }
-      const progress = ticketProgress(ticket.id, project.names.writer, config.report, Boolean(project.files.judge && config.judge));
+      const progress = ticketProgress(ticket.id, project.names.writer, config.report);
       let stopReason: string | undefined;
       const { outcome } = await run(job, {
-        ...session, onCallback: 'exit',
+        ...session, budget, signal: deadline && session.signal ? AbortSignal.any([deadline, session.signal]) : deadline ?? session.signal, onCallback: 'exit',
         onEvent(event) {
           session.onEvent?.(event);
           progress.observe(event);
@@ -515,6 +610,7 @@ export async function runProject(workflowUrl: string | URL, config: ProjectConfi
       if (outcome.status !== 'pass') return progress.outcome(outcome);
       await config.tracker.markDelivered(ticket.id);
       await record.finish(ticket.id);
+      deferred.clear();
     }
     if (pauses.length === 1) return pauses[0];
     if (pauses.length > 1) return { status: 'paused', summary: pauses.map(item => item.summary).filter(Boolean).join('\n\n') };

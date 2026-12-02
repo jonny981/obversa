@@ -5,9 +5,9 @@ import { protectedGithubTarget } from '../assets/ticket/github-target.js';
 
 const connection = <T>(nodes: T[], endCursor: string | null = null) => ({ nodes, pageInfo: { hasNextPage: endCursor !== null, endCursor } });
 const issue = (id: string) => ({ id, identifier: 'DEMO-' + id, title: 'Update ' + id, description: 'Details' });
-const blocks = (type: string) => ({ type: 'blocks', issue: { state: { type } } });
+const blocks = (id: string, type: string) => ({ type: 'blocks', issue: { id, state: { type } } });
 
-it('skips blocked Linear tickets and follows both issue and blocker pages after a rate limit', async () => {
+it('returns Linear blocker IDs and states across issue and relation pages after a rate limit', async () => {
   let throttled = false;
   const backend = vi.fn<typeof fetch>(async (_, request) => {
     const { query, variables } = JSON.parse(String(request?.body));
@@ -20,16 +20,30 @@ it('skips blocked Linear tickets and follows both issue and blocker pages after 
       return Response.json({ data: { issues: variables.after ? connection([issue('3')]) : connection([issue('1'), issue('2')], 'page-two') } });
     }
     expect(query).toContain('inverseRelations');
+    expect(query).toMatch(/issue\s*{\s*id\s+state/);
     const blockers = variables.id === '1'
-      ? variables.after ? connection([blocks('started')]) : connection([blocks('completed')], 'more')
-      : connection(variables.id === '2' ? [blocks('completed')] : []);
+      ? variables.after ? connection([blocks('external-project-issue', 'started'), blocks('canceled-issue', 'canceled')])
+        : connection([blocks('completed-issue', 'completed')], 'more')
+      : connection(variables.id === '2' ? [{ ...blocks('not-a-blocker', 'started'), type: 'related' }] : []);
     return Response.json({ data: { issue: { inverseRelations: blockers } } });
   });
   const tracker = linearTracker({ apiKey: 'fixture', deliveredStateId: 'done' }, backend);
   expect(await tracker.ready({ project: 'project-id', state: 'Ready' })).toEqual([
+    { id: '1', brief: 'DEMO-1: Update 1\n\nDetails', blockedBy: ['external-project-issue'], blockers: [
+      { id: 'completed-issue', state: 'completed' }, { id: 'external-project-issue', state: 'started' },
+      { id: 'canceled-issue', state: 'canceled' },
+    ] },
     { id: '2', brief: 'DEMO-2: Update 2\n\nDetails' }, { id: '3', brief: 'DEMO-3: Update 3\n\nDetails' },
   ]);
   expect(backend).toHaveBeenCalledTimes(7);
+});
+
+it('refuses an incomplete relationship rather than treating a potentially blocked ticket as ready', async () => {
+  const backend = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ data: { issues: connection([issue('1')]) } }))
+    .mockResolvedValueOnce(Response.json({ data: { issue: { inverseRelations: connection([blocks('', 'started')]) } } }));
+  const tracker = linearTracker({ apiKey: 'fixture', deliveredStateId: 'done' }, backend);
+  await expect(tracker.ready({ project: 'demo', state: 'Ready' })).rejects.toThrow(/blocker ID and state/);
 });
 
 it('requires Linear to confirm the configured completed state', async () => {

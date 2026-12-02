@@ -5,11 +5,11 @@
  *
  * A round is one build and the review of it; round 1 is the first build.
  * `refinements` is how many more builds the review policy allows after the
- * first: `refine: N`, a node `review()`'s `rounds: N` and a judge's
+ * first: `refine: N`, a node `review()`'s `rounds: N` and a decision's
  * `cap: N` all allow N, so N+1 builds in all on this count. A failed check
  * or a missing file sends the work back on the `checkRounds` budget, which
- * adds builds this count does not bound. With no limit (a judge with no
- * cap), another build may always follow, and the judge or a passing review
+ * adds builds this count does not bound. With no limit (a decision with no
+ * cap), another build may always follow, and the decision or a passing review
  * ends the rounds.
  */
 
@@ -19,8 +19,8 @@ export interface RoundDecision {
   readonly another: boolean;
   /** This round is the last the limit allows: no build follows its review. */
   readonly lastRound: boolean;
-  /** The round fields a judge reads about this round. */
-  readonly judge: { readonly round: number; readonly cap?: number; readonly lastRound?: true };
+  /** The round fields a decision reads about this round. */
+  readonly decision: { readonly round: number; readonly cap?: number; readonly lastRound?: true };
 }
 
 export function roundRule(round: number, refinements: number | undefined): RoundDecision {
@@ -28,7 +28,7 @@ export function roundRule(round: number, refinements: number | undefined): Round
   return {
     another: !lastRound,
     lastRound,
-    judge: {
+    decision: {
       round,
       ...(refinements !== undefined ? { cap: refinements } : {}),
       ...(lastRound ? { lastRound: true as const } : {}),

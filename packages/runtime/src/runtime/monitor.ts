@@ -419,7 +419,7 @@ function page(name: string | undefined): string {
     return oneValue(shapeOf(schema).properties[field]);
   }
   const asked = (schema) => requiredOf(schema).filter((f) => !filledFor(schema, f));
-  // What a person typed, as the field's type. A blank untyped or object field, such as a judge's
+  // What a person typed, as the field's type. A blank untyped or object field, such as a decision's
   // default feedback, sends an empty object. Otherwise a string or untyped field sends the text,
   // and any other field, an object field included, sends the text parsed as JSON, or the text when it does not parse.
   function valueFor(field, text) {

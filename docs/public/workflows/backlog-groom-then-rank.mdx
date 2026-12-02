@@ -17,7 +17,7 @@ want to keep the one decision that is yours, the order.
 Obversa gives the grooming to two models and keeps the ranking for you. One
 model turns the tickets into stories and lists the questions; a model from
 another family reads them back against the raw tickets and fails the set
-when a ticket is missed or a story is vague; a judge, Jev, says when
+when a ticket is missed or a story is vague; a decision, Jev, says when
 another round on the stories is worth it; then the
 run waits for the product owner. This file is a three-stage team: split,
 clarify, rank. Nothing in it writes code. The work is deciding what's worth
@@ -26,11 +26,11 @@ writing.
 ## Run it
 
 Set the project up as [Installation](/get-started/installation) describes,
-put `briefs/backlog.md`, `backlog/raw.md` and `judge.json` from
+put `briefs/backlog.md`, `backlog/raw.md` and `decision.json` from
 `examples/use-cases/engineering/` beside the file, sign in to Claude Code and
-Codex, and run it. Without `JUDGE=jev` the judge replays the answers in
-`judge.json`; with it, and a TypeSafe endpoint and key in the environment,
-the judge is Jev:
+Codex, and run it. Without `DECISION=jev` the decision replays the answers in
+`decision.json`; with it, and a TypeSafe endpoint and key in the environment,
+the decision is Jev:
 
 ```bash Terminal
 npx tsx backlog-groom-then-rank.ts
@@ -42,7 +42,7 @@ until then: if it stops, the next run starts again from the first stage.
 
 Every event prints as one line as it happens, usage lines included, and the
 outcome prints last as JSON. The output below is the proof's offline run,
-with scripted seats standing in for the models, a recorded judge, and the
+with scripted seats standing in for the models, a recorded decision, and the
 proof answering as the owner on the page, so the words are the script's and
 the shape is the run's:
 
@@ -68,13 +68,13 @@ backlog-groom-then-rank › split › split-review › review-panel   gpt-5.6-lu
 backlog-groom-then-rank › split › split-review › review-panel • split-1: fail  one raw ticket has no story
 backlog-groom-then-rank › split › split-review › review-panel • split: fail  Review panel: 0/1 reviewer(s) cleared. - split-1 [should-fix]: the "Dark mode pls" ticket is not covered by any story
 
-backlog-groom-then-rank › split › split-review › refine-judge • refine:judge
-backlog-groom-then-rank › split › split-review › refine-judge • refine:judge: pass  {"product_decision":{"type":"noul","noul":0.05},"stop_reason":{"type":"choice","choice":"continue","confidence":0.9},"finding-1":{"type":"score","score":2,"confidence":0.9}}
-backlog-groom-then-rank › split › split-review ◆ split round 1: again on findings: 1 act, 0 held: the judge acts on 1 of 1 findings
+backlog-groom-then-rank › split › split-review › refine-decision • refine:decision
+backlog-groom-then-rank › split › split-review › refine-decision • refine:decision: pass  {"product_decision":{"type":"noul","noul":0.05},"stop_reason":{"type":"choice","choice":"continue","confidence":0.9},"finding-1":{"type":"score","score":2,"confidence":0.9}}
+backlog-groom-then-rank › split › split-review ◆ split round 1: again on findings: 1 act, 0 held: the decision acts on 1 of 1 findings
 
 
 backlog-groom-then-rank › split › split-review · review: fail
-review did not pass (Review panel: 0/1 reviewer(s) cleared. (the judge acts on 1 of 1 findings)); re-entering split-review
+review did not pass (Review panel: 0/1 reviewer(s) cleared. (the decision acts on 1 of 1 findings)); re-entering split-review
 backlog-groom-then-rank › split › split-review · iteration 2
 
 
@@ -92,9 +92,9 @@ backlog-groom-then-rank › split › split-review › review-panel   gpt-5.6-lu
 backlog-groom-then-rank › split › split-review › review-panel • split-1: fail  one taste note
 backlog-groom-then-rank › split › split-review › review-panel • split: fail  Review panel: 0/1 reviewer(s) cleared. - split-1 [should-fix]: the PDF story could name the file size limit in its checks; nice to have
 
-backlog-groom-then-rank › split › split-review › refine-judge • refine:judge
-backlog-groom-then-rank › split › split-review › refine-judge • refine:judge: pass  {"product_decision":{"type":"noul","noul":0.05},"stop_reason":{"type":"choice","choice":"holds","confidence":0.85},"finding-1":{"type":"score","score":1,"confidence":0.9}}
-backlog-groom-then-rank › split › split-review ◆ split round 2: stop as pass on stop_reason: holds: the judge chose holds
+backlog-groom-then-rank › split › split-review › refine-decision • refine:decision
+backlog-groom-then-rank › split › split-review › refine-decision • refine:decision: pass  {"product_decision":{"type":"noul","noul":0.05},"stop_reason":{"type":"choice","choice":"holds","confidence":0.85},"finding-1":{"type":"score","score":1,"confidence":0.9}}
+backlog-groom-then-rank › split › split-review ◆ split round 2: stop as pass on stop_reason: holds: the decision chose holds
 
 backlog-groom-then-rank › split › split-review · review: pass
 
@@ -138,16 +138,16 @@ backlog-groom-then-rank ◂ dag pass
   "data": {
     "split": {
       "status": "pass",
-      "summary": "the judge chose holds",
+      "summary": "the decision chose holds",
       "minorFindings": [
         {
           "evidence": "the PDF story could name the file size limit in its checks; nice to have",
           "severity": "should-fix",
           "reviewer": "split-1",
-          "judgeReason": "Minor: a real fault a reader of this work rarely meets, an edge case outside normal use, or a nice-to-have.",
+          "decisionReason": "Minor: a real fault a reader of this work rarely meets, an edge case outside normal use, or a nice-to-have.",
           "round": 2,
-          "judgeLevel": "minor",
-          "judgeConfidence": 0.9
+          "decisionLevel": "minor",
+          "decisionConfidence": 0.9
         }
       ]
     },
@@ -167,18 +167,18 @@ backlog-groom-then-rank ◂ dag pass
 }
 ```
 
-Two rounds of stories, two answers from the judge, one set of questions.
+Two rounds of stories, two answers from the decision, one set of questions.
 The first set of stories left the founder's one-line wish uncovered; the
-reviewer named the ticket, and the judge acted on the finding. The second
-set covered every ticket and drew one taste note, which the judge
+reviewer named the ticket, and the decision acted on the finding. The second
+set covered every ticket and drew one taste note, which the decision
 skipped, so the stories stood. The questions passed their review first time, and
 the run waited for the owner. The owner's yes on the page finished it.
 
 A grooming loop that stops with the work unfinished is doing its job. One
 that runs out of rounds and passes the stories on anyway isn't. Splitting a
 backlog of vague tickets has many defensible answers, so no count says how
-many rounds it needs. Here the judge says, round by round, and the rounds
-end when the judge stops them or the reviewer accepts the stories.
+many rounds it needs. Here the decision says, round by round, and the rounds
+end when the decision stops them or the reviewer accepts the stories.
 
 ## The file
 
@@ -199,11 +199,11 @@ person:
         desc: 'Turn every raw ticket in backlog/raw.md into one or more stories, each with its acceptance checks and the ticket it came from.',
         gate: 'Every raw ticket is covered by at least one story and a reviewer from another family has accepted the set.',
         reviewedBy: 'story-review',
-        // The judge. After a round the reviewer did not pass, Jev reads the
+        // The decision. After a round the reviewer did not pass, Jev reads the
         // findings and the rounds so far and says whether another round is
         // worth it, for a finding tagged block too. With no
-        // cap, the rounds end when the judge stops them or the review passes.
-        refine: judge(judgeSeat),
+        // cap, the rounds end when the decision stops them or the review passes.
+        refine: decision(decisionSeat),
       }),
 ```
 
@@ -244,14 +244,14 @@ import { jev } from '@obversa/engine-jev-api';
 import {
   briefFromFile,
   formatEvent,
-  judge,
+  decision,
   person,
   run,
   stage,
   workflow,
   type TeamSeat,
 } from '@obversa/runtime';
-import { recordedJudge } from '@obversa/runtime/testing';
+import { recordedDecision } from '@obversa/runtime/testing';
 
 interface BacklogGroomEngines {
   readonly claude: (model: string) => TeamSeat;
@@ -261,11 +261,11 @@ interface BacklogGroomEngines {
 const realEngines: BacklogGroomEngines = { claude, codex };
 
 /**
- * The judge that decides whether the stories go round again: Jev over the
- * TypeSafe API when JUDGE=jev, otherwise the answers recorded in judge.json
+ * The decision that decides whether the stories go round again: Jev over the
+ * TypeSafe API when DECISION=jev, otherwise the answers recorded in decision.json
  * beside the brief, one set per round, so the file runs offline.
  */
-const judgeSeat = process.env.JUDGE === 'jev' ? jev() : recordedJudge('judge.json');
+const decisionSeat = process.env.DECISION === 'jev' ? jev() : recordedDecision('decision.json');
 
 /**
  * Backlog grooming, then a person ranks. The raw tickets are whatever the
@@ -276,7 +276,7 @@ const judgeSeat = process.env.JUDGE === 'jev' ? jev() : recordedJudge('judge.jso
  * Then the product owner ranks. Nothing here writes code: the work is
  * deciding what is worth writing.
  */
-function createBacklogGroom(judgeSeat: TeamSeat, engines: BacklogGroomEngines = realEngines) {
+function createBacklogGroom(decisionSeat: TeamSeat, engines: BacklogGroomEngines = realEngines) {
   return workflow('backlog-groom-then-rank', {
     brief: briefFromFile('briefs/backlog.md'),
     options: { timeout: '10m' },
@@ -294,11 +294,11 @@ function createBacklogGroom(judgeSeat: TeamSeat, engines: BacklogGroomEngines = 
         desc: 'Turn every raw ticket in backlog/raw.md into one or more stories, each with its acceptance checks and the ticket it came from.',
         gate: 'Every raw ticket is covered by at least one story and a reviewer from another family has accepted the set.',
         reviewedBy: 'story-review',
-        // The judge. After a round the reviewer did not pass, Jev reads the
+        // The decision. After a round the reviewer did not pass, Jev reads the
         // findings and the rounds so far and says whether another round is
         // worth it, for a finding tagged block too. With no
-        // cap, the rounds end when the judge stops them or the review passes.
-        refine: judge(judgeSeat),
+        // cap, the rounds end when the decision stops them or the review passes.
+        refine: decision(decisionSeat),
       }),
 
       stage('clarify', {
@@ -327,7 +327,7 @@ function createBacklogGroom(judgeSeat: TeamSeat, engines: BacklogGroomEngines = 
 // The run waits for the owner and prints the address of a page to answer
 // on. The wait lives in this process: stop it before the owner answers, and
 // the next run starts again from the first stage.
-const result = await run(createBacklogGroom(judgeSeat), {
+const result = await run(createBacklogGroom(decisionSeat), {
   onCallback: 'wait',
   monitor: true,
   onEvent: (event) => console.log(event.kind === 'monitor' ? `Answer the owner's question on ${event.url}` : formatEvent(event)),
@@ -344,37 +344,37 @@ console.log(JSON.stringify(result.outcome, null, 2));
 ```mermaid
 flowchart LR
   raw[("backlog/raw.md")] --> split["split: Claude, reviewed by Codex"]
-  split -->|findings| judge["judge: Jev"]
-  judge -->|continue| split
-  judge --> clarify["clarify: Claude, reviewed by Codex, refine: 3"]
+  split -->|findings| decision["decision: Jev"]
+  decision -->|continue| split
+  decision --> clarify["clarify: Claude, reviewed by Codex, refine: 3"]
   clarify -.-> rank{{"rank: the product owner"}}
   rank -->|sendsBackTo| split
 ```
 
 ## When the loop stops
 
-After each round the reviewer did not accept the stories, the judge reads
+After each round the reviewer did not accept the stories, the decision reads
 the use case from the brief, the reviewer's findings and every round so far,
 and answers whether the stories hold, whether the findings are worth acting
 on, and whether another round is worth it. The loop goes round again on
-continue and stops when the judge chooses a reason to stop: the stories
-hold, the rest is polish, or the same findings keep coming back. The judge
+continue and stops when the decision chooses a reason to stop: the stories
+hold, the rest is polish, or the same findings keep coming back. The decision
 decides a finding tagged block too. With no cap, a run ends when the
-judge stops it or the review passes. To bound the rounds as well, pass
-`judge(judgeSeat, { cap: 3 })`: it allows three
-[refinements](/concepts/feedback-loops#counting-rounds), the judge reads
+decision stops it or the review passes. To bound the rounds as well, pass
+`decision(decisionSeat, { cap: 3 })`: it allows three
+[refinements](/concepts/feedback-loops#counting-rounds), the decision reads
 the review of the last draft too, and the run fails unless it lets the
 stories stand. The questions stage keeps a plain count of three
-refinements, so the file shows both shapes. The judge's recorded answers for the offline run
-are in `judge.json`, one set per round.
-[A judge stops the loop](/patterns/judge-stops-the-loop) has the questions
+refinements, so the file shows both shapes. The decision's recorded answers for the offline run
+are in `decision.json`, one set per round.
+[A decision stops the loop](/patterns/decision-stops-the-loop) has the questions
 and the rule.
 
 ## Next steps
 
 - [Feature delivery](/workflows/feature-team): what happens to a story once
   it's ranked and picked up.
-- [A judge stops the loop](/patterns/judge-stops-the-loop): the judge's
+- [A decision stops the loop](/patterns/decision-stops-the-loop): the decision's
   questions, and the same loop as plain graph nodes.
 - [A person decides](/patterns/approval): the owner's question as a step,
   and how the answer reaches a paused run.

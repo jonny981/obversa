@@ -11,7 +11,7 @@ import {
   fnJob,
   commandSucceeds,
   createCallbackClient,
-  judge,
+  decision,
   review,
   LoopError,
 } from '../src/api.ts';
@@ -293,7 +293,7 @@ describe('pipeline', () => {
     expect(outcome.status).toBe('fail'); // bad still fails the pipeline
   });
 
-  it('gives the stage\'s file to the judge as the artifact it reads', async () => {
+  it('gives the stage\'s file to the decision as the artifact it reads', async () => {
     const repo = await tmpRepo();
     const judgeCalls: AgentRequest[] = [];
     const writer = new MockEngine((req) => {
@@ -319,7 +319,7 @@ describe('pipeline', () => {
           file: 'page.md',
           refine: review({
             reviewers: [seat(reviewer, 'reviewer-mock')],
-            judge: judge(seat(judgeEngine, 'judge-mock'), { cap: 2, perFinding: false }),
+            decision: decision(seat(judgeEngine, 'decision-mock'), { cap: 2, perFinding: false }),
           }),
         },
       ]),
@@ -328,7 +328,7 @@ describe('pipeline', () => {
 
     expect(outcome.status).toBe('pass');
     expect(judgeCalls).toHaveLength(1);
-    // The judge's state names the file and carries its draft, as a dag()
+    // The decision's state names the file and carries its draft, as a dag()
     // node's `file` gives it.
     const state = (JSON.parse(judgeCalls[0]!.prompt) as { state: { what: { file?: string; draft?: string } } }).state;
     expect(state.what.file).toBe('page.md');

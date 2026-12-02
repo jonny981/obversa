@@ -80,7 +80,7 @@ export interface NodeMeta {
   needs?: string[];
   /** Earlier nodes this node may send work back to (its `sendsBackTo`). */
   sendsBackTo?: string[];
-  /** One-line summary of the node's `refine`: `rounds N` or `judge [cap N]`. */
+  /** One-line summary of the node's `refine`: `rounds N` or `decision [cap N]`. */
   refine?: string;
   desc?: string;
   gate?: string;

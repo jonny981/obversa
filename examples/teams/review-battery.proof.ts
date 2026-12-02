@@ -37,8 +37,8 @@ const skipNit = 'The sentence is clear as it is; a shorter one is taste.';
 // The stand-in replays each command line tool's calls in order. Reviewers are
 // write-1 (Claude), write-2 (Codex) and write-3 (OpenCode, Gemini). Round 1:
 // all three review, Claude's seat merges, each votes on what it did not
-// raise, and the judge decides each finding left. Round 2: all three pass,
-// so there is nothing to merge, vote on or judge.
+// raise, and the decision step determines each finding left. Round 2: all three pass,
+// so there is nothing to merge, vote on or decision.
 const script = {
   opencode: [
     { writes: { 'docs/retries.md': draft1 }, reply: reply({ status: 'pass', summary: 'Rewrote the page from the brief.' }) },
@@ -82,10 +82,10 @@ try {
   await mkdir(bin, { recursive: true });
   await copyFile(join(here, 'briefs/retries.md'), join(workspace, 'briefs/retries.md'));
   await writeFile(join(workspace, 'docs/retries.md'), original);
-  // The judge is asked once, after round 1, which has no block. It scores
+  // The decision is asked once, after round 1, which has no block. It scores
   // the merged backoff finding and the last retry impactful, in the order
   // the synthesis lists them, and holds back the disputed nit as cosmetic.
-  await writeFile(join(workspace, 'judge.json'), `${JSON.stringify([
+  await writeFile(join(workspace, 'decision.json'), `${JSON.stringify([
     {
       product_decision: { type: 'noul', noul: 0.05 },
       stop_reason: { type: 'choice', choice: 'continue', confidence: 0.9 },
@@ -139,7 +139,7 @@ try {
   const printed = JSON.parse(run.stdout.slice(run.stdout.lastIndexOf('\n{') + 1)) as {
     status: string;
     rounds: PrintedEntry[][];
-    judge: PrintedDecision[];
+    decision: PrintedDecision[];
   };
   assert.equal(printed.status, 'pass');
   assert.equal(printed.rounds.length, 1, 'only round 1 had findings to synthesise');
@@ -153,12 +153,12 @@ try {
     'write-1 disagree: The page covers one setting; a table is past what this reader needs.',
     'write-2 disagree: Other settings belong on their own pages.',
   ]);
-  assert.equal(first[3]!.evidence, nit, 'a one-to-one vote on the nit keeps it, disputed, for the judge');
-  assert.deepEqual(printed.judge, [{
+  assert.equal(first[3]!.evidence, nit, 'a one-to-one vote on the nit keeps it, disputed, for the decision');
+  assert.deepEqual(printed.decision, [{
     route: 'again',
-    reason: 'the judge acts on 2 of 3 findings',
+    reason: 'the decision acts on 2 of 3 findings',
     findings: [`act: ${backoff} (${actBackoff})`, `act: ${lastRetry} (${actLastRetry})`, `hold: ${nit} (${skipNit})`],
-  }], 'the judge acts on two findings and holds the disputed nit back');
+  }], 'the decision acts on two findings and holds the disputed nit back');
 
   const calls = (await readFile(callsLog, 'utf8')).trim().split('\n').map((line) => JSON.parse(line) as { role: string });
   const count = (role: string) => calls.filter((call) => call.role === role).length;
@@ -168,7 +168,7 @@ try {
 
   interface RecordedEvent {
     readonly kind: string;
-    readonly outcome?: { readonly revision?: { readonly findings?: readonly { readonly evidence: string; readonly judgeReason?: string }[] } };
+    readonly outcome?: { readonly revision?: { readonly findings?: readonly { readonly evidence: string; readonly decisionReason?: string }[] } };
     readonly accepted?: boolean;
   }
   const record = (await readFile(join(workspace, 'records/review-battery.jsonl'), 'utf8'))
@@ -177,9 +177,9 @@ try {
   const sentBack = record.filter((event) => event.kind === 'loop:review' && event.accepted === true);
   assert.equal(sentBack.length, 1, 'round 1 goes back once');
   assert.deepEqual(
-    sentBack[0]!.outcome!.revision!.findings!.map((finding) => [finding.evidence, finding.judgeReason]),
+    sentBack[0]!.outcome!.revision!.findings!.map((finding) => [finding.evidence, finding.decisionReason]),
     [[backoff, actBackoff], [lastRetry, actLastRetry]],
-    'the writer gets only the findings the judge calls impactful, each with its reason: not the dropped table, not the nit it called minor',
+    'the writer gets only the findings the decision calls impactful, each with its reason: not the dropped table, not the nit it called minor',
   );
 
   assert.equal(await readFile(join(workspace, 'docs/retries.md'), 'utf8'), draft2);
@@ -189,7 +189,7 @@ try {
     merged: first[0]!.raisedBy,
     dropped: first[2]!.evidence,
     disputed: first[3]!.evidence,
-    judge: printed.judge[0]!.findings,
+    decision: printed.decision[0]!.findings,
     mode,
   }, null, 2));
 } finally {

@@ -19,7 +19,7 @@ import {
   dag,
   EngineError,
   fileAvailabilityStore,
-  judge,
+  decision,
   LoopError,
   pipeline,
   review,
@@ -958,11 +958,11 @@ describe('candidate seats through dag, pipeline and review', () => {
         build: {
           agent: { seat: first, candidates: [second] },
           writes: 'workspace',
-          // An uncapped judge has no round budget to stop a retry: the
+          // An uncapped decision has no round budget to stop a retry: the
           // all-unavailable failure must end the rounds itself.
           refine: review({
             reviewers: [seat('beta-one', () => { reviews += 1; return PASS_TEXT; })],
-            judge: judge(seat('judge-one', () => { judgeCalls += 1; return '{}'; })),
+            decision: decision(seat('decision-one', () => { judgeCalls += 1; return '{}'; })),
           }),
         },
       },
@@ -977,7 +977,7 @@ describe('candidate seats through dag, pipeline and review', () => {
     expect(node?.error?.resetAt).toBe(resetAt);
     expect(events.some((event) => event.kind === 'limit:pause')).toBe(true);
     // One attempt and not a call spent: the two skips are on the record
-    // once each, and the reviewers and judge never ran.
+    // once each, and the reviewers and decision never ran.
     expect(calls).toHaveLength(0);
     expect(reviews).toBe(0);
     expect(judgeCalls).toBe(0);
@@ -1059,12 +1059,12 @@ describe('candidate seats through dag, pipeline and review', () => {
         build: {
           agent: { seat: first, candidates: [second] },
           writes: 'workspace',
-          // An uncapped judge has no round budget to stop a retry: the
+          // An uncapped decision has no round budget to stop a retry: the
           // all-unavailable failure must end the rounds itself, or the
           // loop spends a call on each dead candidate again every round.
           refine: review({
             reviewers: [seat('beta-one', () => { reviews += 1; return PASS_TEXT; })],
-            judge: judge(seat('judge-one', () => { judgeCalls += 1; return '{}'; })),
+            decision: decision(seat('decision-one', () => { judgeCalls += 1; return '{}'; })),
           }),
         },
       },
@@ -1079,7 +1079,7 @@ describe('candidate seats through dag, pipeline and review', () => {
     expect(node?.error?.code).toBe('QUOTA');
     expect(node?.error?.retryable).toBe(false);
     expect(node?.error?.resetAt).toBeUndefined();
-    // One round of calls, then terminal: the reviewers and judge never ran.
+    // One round of calls, then terminal: the reviewers and decision never ran.
     expect(callsA).toHaveLength(1);
     expect(callsB).toHaveLength(1);
     expect(reviews).toBe(0);

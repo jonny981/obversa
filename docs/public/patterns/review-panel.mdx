@@ -1,10 +1,10 @@
 ---
 title: "Ask a Panel"
-description: "Several models review the same work, their reviews become one, and a judge decides each finding."
+description: "Several models review the same work, their reviews become one, and a decision step determines each finding."
 ---
 
 Ask several models from different families to review the same work. Their
-reviews become one list before anyone acts on it, and a judge calls each
+reviews become one list before anyone acts on it, and a decision calls each
 finding on that list: cosmetic to blocking, every round.
 Use it for a page, a plan or a
 change where one review isn't enough.
@@ -13,7 +13,7 @@ Three things go wrong when several reviews are simply added together. Two
 reviewers raise the same problem, and the writer gets it twice. One
 reviewer raises a point the others would reject, and it goes back anyway.
 A reviewer who passes the work has its notes thrown away. With `synthesise`
-set, the panel fixes all three before the writer or the judge reads a
+set, the panel fixes all three before the writer or the decision reads a
 single finding. For a review by a single model,
 [get a second opinion](/patterns/writer-and-reviewer).
 
@@ -25,9 +25,9 @@ flowchart LR
   review -->|every finding| merge["merge: the first reviewer's seat"]
   merge -->|one finding per problem| cross["cross-review: each reviewer votes once"]
   cross -->|votes applied by rule| left{"what is left"}
-  left -->|findings| judge{"judge: Jev decides each finding"}
-  judge -->|the findings it calls impactful| write
-  judge -->|nothing goes back and the judge lets it stand| done((pass))
+  left -->|findings| decision{"decision: Jev decides each finding"}
+  decision -->|the findings it calls impactful| write
+  decision -->|nothing goes back and the decision lets it stand| done((pass))
   left -->|nothing| done
 ```
 
@@ -45,7 +45,7 @@ const reviewers = [
 ```
 
 The writer's stage names the panel in `reviewedBy`, turns on `synthesise`,
-and puts a judge on `refine`:
+and puts a decision on `refine`:
 
 ```ts examples/teams/review-battery.ts (excerpt)
     stage('write', {
@@ -53,9 +53,9 @@ and puts a judge on `refine`:
       writes: file,
       reviewedBy: 'review',
       synthesise: true,
-      refine: judge(judgeSeat),
+      refine: decision(decisionSeat),
       desc: 'Rewrite the page so a person reads it once and knows what to set. On a later round, change only the sentences the findings name.',
-      gate: 'Every reviewer passes, or the judge calls every finding that is left minor.',
+      gate: 'Every reviewer passes, or the decision calls every finding that is left minor.',
     }),
 ```
 
@@ -64,7 +64,7 @@ and puts a judge on `refine`:
 Each round runs these steps in order. When the stage sets `goal`, a goal
 check runs before them, every round. When it finds a requirement of the
 brief unmet, the round goes back to the writer, and none of these steps
-run. The judge never decides an unmet requirement.
+run. The decision never decides an unmet requirement.
 [Check the brief was met](/patterns/check-the-brief) shows it.
 
 1. **Review.** The three reviewers read the page at the same time. Each one
@@ -90,10 +90,10 @@ run. The judge never decides an unmet requirement.
    - Most disagree: the finding is dropped, but only when the reviewers
      who disagree also outnumber the ones who raised it, agreed or offered
      a better fix. Their reasons stay in the record. Otherwise the finding
-     stays, marked `disputed`, for the judge. So when two of three reviewers
+     stays, marked `disputed`, for the decision. So when two of three reviewers
      raise the same problem, one `disagree` from the third cannot drop it.
    - Exactly half disagree: the finding stays, marked `disputed`, for the
-     judge.
+     decision.
    - Most prefer a better fix: the finding carries the first fix offered,
      in place of its own.
    - Otherwise the finding stays as it is.
@@ -102,21 +102,20 @@ run. The judge never decides an unmet requirement.
    marked `disputed`. Votes also never drop a finding shown to a reviewer
    whose seat failed or sent no readable reply in this step. It stays,
    marked `disputed`.
-5. **Judge.** When a judge is set, it decides every finding that is left,
+5. **Decision.** When a decision is set, it decides every finding that is left,
    a `block` included. It reads each one with who raised it and how the
    others voted. It calls each one, with a one-line
    reason: cosmetic to blocking, every round. The writer gets
    only the findings the
-   judge calls impactful, each with the judge's reason. The next round's reviewers
+   decision calls impactful, each with the decision's reason. The next round's reviewers
    are told which findings it held back and why. When any finding is
    impactful, another round runs; when none is,
-   the page stands as a pass unless the judge's stop answer ends the run
+   the page stands as a pass unless the decision's stop answer ends the run
    in a fail, or a weak or `none_applies` answer pauses it for a person.
    Each held-back one
-   joins the collected `minorFindings`. With no cap on the judge, the rounds end when the judge
-   lets the page stand or every reviewer passes. A `block` goes straight back to
-   the writer without a judge only when there is no judge.
-   [Know when to stop](/patterns/judge-stops-the-loop) has the judge's
+   joins the collected `minorFindings`. With no cap on the decision, the rounds end when the decision
+   lets the page stand or every reviewer passes. Without a decision stage, a `block` goes straight back to the writer.
+   [Know when to stop](/patterns/decision-stops-the-loop) has the decision's
    questions.
 
 The panel passes or fails on how many reviewers passed the work, with one
@@ -132,8 +131,8 @@ the files.
 ## What the run did
 
 The proof runs the file offline. A stand-in plays the Claude, Codex and
-OpenCode command line tools, and the judge replays the answers recorded in
-`judge.json`. The file printed:
+OpenCode command line tools, and the decision replays the answers recorded in
+`decision.json`. The file printed:
 
 ```json Output
 {
@@ -190,10 +189,10 @@ OpenCode command line tools, and the judge replays the answers recorded in
       }
     ]
   ],
-  "judge": [
+  "decision": [
     {
       "route": "again",
-      "reason": "the judge acts on 2 of 3 findings",
+      "reason": "the decision acts on 2 of 3 findings",
       "findings": [
         "act: \"The client uses exponential backoff between attempts.\" The reader has not met \"exponential backoff\". (A reader who has not met the term cannot tell what the client does.)",
         "act: The page never says what happens when every retry fails. (A reader needs to know what the call does after the last retry.)",
@@ -214,11 +213,11 @@ dropped and never reached the writer. `write-3` also raised a small
 wording point. `write-1` agreed and `write-2` disagreed, so it stayed,
 marked disputed.
 
-The judge then decided the three findings left. It acted on the merged
+The decision then decided the three findings left. It acted on the merged
 "backoff" finding and on the missing last retry, and skipped the disputed
 wording point as taste. The writer got only those two findings, each with
-the judge's reason. In round two, every reviewer passed the page, so there
-was nothing to merge, vote on or judge, and the run passed.
+the decision's reason. In round two, every reviewer passed the page, so there
+was nothing to merge, vote on or decision, and the run passed.
 
 Each panel's outcome carries `synthesis`, one `PanelSynthesisEntry` per
 finding. Its `result` is `kept`, `better fix`, `disputed` or `dropped`. Its
@@ -227,10 +226,10 @@ one per voter. The record also holds a `review:synthesis` event for each
 round with findings, with the same entries. The event says when the merger
 or a voter failed or sent no readable reply: `mergeFailed` means the
 findings went on unmerged, and `noVotesFrom` names the reviewers whose votes
-are missing. The judge's decision on each finding is in the
-`refine:judge` event, under `findings`. Run the same file from the directory the work
+are missing. The decision's decision on each finding is in the
+`refine:decision` event, under `findings`. Run the same file from the directory the work
 belongs in, with the three command line tools signed in, to use the real
-seats; add `JUDGE=jev` to ask Jev.
+seats; add `DECISION=jev` to ask Jev.
 
 <Accordion title="Full file">
 
@@ -243,13 +242,13 @@ import { opencode } from '@obversa/engine-opencode-cli';
 import {
   briefFromFile,
   formatEvent,
-  judge,
+  decision,
   run,
   stage,
   workflow,
   type LoopEvent,
 } from '@obversa/runtime';
-import { recordedJudge } from '@obversa/runtime/testing';
+import { recordedDecision } from '@obversa/runtime/testing';
 
 /**
  * A review battery. One seat writes a page. Three reviewers from three
@@ -257,11 +256,11 @@ import { recordedJudge } from '@obversa/runtime/testing';
  * the first reviewer's seat merges the findings that name the same problem,
  * then each reviewer votes once on the findings it did not raise, and a
  * finding is dropped when the reviewers who reject it outnumber those who
- * raised or backed it, unless it is a block. A judge then
- * scores each finding that is left, cosmetic to blocking, every round. The writer gets only the findings the judge sends back; a
- * held-back one stays with the judge, collected for a person to read before
+ * raised or backed it, unless it is a block. A decision then
+ * scores each finding that is left, cosmetic to blocking, every round. The writer gets only the findings the decision sends back; a
+ * held-back one stays with the decision, collected for a person to read before
  * the page lands. When nothing is sent back, the page stands. With no cap,
- * the judge or the reviewers end the rounds.
+ * the decision or the reviewers end the rounds.
  */
 
 // ── The seats ───────────────────────────────────────────────────────────────
@@ -276,11 +275,11 @@ const reviewers = [
   openCode('google/gemini-2.5-pro'),
 ];
 
-// Offline, the judge replays the answers recorded in judge.json, one answer
+// Offline, the decision replays the answers recorded in decision.json, one answer
 // object for each round it is asked, repeating the last, so the example runs
 // with no key. Each object answers the round's questions and, under
-// finding-1, finding-2 and so on, each finding. `JUDGE=jev` asks Jev instead.
-const judgeSeat = process.env.JUDGE === 'jev' ? jev() : recordedJudge('judge.json');
+// finding-1, finding-2 and so on, each finding. `DECISION=jev` asks Jev instead.
+const decisionSeat = process.env.DECISION === 'jev' ? jev() : recordedDecision('decision.json');
 
 // ── The team ────────────────────────────────────────────────────────────────
 
@@ -297,9 +296,9 @@ const team = workflow('review-battery', {
       writes: file,
       reviewedBy: 'review',
       synthesise: true,
-      refine: judge(judgeSeat),
+      refine: decision(decisionSeat),
       desc: 'Rewrite the page so a person reads it once and knows what to set. On a later round, change only the sentences the findings name.',
-      gate: 'Every reviewer passes, or the judge calls every finding that is left minor.',
+      gate: 'Every reviewer passes, or the decision calls every finding that is left minor.',
     }),
   ],
 });
@@ -315,8 +314,8 @@ const result = await run(team, {
   },
 });
 
-// What each review round did with its findings, and what the judge decided
-// on each finding the round kept. Here the judge reads the kept findings in
+// What each review round did with its findings, and the recorded outcome
+// on each finding the round kept. Here the decision reads the kept findings in
 // the order the synthesis lists them.
 const rounds = events.flatMap((event) => event.kind === 'review:synthesis' ? [event.entries] : []);
 const decisions: { route: string; reason: string; findings: string[] }[] = [];
@@ -325,7 +324,7 @@ for (const event of events) {
   if (event.kind === 'review:synthesis') {
     kept = event.entries.filter((entry) => entry.result !== 'dropped').map((entry) => entry.finding.evidence);
   }
-  if (event.kind === 'refine:judge') {
+  if (event.kind === 'refine:decision') {
     decisions.push({
       route: event.route,
       reason: event.reason,
@@ -342,7 +341,7 @@ console.log(JSON.stringify({
     evidence: finding.evidence,
     ...(finding.votes ? { votes: finding.votes.map((vote) => `${vote.reviewer} ${vote.vote}: ${vote.reason}`) } : {}),
   }))),
-  judge: decisions,
+  decision: decisions,
 }, null, 2));
 ```
 
@@ -596,7 +595,7 @@ A panel with a send-back `target` keeps its rounds. From round 2, each
 reviewer reads two things after its own prompt:
 
 - **Its own open findings.** These are what it found in the last round it
-  answered. A finding the judge skipped is left out.
+  answered. A finding the decision skipped is left out.
 - **The diff since that round.** This is the diff of the worktree between
   the tree it read then and the tree now.
 

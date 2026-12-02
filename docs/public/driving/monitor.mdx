@@ -109,19 +109,19 @@ step's path, then says what happened:
 - **Streamed text and thinking** never appear as rows. They arrive as
   fragments, and the step's summary says what the model concluded.
 
-This is the panel during a run of the writer, reader and judge team over a
+This is the panel during a run of the writer, reader and decision team over a
 docs page, at the point the route returned the draft to the writer:
 
 ```text Example record panel
-16:13:25  public-docs-writer › route • route: fail  round 1: the judge says another round is worth it (0.63); 6 block, 4 should, 0 nit
+16:13:25  public-docs-writer › route • route: fail  round 1: the decision says another round is worth it (0.63); 6 block, 4 should, 0 nit
 16:13:25  public-docs-writer · node route: done (fail)
 16:13:25  public-docs-writer · node approve: done (aborted)
-16:13:25  public-docs-writer ↩ kickback accepted route -> write [1/6]: round 1: the judge says another round is worth it (0.63); 6 block, 4 should, 0 nit
+16:13:25  public-docs-writer ↩ kickback accepted route -> write [1/6]: round 1: the decision says another round is worth it (0.63); 6 block, 4 should, 0 nit
 16:13:25  public-docs-writer · node write: start
 16:13:25  public-docs-writer › write • write
 ```
 
-The route's line ends with its summary, the judge's reason. The kickback
+The route's line ends with its summary, the decision's reason. The kickback
 line says the draft went from `route` back to `write`, the first of six
 rounds the writer is allowed, and the next line is the writer starting
 again.
@@ -149,13 +149,13 @@ The card builds each answer from the shape the question asks for. That
 shape is the question's `responseSchema`, and `/state` sends it with each
 waiting question.
 
-- **A judge's product decision** gets a box for your written decision, a
+- **A decision's product decision** gets a box for your written decision, a
   `feedback` field and a Send button. Write the decision the work should
   follow. The page sends it as the answer's `prompt`. You can write why in
   `feedback`, and the writer gets that too. When the question asks for an
   object in `feedback`, type it as JSON. If you leave `feedback` blank, the
   page sends `{}`, or empty text when the question asks for text.
-  [The judge page](/patterns/judge-stops-the-loop) says what the run does
+  [The decision page](/patterns/decision-stops-the-loop) says what the run does
   with it.
 - **Any other question** gets one labelled field for each field the answer
   needs, and a Send button.

@@ -273,7 +273,7 @@ export interface JevSeat {
 }
 
 /**
- * Create the Jev seat used by team workflows and the runtime's `judge`. The
+ * Create the Jev seat used by team workflows and the runtime's `decision`. The
  * answers object comes back as assistant text, the JSON of that object, so a
  * job reads it as it reads any seat's reply.
  */

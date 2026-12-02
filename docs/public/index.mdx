@@ -8,7 +8,7 @@ description: "Durable workflows for agent teams in TypeScript: named roles, eval
 
 Obversa lets you build teams of agents around the way people work: writing, reviewing, making decisions and asking for help.
 
-One agent writes a draft. Another reads it and returns notes. A judge
+One agent writes a draft. Another reads it and returns notes. A decision
 decides whether another revision is worth doing, and the workflow sends
 the feedback back to the writer. A person makes the calls
 you leave to them. These patterns fit an article, a
@@ -26,7 +26,7 @@ Start with a part of the work you want to organise:
 
 - **[Get a second opinion](/patterns/writer-and-reviewer).** A different
   model reviews the work and the writer revises it with the notes.
-- **[Know when to stop](/patterns/judge-stops-the-loop).** A judge reads
+- **[Know when to stop](/patterns/decision-stops-the-loop).** A decision reads
   the review history and decides whether another revision is worth doing.
 - **[Ask a panel](/patterns/review-panel).** Several reviewers read the
   work, with a threshold for agreement and each opinion kept in the result.
@@ -42,7 +42,7 @@ Start with a part of the work you want to organise:
 including research, editorial work, support and software delivery.
 
 The [feature team](/workflows/feature-team) gives Jev the decision about
-another revision. `judge()` from `@obversa/runtime` puts that decision
+another revision. `decision()` from `@obversa/runtime` puts that decision
 inside the build node's `review()`:
 
 ```ts examples/teams/feature-delivery.ts (excerpt)
@@ -56,13 +56,13 @@ inside the build node's `review()`:
             ],
             // The merge asks for no tools, a call Codex refuses; Grok takes it.
             synthesise: reviewers.grok,
-            judge: judge(judgeSeat),
+            decision: decision(decisionSeat),
           }),
 ```
 
-The judge weighs every finding, a blocking one included, and decides
+The decision weighs every finding, a blocking one included, and decides
 whether another round is worth doing. The run ends when it stops the rounds
-or the review passes. [Know when to stop](/patterns/judge-stops-the-loop)
+or the review passes. [Know when to stop](/patterns/decision-stops-the-loop)
 shows the same pattern in a writing workflow. Add a person's decision
 where your process needs one.
 

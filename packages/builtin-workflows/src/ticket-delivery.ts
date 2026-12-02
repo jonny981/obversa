@@ -8,8 +8,9 @@ import {
   agentJob, approval, commandJob, fnJob, gateJob, kickback, pipeline, predicate, review, workspaceTree,
   type Job, type JobContext, type Outcome, type PipelineStage, type TeamSeat,
 } from '@obversa/runtime';
-import { hasHardTokenBudget } from '@obversa/runtime/workflow-support';
+import { hasHardTokenBudget, tokenBudgetSnapshot } from '@obversa/runtime/workflow-support';
 import type { TestCommand } from './types.js';
+import { evaluateDecision } from './typed-decision.js';
 import { describeFinding, describeReport, readTicketReview, readReviewItems, singletonItem, type ReviewItem, reviewChecks, type ReviewName, type TicketFinding, type TicketReview, type ReviewSummary } from './ticket-review.js';
 import { emptyHistory, nextRound, type RoundHistory, type JudgedFinding } from './ticket-judgment.js';
 import { readContinuePrompt, readSameChangeQuestion, readPrompt, renderPrompt } from './workflow-files.js';
@@ -22,7 +23,27 @@ export interface TicketCandidate {
   readonly commit?: string;
 }
 
+type DecisionValue = boolean | string | number | null;
+type DecisionOutput = Readonly<Record<string, DecisionValue>>;
+type FactSource =
+  | { readonly kind: 'fact'; readonly name: string }
+  | { readonly kind: 'decision-output'; readonly stage: string; readonly property: string };
+type TicketDecision = Parameters<typeof evaluateDecision>[0] & {
+  readonly facts: Readonly<Record<string, FactSource>>;
+  readonly on: { readonly property: string; readonly branches: Readonly<Record<string, string>> };
+};
+
+interface ReviewRouting {
+  readonly proposed: JudgedFinding[];
+  readonly held: string[];
+  readonly verifierHeld?: VerifierHeld;
+  readonly synthesis?: unknown;
+  readonly verifications?: unknown;
+}
+
 export interface TicketDeliveryConfig {
+  readonly decisions?: { readonly route?: TicketDecision; readonly progress?: TicketDecision };
+  readonly decisionOutputs?: Readonly<Record<string, DecisionOutput>>;
   readonly ticket: string;
   readonly names?: {
     readonly ticket: string; readonly buildNode: string; readonly buildLoop: string; readonly writer: string;
@@ -39,8 +60,6 @@ export interface TicketDeliveryConfig {
       readonly reason: string;
     })[];
     readonly review: TeamSeat | readonly { readonly name: ReviewName; readonly seat: TeamSeat; readonly prompt: string }[];
-    /** Older callers may supply a decision seat. Review routing runs in code. */
-    readonly judge?: TeamSeat;
     readonly sameChange?: TeamSeat;
     readonly synthesise?: { readonly seat: TeamSeat; readonly prompt: string };
     readonly verify?: { readonly seat: TeamSeat; readonly prompt: string };
@@ -55,7 +74,6 @@ export interface TicketDeliveryConfig {
     readonly workflowUrl: string | URL;
     readonly build: string;
     readonly review?: string;
-    readonly judge?: string;
     readonly sameChange?: string;
     readonly approve: string;
     readonly continueRepairs?: string;
@@ -326,7 +344,8 @@ function withHeldFindings(result: Outcome, held: readonly string[], history?: Ti
 }
 
 export function ticketDelivery(config: TicketDeliveryConfig): Job {
-  const { body, until, review: reviewer, judge: decisionSeat, max, commit } = config.loop;
+  const { body, until, review: reviewer, max, commit } = config.loop;
+  const { route, progress } = config.decisions ?? {};
   if (commit !== undefined && typeof commit !== 'boolean') throw new TypeError('loop.commit must be a boolean');
   if (commit && typeof config.checkpoint !== 'function') throw new TypeError('loop.commit needs a local checkpoint binding');
   if (max !== undefined && (!Number.isSafeInteger(max) || max < 1)) throw new TypeError('loop.max must be a positive safe whole number');
@@ -352,16 +371,18 @@ export function ticketDelivery(config: TicketDeliveryConfig): Job {
   }
   const files = filesFor(config);
   if (!panel && !files.review) throw new Error('Single-seat review needs a review prompt');
-  // Running tickets retain the default file names recorded before library prompts moved out of the starter.
-  const recordedFiles = config.files ?? { ...files, review: '../assets/ticket/prompts/' + (config.reviewKind === 'correctness' ? 'correctness-review.md' : 'review.md') };
   const identity = JSON.stringify({
     ticket: config.ticket, brief: config.brief, destination: config.destination,
     until: until.map(check => 'kind' in check ? { kind: check.kind, reason: check.reason, test: check.test.toString() } : check), max,
     reviewKind: config.reviewKind ?? 'delivery', projectRules: config.projectRules ?? '', openItems: config.openItems ?? '',
-    seats: [body, ...seats, ...(decisionSeat ? [decisionSeat] : [])].map((seat) => seat.identity),
-    // Preserve the identity saved by older direct callers that used the packaged question file.
-    files: decisionSeat && !config.files ? { workflowUrl: files.workflowUrl, build: files.build, review: recordedFiles.review,
-      judge: '../assets/ticket/questions/' + (config.reviewKind === 'correctness' ? 'correctness-judge.json' : 'judge.json'), approve: files.approve } : recordedFiles,
+    seats: [body, ...seats].map(seat => seat.identity),
+    files,
+    ...(config.decisions && { decisions: [route, progress].flatMap(stage => {
+      if (!stage) return [];
+      const { seat, ...definition } = stage;
+      return [{ ...definition, seat: seat.identity }];
+    }) }),
+    ...(config.decisionOutputs && { decisionOutputs: config.decisionOutputs }),
     ...(synthesiser && { synthesise: { prompt: synthesiser.prompt, seat: synthesiser.seat.identity } }),
     ...(verifier && { verify: { prompt: verifier.prompt, seat: verifier.seat.identity } }),
     ...(config.loop.sameChange && { sameChange: config.loop.sameChange.identity }),
@@ -594,28 +615,86 @@ export function ticketDelivery(config: TicketDeliveryConfig): Job {
     return { status: 'pass', data: { proposed: routed, held: [...held], verifierHeld, ...audit } };
   });
 
-  const judge = fnJob('judge', async (ctx) => {
+  async function reviewRouting(ctx: JobContext): Promise<Outcome> {
+    return ctx.needs!['route-findings'] ?? await routeFindings(ctx);
+  }
+  const reviewDependencies = ['inputs', 'review', ...(hasDecisionReads ? ['route-findings'] : [])];
+  const decisionStages: PipelineStage[] = [];
+  function outcomeOf(ctx: JobContext, stage?: TicketDecision) {
+    return stage && ctx.needs?.[stage.name]?.data as { route: string; properties: DecisionOutput } | undefined;
+  }
+  async function ticketDecision(stage: TicketDecision, ctx: JobContext, phase: 'route' | 'progress'): Promise<Outcome> {
     const report = ctx.needs!.review!.data as Findings;
-    // Finished reads are stable while a person decides whether to allow another repair.
-    const routed = ctx.needs!['route-findings'] ?? await routeFindings(ctx);
+    const routed = await reviewRouting(ctx);
     if (routed.status !== 'pass') return routed;
-    const decision = routed.data as { proposed: JudgedFinding[]; held: string[]; verifierHeld?: VerifierHeld };
-    const held = new Set(decision.held);
-    const round = nextRound(report.history ?? emptyHistory(), decision.proposed);
-    for (const note of round.held) held.add(note);
-    if (round.pause) {
-      const answer = await continueRepairs(ctx, report.tree, round.pause, round.revise);
-      if (answer.status !== 'pass') return answer;
-      round.history.stalled = 0;
+    const result = routed.data as ReviewRouting;
+    const history = report.history ?? emptyHistory();
+    const round = nextRound(history, result.proposed);
+    const prior = outcomeOf(ctx, route);
+    if (phase === 'progress' && (!round.revise.length || prior?.route === 'done')) {
+      return { status: 'pass', summary: 'No repair round to assess.' };
     }
-    if (round.revise.length) return withHeldFindings(kickback('build', round.revise.join('\n')), [...held], { ...round.history, verifierHeld: decision.verifierHeld, failedCheck: undefined });
-    return { status: 'pass', summary: 'Review complete', data: { held: [...held], verifierHeld: decision.verifierHeld, summary: report.summary } };
+
+    const facts = {
+      checks: { status: 'pass', tree: report.tree, names: [...checkNames] },
+      review: {
+        tree: report.tree, findings: report.findings, synthesis: result.synthesis,
+        verifications: result.verifications, contradictions: result.verifierHeld?.contradictions ?? [],
+        repairs: round.revise, held: [...result.held, ...round.held],
+      },
+      'loop.history': { previous: history, current: round.history, stopped: round.pause ?? null },
+      budget: ctx.needs!['progress-budget']?.data ?? null,
+    };
+    const previous: Readonly<Record<string, DecisionOutput>> = { ...config.decisionOutputs, ...(route && prior && { [route.name]: prior.properties }) };
+    const structured = Object.fromEntries(Object.entries(stage.facts).map(([name, source]) => {
+      const value = source.kind === 'fact' ? facts[source.name as keyof typeof facts] : previous[source.stage]?.[source.property];
+      return [name, value ?? null];
+    }));
+    const property = stage.on.property;
+    const observed = phase === 'route'
+      ? { [property]: round.revise.length ? 'send_back' : 'seek_approval', hasContradictions: Boolean(result.verifierHeld?.contradictions?.length) }
+      : { [property]: !round.pause, trend: round.pause ? 0 : round.history.stalled ? 1 : 2 };
+    return evaluateDecision(stage, JSON.parse(JSON.stringify(structured)), observed, ctx);
+  }
+  if (route) decisionStages.push({ name: route.name, retrySafe: true, needs: reviewDependencies,
+    job: fnJob(route.name, ctx => ticketDecision(route, ctx, 'route')) });
+  if (progress) {
+    const afterRoute = [...reviewDependencies, ...(route ? [route.name] : [])];
+    // The decision's model call spends tokens. Keep the earlier budget fact stable while an answer is pending.
+    decisionStages.push({ name: 'progress-budget', needs: afterRoute, job: fnJob('progress-budget', async ctx =>
+      ({ status: 'pass', data: tokenBudgetSnapshot(ctx) ?? null })) });
+    decisionStages.push({ name: progress.name, retrySafe: true, needs: [...afterRoute, 'progress-budget'],
+      job: fnJob(progress.name, ctx => ticketDecision(progress, ctx, 'progress')) });
+  }
+
+  const applyReview = fnJob('apply-review', async ctx => {
+    const report = ctx.needs!.review!.data as Findings;
+    const routed = await reviewRouting(ctx);
+    if (routed.status !== 'pass') return routed;
+    const result = routed.data as ReviewRouting;
+    const held = new Set(result.held);
+    const round = nextRound(report.history ?? emptyHistory(), result.proposed);
+    for (const note of round.held) held.add(note);
+    const authoredRoute = outcomeOf(ctx, route)?.route;
+    const seekApproval = authoredRoute === 'done';
+    if (seekApproval) for (const note of round.revise) held.add(note);
+    if (!seekApproval && round.revise.length) {
+      const pause = round.pause ?? (outcomeOf(ctx, progress)?.route === 'pause' ? 'The repair progress decision paused this round.' : undefined);
+      if (pause) {
+        const answer = await continueRepairs(ctx, report.tree, pause, round.revise);
+        if (answer.status !== 'pass') return answer;
+        round.history.stalled = 0;
+      }
+      return withHeldFindings(kickback('build', round.revise.join('\n')), [...held], { ...round.history, verifierHeld: result.verifierHeld, failedCheck: undefined });
+    }
+    const summary = authoredRoute === 'progress' ? 'No eligible repairs remain. Proceeding to human approval.' : 'Review complete';
+    return { status: 'pass', summary, data: { held: [...held], verifierHeld: result.verifierHeld, summary: report.summary } };
   });
 
   const approve = fnJob(config.names?.gate ?? 'signoff', async (ctx) => {
     const candidate = candidateOf(ctx);
     await verifyCandidate(ctx, candidate);
-    const { held, summary, verifierHeld } = ctx.needs!.judge!.data as { held: string[]; summary?: ReviewSummary; verifierHeld?: VerifierHeld };
+    const { held, summary, verifierHeld } = ctx.needs!['apply-review']!.data as { held: string[]; summary?: ReviewSummary; verifierHeld?: VerifierHeld };
     const groups = [held.join('\n')];
     if (verifierHeld?.contradictions?.length) groups.push('Contradictions between reviewers\n' + [...new Set(verifierHeld.contradictions)].join('\n'));
     if (verifierHeld?.note_for_later.length) groups.push('Notes for another ticket\n' + [...new Set(verifierHeld.note_for_later)].join('\n'));
@@ -637,7 +716,7 @@ export function ticketDelivery(config: TicketDeliveryConfig): Job {
   });
 
   const checkpoint: PipelineStage[] = commit ? [{
-    name: 'checkpoint', needs: ['checks', 'judge'], job: fnJob('checkpoint', async (ctx) => {
+    name: 'checkpoint', needs: ['checks', 'apply-review'], job: fnJob('checkpoint', async (ctx) => {
       const original = candidateOf(ctx);
       await verifyCandidate(ctx, original);
       const oid = await config.checkpoint!(Object.freeze({ ...original }), ctx);
@@ -655,9 +734,10 @@ export function ticketDelivery(config: TicketDeliveryConfig): Job {
     ...reviewStages,
     ...(synthesiser ? [{ name: 'synthesise', job: synthesise, needs: ['inputs', 'review'] }] : []),
     ...(hasDecisionReads ? [{ name: 'route-findings', job: routeFindings, needs: ['inputs', 'review', ...(synthesiser ? ['synthesise'] : [])] }] : []),
-    { name: 'judge', job: judge, needs: ['inputs', 'review', ...(hasDecisionReads ? ['route-findings'] : [])], sendsBackTo: 'build' },
+    ...decisionStages,
+    { name: 'apply-review', job: applyReview, needs: [...reviewDependencies, ...decisionStages.map(stage => stage.name)], sendsBackTo: 'build' },
     ...checkpoint,
-    { name: 'signoff', desc: config.names?.approveNode, job: approve, needs: ['inputs', reviewed, 'judge'] },
+    { name: 'signoff', desc: config.names?.approveNode, job: approve, needs: ['inputs', reviewed, 'apply-review'] },
     { name: 'land', retrySafe: config.landingRetrySafe, needs: [reviewed, 'signoff'], job: fnJob(config.names?.shipNode ?? 'land', async (ctx) => {
       const candidate = candidateOf(ctx);
       await verifyCandidate(ctx, candidate);

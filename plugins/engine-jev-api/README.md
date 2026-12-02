@@ -25,7 +25,7 @@ const engine = new JevApiEngine({
 });
 ```
 
-A request's `prompt` is a JSON document carrying the recorded state to judge
+A request's `prompt` is a JSON document carrying the recorded state to decision
 and the questions to answer:
 
 ```json

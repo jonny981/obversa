@@ -183,7 +183,7 @@ async function executorFor({ root, graph, runId, storage, engine, selection }) {
 
 test('a dag node attempt reaches the adapter and completes with the structured answer', async () => {
   // A genuinely unconfident choice answer (confidence 0.06) completes and is
-  // recorded verbatim: the node does not judge confidence — that is caller
+  // recorded verbatim: the node does not decision confidence — that is caller
   // routing. The noul answer stays probability-only, with no confidence field.
   const answers = {
     send_back: { type: 'noul', noul: 0.85 },

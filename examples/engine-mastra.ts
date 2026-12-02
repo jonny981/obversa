@@ -9,19 +9,19 @@ import { mastra } from '@obversa/engine-mastra';
 import {
   briefFromFile,
   formatEvent,
-  judge,
+  decision,
   run,
   stage,
   workflow,
   type Outcome,
 } from '@obversa/runtime';
-import { recordedJudge } from '@obversa/runtime/testing';
+import { recordedDecision } from '@obversa/runtime/testing';
 
 /**
  * A writer built with Mastra, on a team built with Obversa. The Mastra agent
  * keeps its own instructions, model and tool: it saves the page with the
  * saveFile tool it was built with. Codex reads each draft and tags its
- * findings. A judge decides each finding, a block included, and whether
+ * findings. A decision step runs each finding, a block included, and whether
  * another round runs, until it stops the rounds or the review passes.
  */
 
@@ -59,7 +59,7 @@ const agent = new Agent({
 
 const writer = mastra(agent);
 const reader = codex('gpt-5.6-luna');
-const judgeSeat = recordedJudge('judge.json');
+const decisionSeat = recordedDecision('decision.json');
 
 const brief = briefFromFile('briefs/page.md');
 const file = brief.files?.[0];
@@ -73,9 +73,9 @@ const team = workflow('mastra-writer', {
       agent: 'write',
       writes: file,
       reviewedBy: 'read',
-      refine: judge(judgeSeat),
+      refine: decision(decisionSeat),
       desc: 'Rewrite the page so a person reads it once and knows what to do. On a later round, change only the sentences the findings name.',
-      gate: 'The reader finds nothing that fails, or the judge says the page holds for this use case.',
+      gate: 'The reader finds nothing that fails, or the decision says the page holds for this use case.',
     }),
   ],
 });

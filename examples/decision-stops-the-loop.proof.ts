@@ -60,7 +60,7 @@ const whereToRun = '"Install the tool with one command." The page never says whe
 const shorterRunner = '"The runner keeps the work going if your terminal closes." A matter of taste. Rewrite: "The work goes on if your terminal closes."';
 const shorterInstall = '"In your project folder, install the tool with one command." A matter of taste. Rewrite: "Install the tool from your project folder."';
 
-const root = await mkdtemp(join(tmpdir(), 'obversa-judge-proof-'));
+const root = await mkdtemp(join(tmpdir(), 'obversa-decision-proof-'));
 const workspace = join(root, 'workspace');
 const bin = join(root, 'bin');
 try {
@@ -101,12 +101,12 @@ try {
     '```',
     '',
   ].join('\n'));
-  // The judge is asked every round. Each finding gets a score from
+  // The decision is asked every round. Each finding gets a score from
   // cosmetic to blocking: it scores both blocks impactful in round 1.
   // Round 2: the missing folder (finding-1) is impactful and the taste
   // note (finding-2) is minor. Round 3: the one taste note left is
   // minor too.
-  await writeFile(join(workspace, 'judge.json'), `${JSON.stringify([
+  await writeFile(join(workspace, 'decision.json'), `${JSON.stringify([
     {
       product_decision: { type: 'noul', noul: 0.05 },
       stop_reason: { type: 'choice', choice: 'continue', confidence: 0.9 },
@@ -176,10 +176,10 @@ try {
   // reads the nearest tsconfig, which is the consumer's own.
   const repoTsconfig = join(repo, 'packages', 'runtime', 'tsconfig.json');
   const tsconfigArgs = existsSync(repoTsconfig) ? ['--tsconfig', repoTsconfig] : [];
-  const compiled = join(here, 'judge-stops-the-loop.js');
+  const compiled = join(here, 'decision-stops-the-loop.js');
   const child = existsSync(compiled)
     ? { file: process.execPath, args: [compiled] }
-    : { file: join(repo, 'node_modules', '.bin', 'tsx'), args: [...tsconfigArgs, join(here, 'judge-stops-the-loop.ts')] };
+    : { file: join(repo, 'node_modules', '.bin', 'tsx'), args: [...tsconfigArgs, join(here, 'decision-stops-the-loop.ts')] };
   const started = Date.now();
   const run = spawnSync(child.file, child.args, {
     cwd: workspace,
@@ -200,12 +200,12 @@ try {
   const printed = JSON.parse(run.stdout.slice(run.stdout.lastIndexOf('\n{') + 1));
   assert.equal(printed.status, 'pass');
   assert.equal(printed.approved, true);
-  assert.equal(printed.stop, 'the judge chose holds');
+  assert.equal(printed.stop, 'the decision chose holds');
 
   const calls = (await readFile(callsLog, 'utf8')).trim().split('\n').map((line) => JSON.parse(line) as { role: string; reply: string });
   const claudeCalls = calls.filter((call) => call.role === 'claude');
   const codexCalls = calls.filter((call) => call.role === 'codex');
-  assert.equal(claudeCalls.length, 3, 'the writer runs three times: the draft, the two blocks the judge acted on, then the one finding it acted on next');
+  assert.equal(claudeCalls.length, 3, 'the writer runs three times: the draft, the two blocks the decision acted on, then the one finding it acted on next');
   assert.equal(codexCalls.length, 3, 'the reader reads all three drafts');
 
   interface RecordedEvent {
@@ -218,23 +218,23 @@ try {
     readonly findings?: readonly { readonly id: string; readonly decision: string; readonly reason: string }[];
     readonly outcome?: { status: string; summary?: string; data?: unknown; revision?: { findings?: readonly { evidence: string; severity?: string }[] } };
   }
-  const record = (await readFile(join(workspace, 'records/judge-stops-the-loop.jsonl'), 'utf8'))
+  const record = (await readFile(join(workspace, 'records/decision-stops-the-loop.jsonl'), 'utf8'))
     .trim().split('\n').map((line) => JSON.parse(line) as RecordedEvent);
   const writerRuns = record.filter((event) => event.kind === 'job:start' && event.label === 'write' && event.path?.at(-1) === 'write-review');
   assert.equal(writerRuns.length, 3, 'the record shows three writer runs');
   const kickbacks = record.filter((event) => event.kind === 'loop:review' && event.accepted === true);
-  assert.equal(kickbacks.length, 2, 'the round with blocks goes back, then the round with a finding the judge acted on');
+  assert.equal(kickbacks.length, 2, 'the round with blocks goes back, then the round with a finding the decision acted on');
   assert.deepEqual(kickbacks[0]!.outcome!.revision?.findings?.map((finding) => finding.severity), ['block', 'block'], 'the first round that went back carried the two block findings');
   assert.deepEqual(kickbacks[1]!.outcome!.revision?.findings?.map((finding) => finding.evidence), [whereToRun],
-    'the second send-back carries only the finding the judge acted on');
-  const judged = record.filter((event) => event.kind === 'refine:judge');
+    'the second send-back carries only the finding the decision acted on');
+  const judged = record.filter((event) => event.kind === 'refine:decision');
   assert.deepEqual(judged.map((event) => event.findings?.map(({ id, decision }) => `${id}: ${decision}`)), [
     ['finding-1: act', 'finding-2: act'],
     ['finding-1: act', 'finding-2: hold'],
     ['finding-1: hold'],
-  ], 'the judge is asked on every round, the one with blocks included: each finding scored impactful goes back, the rest are held');
+  ], 'the decision is asked on every round, the one with blocks included: each finding scored impactful goes back, the rest are held');
   assert.ok(judged.flatMap((event) => event.findings ?? []).every((finding) => finding.reason.length > 0), 'every decision has a reason');
-  assert.equal(judged[2]!.reason, 'the judge chose holds');
+  assert.equal(judged[2]!.reason, 'the decision chose holds');
   const approveEnds = record.filter((event) => event.kind === 'job:end' && event.label === 'approve');
   assert.equal(approveEnds.length, 2, 'one approval: the approve stage and the approval it calls each log one end');
   assert.ok(approveEnds.every((event) => event.outcome!.status === 'pass'), 'the approval passes');
@@ -246,7 +246,7 @@ try {
     writerRuns: writerRuns.length,
     readerRuns: codexCalls.length,
     kickbacks: kickbacks.length,
-    judgeReasons: judged.map((event) => event.reason),
+    decisionReasons: judged.map((event) => event.reason),
     decisions: judged.map((event) => event.findings?.map(({ id, decision }) => `${id}: ${decision}`)),
     stop: printed.stop,
     approved: true,

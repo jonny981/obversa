@@ -7,14 +7,14 @@ import { jev } from '@obversa/engine-jev-api';
 import {
   briefFromFile,
   formatEvent,
-  judge,
+  decision,
   person,
   run,
   stage,
   workflow,
   type TeamSeat,
 } from '@obversa/runtime';
-import { recordedJudge } from '@obversa/runtime/testing';
+import { recordedDecision } from '@obversa/runtime/testing';
 
 interface EditorialEngines {
   readonly claude: (model: string) => TeamSeat;
@@ -24,23 +24,23 @@ interface EditorialEngines {
 const realEngines: EditorialEngines = { claude, codex };
 
 /**
- * The judge that decides whether the draft goes round again: Jev over the
- * TypeSafe API when JUDGE=jev, otherwise the answers recorded in judge.json
+ * The decision that decides whether the draft goes round again: Jev over the
+ * TypeSafe API when DECISION=jev, otherwise the answers recorded in decision.json
  * beside the brief, one set per round, so the file runs offline.
  */
-const judgeSeat = process.env.JUDGE === 'jev' ? jev() : recordedJudge('judge.json');
+const decisionSeat = process.env.DECISION === 'jev' ? jev() : recordedDecision('decision.json');
 
 /**
- * A writer, a strict grader from another model family, a judge, and an
+ * A writer, a strict grader from another model family, a decision, and an
  * editor. The writer drafts the post. The grader reads it against the house
  * style and returns findings that name the line and the rule; the writer
- * runs again with them. The judge decides when another round is worth it.
- * When the grader passes the draft, or the judge lets it stand, the run
- * stops for the editor, who decides whether it is published. When the judge
+ * runs again with them. The decision step assesses when another round is worth it.
+ * When the grader passes the draft, or the decision lets it stand, the run
+ * stops for the editor, who decides whether it is published. When the decision
  * ends the rounds without letting the draft stand, the run fails and nothing
  * is published.
  */
-function createEditorial(judgeSeat: TeamSeat, engines: EditorialEngines = realEngines) {
+function createEditorial(decisionSeat: TeamSeat, engines: EditorialEngines = realEngines) {
   return workflow('writer-grader-cap', {
     brief: briefFromFile('briefs/post.md'),
     options: { timeout: '10m' },
@@ -58,11 +58,11 @@ function createEditorial(judgeSeat: TeamSeat, engines: EditorialEngines = realEn
         desc: 'Write the post from the brief, in the house style.',
         gate: 'The draft holds against every rule in style/house.md, as read by a grader from another model family.',
         reviewedBy: 'grade',
-        // The judge. After a round the grader did not pass, Jev reads the
+        // The decision. After a round the grader did not pass, Jev reads the
         // findings and the rounds so far and says whether another round is
         // worth it, for a finding tagged block too. The
         // rounds end when Jev stops them or the grader passes the draft.
-        refine: judge(judgeSeat),
+        refine: decision(decisionSeat),
       }),
 
       stage('publish', {
@@ -84,7 +84,7 @@ if (!existsSync('.git')) {
   git('commit', '-q', '-m', 'the brief and the house style');
 }
 
-const result = await run(createEditorial(judgeSeat), {
+const result = await run(createEditorial(decisionSeat), {
   onEvent: (event) => console.log(formatEvent(event)),
   recordTo: 'records/writer-grader-cap.jsonl',
 });

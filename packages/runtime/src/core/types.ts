@@ -120,8 +120,8 @@ export interface Outcome {
    * re-runs that node and its transitive dependents with `revision.reason`
    * threaded in as `lastReview`, bounded by the target node's `refine` and
    * allowed only where the sender declares it in `sendsBackTo`. The re-run
-   * happens in execution only; the graph stays acyclic. `rounds` or a judge's
-   * `cap` bounds the re-runs; a judge with no cap re-runs until it stops the
+   * happens in execution only; the graph stays acyclic. `rounds` or a decision's
+   * `cap` bounds the re-runs; a decision with no cap re-runs until it stops the
    * rounds or the review passes. Produce one with
    * `revisionRequest({ target, findings })` or `kickback(to, reason)`.
    */
@@ -133,25 +133,25 @@ export interface Outcome {
    */
   discarded?: ReadonlyArray<{ readonly branch: string; readonly sha: string }>;
   /**
-   * The review findings still open when a judge let the work stand after
+   * The review findings still open when a decision let the work stand after
    * the last review its cap allows.
    */
   openFindings?: readonly FeedbackFinding[];
   /**
-   * The findings a judge held back: every finding that did not go back to
+   * The findings a decision held back: every finding that did not go back to
    * the builder, each with the round it was held back in, collected for a
    * person to read before the work lands. Present on a pass while the
    * collected list is not empty.
    */
   minorFindings?: readonly FeedbackFinding[];
   /**
-   * True on the send-back a product answer bought: the judge asked a person
+   * True on the send-back a product answer bought: the decision asked a person
    * after the last review the cap allows, so this one round was granted for
    * their answer, past the cap.
    */
   productDecision?: true;
   /**
-   * True on the send-back a spent cap granted on the judge's say-so: the
+   * True on the send-back a spent cap granted on the decision's say-so: the
    * findings it acted on fell from the round before, so the run is still
    * converging and one more round was granted past the cap.
    */
@@ -246,15 +246,15 @@ export interface FeedbackFinding {
   votes?: FindingVote[];
   /** Kept although the cross-review round did not settle it: a tie, a block most voters disagree with, or a finding whose dissenters do not outnumber the reviewers who raised or backed it. */
   disputed?: boolean;
-  /** Why a judge sent this finding back, when a judge decided it. */
-  judgeReason?: string;
-  /** The level a judge's score landed this finding on, set on a `minorFindings` entry and on a finding sent back unsure. */
-  judgeLevel?: FindingLevel;
+  /** Why a decision sent this finding back, when a decision decided it. */
+  decisionReason?: string;
+  /** The level a decision's score landed this finding on, set on a `minorFindings` entry and on a finding sent back unsure. */
+  decisionLevel?: FindingLevel;
   /** The confidence that score answer carried, set the same way. */
-  judgeConfidence?: number;
-  /** The finding's id in its review round (`finding-2`), set when a judge decided each finding. */
+  decisionConfidence?: number;
+  /** The finding's id in its review round (`finding-2`), set when a decision decided each finding. */
   id?: string;
-  /** The review round a judge held this finding back in, set on a `minorFindings` entry. */
+  /** The review round a decision held this finding back in, set on a `minorFindings` entry. */
   round?: number;
 }
 
@@ -278,13 +278,13 @@ export interface PanelSynthesisEntry {
   finding: FeedbackFinding;
 }
 
-/** A finding a judge held back, kept across rounds so reviewers do not raise it again. */
+/** A finding a decision held back, kept across rounds so reviewers do not raise it again. */
 export interface SkippedFinding {
   /** The review round the finding was held back in. */
   readonly round: number;
   readonly finding: FeedbackFinding;
   readonly reason: string;
-  /** The level the judge's score landed on, when it scored the finding. */
+  /** The level the decision's score landed on, when it scored the finding. */
   readonly level?: FindingLevel;
   /** The confidence that score answer carried, in [0,1]. */
   readonly confidence?: number;
@@ -302,12 +302,12 @@ export interface GoalRequirement {
 export type FindingLevel = 'cosmetic' | 'minor' | 'impactful' | 'blocking';
 
 /**
- * The judge's decision on one finding. `act` sends it back to the builder:
- * the judge's score landed on `impactful` or `blocking` at a confidence its
+ * The decision's decision on one finding. `act` sends it back to the builder:
+ * the decision's score landed on `impactful` or `blocking` at a confidence its
  * level's send-back bar clears — or its answer sat under the hand-off
  * floor while another finding was already going back, in which case the
  * level and confidence on the call say it went back unsure. `hold` stays
- * with the judge and is collected on `minorFindings`, with the level and
+ * with the decision and is collected on `minorFindings`, with the level and
  * confidence its answer carried, for a person to read before the work
  * lands. `pending` is only what a question saved before unsure calls
  * routed with the round can still hold: the person's call settles it, and
@@ -316,7 +316,7 @@ export type FindingLevel = 'cosmetic' | 'minor' | 'impactful' | 'blocking';
 export interface FindingDecision {
   readonly id: string;
   readonly decision: 'act' | 'hold' | 'pending';
-  /** The level the judge's score landed on, when it scored the finding. */
+  /** The level the decision's score landed on, when it scored the finding. */
   readonly level?: FindingLevel;
   /** The confidence the score answer carried, in [0,1]. */
   readonly confidence?: number;
@@ -337,24 +337,24 @@ export interface RepeatFinding {
   readonly file?: string;
 }
 
-/** One round of the work the judge is watching converge. */
-export interface JudgeRound {
+/** One round of the work the decision is watching converge. */
+export interface DecisionRound {
   readonly round: number;
   readonly findings: readonly FeedbackFinding[];
   readonly counts: Readonly<Record<FeedbackActionSeverity, number>>;
   /**
-   * Lines added or removed since the judge last read the work: in the file,
+   * Lines added or removed since the decision last read the work: in the file,
    * when the target names one, or else in the git workspace.
    */
   readonly changedLines?: number;
-  /** The git workspace's files as the judge read them, when it is a git repository. */
+  /** The git workspace's files as the decision read them, when it is a git repository. */
   readonly tree?: string;
-  /** What the judge decided about this round: its reason, and its decision on each finding when it made one. */
-  readonly judged?: { readonly reason: string; readonly findings?: readonly FindingDecision[] };
+  /** What the decision decided about this round: its reason, and its decision on each finding when it made one. */
+  readonly assessment?: { readonly reason: string; readonly findings?: readonly FindingDecision[] };
 }
 
-/** One check's result in the round the judge reads: a step that ran a command. */
-export interface JudgeCheck {
+/** One check's result in the round the decision reads: a step that ran a command. */
+export interface DecisionCheck {
   /** The step's name. */
   readonly name: string;
   /** The command it ran, when the step is a command. */
@@ -364,14 +364,14 @@ export interface JudgeCheck {
   readonly output?: string;
 }
 
-/** What a judge reads, in the order it reads it. */
-export interface JudgePacket {
+/** What a decision reads, in the order it reads it. */
+export interface DecisionPacket {
   /** What the work is for. The brief itself is not sent whole: each finding carries the lines of it the finding touches. */
   readonly why: {
     readonly useCase?: string;
     readonly desc?: string;
     readonly gate?: string;
-    /** A person's answers to the judge's earlier product decisions. */
+    /** A person's answers to the decision's earlier product decisions. */
     readonly productFeedback?: readonly InteractionResponse[];
   };
   /** The change under review. */
@@ -383,7 +383,7 @@ export interface JudgePacket {
   };
   /** This round's evidence. */
   readonly how: {
-    readonly checks?: readonly JudgeCheck[];
+    readonly checks?: readonly DecisionCheck[];
     readonly goal?: readonly GoalRequirement[];
     /**
      * This round's findings, by the id each one's question uses. Each
@@ -412,15 +412,15 @@ export interface JudgePacket {
     readonly repeats?: readonly RepeatFinding[];
     readonly rounds: readonly unknown[];
     readonly skipped?: readonly SkippedFinding[];
-    /** The files changed since the judge last read the work, in a git workspace. */
+    /** The files changed since the decision last read the work, in a git workspace. */
     readonly changedSinceLastRound?: readonly TreeChange[];
   };
   /** What the size limit cut, when it cut anything. */
   readonly cut?: readonly string[];
 }
 
-/** What the work under review is for, and the file a judge reads, when there is one. */
-export interface JudgeWork {
+/** What the work under review is for, and the file a decision reads, when there is one. */
+export interface DecisionWork {
   /** The brief or ticket text the work answers. */
   readonly brief?: string;
   readonly useCase?: string;
@@ -442,8 +442,8 @@ export interface RevisionRequest {
   rerun?: RevisionRerun;
   source?: string;
   decision?: FeedbackDecision;
-  /** `true` when no judge decides this revision: it always goes back to its target, within the budget. */
-  skipJudge?: true;
+  /** `true` when no decision decides this revision: it always goes back to its target, within the budget. */
+  skipDecision?: true;
   /**
    * On a send-back a failed check made: the check's command line. The
    * writer may answer it with no change and its evidence that the change
@@ -467,7 +467,7 @@ export interface ReviewInput {
   /** The last round this reviewer answered, when there is one. */
   readonly previous?: {
     readonly round: number;
-    /** Its findings from that round still open: the judge skipped none of them. */
+    /** Its findings from that round still open: the decision skipped none of them. */
     readonly findings: readonly FeedbackFinding[];
     /** The diff of the worktree since that round; `undefined` when git could not compute it. */
     readonly diff: string | undefined;
@@ -573,7 +573,7 @@ export interface JobContext {
   readonly environment?: EnvHandle;
   /**
    * Env vars pinned for this scope and everything beneath it — gate commands,
-   * judge calls, and the subprocesses agent leaves spawn. Layered over
+   * decision calls, and the subprocesses agent leaves spawn. Layered over
    * `ctx.environment?.env`; set via `withEnv()`.
    */
   readonly envOverlay?: Record<string, string>;
@@ -613,7 +613,7 @@ export interface JobContext {
   /** The most recent failed-review outcome, so a restart can act on it. */
   readonly lastReview?: Outcome;
   /**
-   * The findings a judge held back as minor in earlier rounds, with its
+   * The findings a decision held back as minor in earlier rounds, with its
    * reasons. Set on
    * the review that sent the work back, and on every job inside it. An agent
    * job adds them to its prompt and asks the agent not to raise them again.
@@ -632,8 +632,8 @@ export interface JobContext {
   readonly onLimit: LimitPolicy;
   /** Cap on an interruptible limit-wait under `auto`/`wait`. */
   readonly maxWaitMs: number;
-  /** How many characters, counted as JSON, a judge reads. Default 50000. */
-  readonly judgeContextLimit?: number;
+  /** How many characters, counted as JSON, a decision reads. Default 50000. */
+  readonly decisionContextLimit?: number;
   log(message: string, level?: LogLevel): void;
 }
 
@@ -685,7 +685,7 @@ export interface ConditionResult {
   reason: string;
   /**
    * Verbatim diagnostic output backing the verdict — the evidence, not the
-   * one-line `reason` (a failing command's stdout/stderr, a judge's full
+   * one-line `reason` (a failing command's stdout/stderr, a decision's full
    * findings). Producers truncate and secret-scrub it. Flows into
    * `loop:condition` events and to the next loop body via `ctx.lastGate`.
    */
@@ -833,21 +833,21 @@ export interface ReviewerSeat {
 
 /**
  * What `review()` takes. The node's checks run first each round, in order; a
- * red one sends the work straight back with no reviewers and no judge that
+ * red one sends the work straight back with no reviewers and no decision that
  * round. The goal check follows, then the reviewers as one panel, then the
- * judge between their verdict and the send-back.
+ * decision between their verdict and the send-back.
  */
 export interface ReviewConfig {
   /**
    * Commands run through `commandJob` as it ships: a string (no shell syntax)
    * or an argv array. A failed check sends the work back under `checkRounds`
-   * and skips the reviewers for that round; no judge or vote waives it.
+   * and skips the reviewers for that round; no decision or vote waives it.
    */
   readonly checks?: readonly (string | readonly string[])[];
   /**
    * The job `goalCheck()` returns, run after the checks and before the
    * reviewers each round. An unmet requirement sends the work back with its
-   * evidence, and no judge decides it.
+   * evidence, and no decision decides it.
    */
   readonly goal?: Job;
   /**
@@ -867,22 +867,22 @@ export interface ReviewConfig {
    */
   readonly synthesise?: TeamSeat | true;
   /**
-   * The value `judge()` returns: a seat asked about each round between the
+   * The value `decision()` returns: a seat asked about each round between the
    * review's verdict and the send-back. Its own `cap` bounds the rounds; with
-   * none, the rounds end when the judge stops them or the review passes.
+   * none, the rounds end when the decision stops them or the review passes.
    */
-  readonly judge?: Judge;
+  readonly decision?: Decision;
   /**
    * The most review send-backs after the first build when there is no
-   * judge: `rounds: N` allows N, so the review budget pays for at most N+1
+   * decision: `rounds: N` allows N, so the review budget pays for at most N+1
    * builds. A red check or a missing file can add up to `checkRounds`
    * more. Use 'unbounded' when the review itself decides when to stop.
-   * Required when `judge` is left out, and not allowed with one.
+   * Required when `decision` is left out, and not allowed with one.
    */
   readonly rounds?: number | 'unbounded';
   /**
    * The most times a failed check sends the work back. Default 3. A red
-   * check draws on this count, not on `rounds` or the judge's cap; an
+   * check draws on this count, not on `rounds` or the decision's cap; an
    * unmet goal counts as a review round, the same round a send-back from
    * a standalone goal check counts as.
    */
@@ -896,7 +896,7 @@ export interface ReviewConfig {
 
 /**
  * The value `review()` returns: what a `dag()` node's `refine` holds — the
- * checks, goal check, reviewers, judge and round limits of the refinement the
+ * checks, goal check, reviewers, decision and round limits of the refinement the
  * node owns, including the send-backs later nodes may declare to it.
  */
 export interface Review {
@@ -906,7 +906,7 @@ export interface Review {
   readonly reviewers?: readonly ReviewerSeat[];
   readonly pass: 'all' | number;
   readonly synthesise?: TeamSeat | true;
-  readonly judge?: Judge;
+  readonly decision?: Decision;
   readonly rounds?: number | 'unbounded';
   readonly checkRounds: number;
   readonly fixer?: TeamSeat;
@@ -936,7 +936,7 @@ export interface DagNode {
   writes?: 'workspace' | string | readonly string[];
   /**
    * The refinement the node owns, built by `review()`: its own checks, goal
-   * check and reviewers each round, and the policy — `rounds` or `judge` —
+   * check and reviewers each round, and the policy — `rounds` or `decision` —
    * that also governs the send-backs later nodes declare to it.
    */
   refine?: Review;
@@ -975,12 +975,12 @@ export interface DagNode {
   /**
    * The nodes this node may send work back to, declared when the graph is
    * built; each must be one of the nodes it depends on, and each must declare
-   * `refine`, whose `rounds` or `judge` governs what it receives. A send-back
+   * `refine`, whose `rounds` or `decision` governs what it receives. A send-back
    * to a node not in this list fails this node with an error that names both.
    */
   sendsBackTo?: string | string[];
   /**
-   * The file this node builds, relative to the workspace. A judge of work
+   * The file this node builds, relative to the workspace. A decision of work
    * sent back to this node reads it as it stands, and each earlier round it
    * was asked about records how many lines that round changed. A writer sent
    * back to this node that leaves its scope as it was returns the work
@@ -995,20 +995,20 @@ export interface DagNode {
 }
 
 /**
- * One question put to a judge, in the judge engine's own shape: `noul` asks
+ * One question put to a decision, in the decision engine's own shape: `noul` asks
  * for a probability, `choice` asks for one of the named criteria, `score`
  * asks for a 0..1 rating per named criterion. `instructions` is what the
- * judge reads; `criteria` are the standards it answers against.
+ * decision reads; `criteria` are the standards it answers against.
  */
-export type JudgeQuestion =
+export type DecisionQuestion =
   | { readonly type: 'noul'; readonly instructions: string; readonly criteria: { readonly true: string; readonly false: string } }
   | { readonly type: 'choice'; readonly instructions: string; readonly criteria: Readonly<Record<string, string>> }
   | { readonly type: 'score'; readonly instructions: string; readonly criteria: readonly string[] };
 
-export type JudgeQuestions = Readonly<Record<string, JudgeQuestion>>;
+export type DecisionQuestions = Readonly<Record<string, DecisionQuestion>>;
 
 /** One answer, in whichever of these fields its question type fills. */
-export interface JudgeAnswer {
+export interface DecisionAnswer {
   readonly noul?: number;
   readonly probability?: number;
   readonly choice?: string;
@@ -1020,27 +1020,27 @@ export interface JudgeAnswer {
    * every action on it; an answer that carries none reads as uncertain.
    */
   readonly confidence?: number;
-  /** A one-line reason, when the judge gives one with its answer. */
+  /** A one-line reason, when the decision gives one with its answer. */
   readonly reason?: string;
 }
 
 /**
- * A judge, in place of a plain round count, on a `workflow()` stage's
+ * A decision, in place of a plain round count, on a `workflow()` stage's
  * `refine` or inside a `dag()` node's `review()`: a seat that answers typed
  * questions about the work and the rounds so far, between a review's
- * verdict and the send-back. With no `cap`, the rounds end when the judge
+ * verdict and the send-back. With no `cap`, the rounds end when the decision
  * stops them or the review passes. A `cap` is an optional backstop:
  * `cap: N` allows at most N refinements after the first build, and the
- * judge's answer about the review of the last build decides the outcome.
- * Built with `judge()`, never by hand.
+ * decision's answer about the review of the last build decides the outcome.
+ * Built with `decision()`, never by hand.
  */
-export interface Judge {
-  readonly kind: 'judge';
+export interface Decision {
+  readonly kind: 'decision';
   readonly seat: TeamSeat;
   readonly cap?: number;
-  readonly questions: JudgeQuestions;
+  readonly questions: DecisionQuestions;
   /**
-   * Ask the judge to score each finding from cosmetic to blocking, and send
+   * Ask the decision to score each finding from cosmetic to blocking, and send
    * the builder only a finding scored impactful or blocking whose answer
    * clears the send-back bar for its level. True by default; false by
    * default for a caller's own question set, which then routes on the
@@ -1077,9 +1077,9 @@ export interface DagConfig {
    * conflict and writes a synthesised merge body.
    */
   onConflict?: 'fail' | 'synthesize';
-  /** What the work is for, in a sentence or two. A node's `refine` judge reads it. */
+  /** What the work is for, in a sentence or two. A node's `refine` decision reads it. */
   useCase?: string;
-  /** The brief or ticket text the work answers. A node's `refine` judge reads it. */
+  /** The brief or ticket text the work answers. A node's `refine` decision reads it. */
   brief?: string;
   /**
    * Ask a run of this graph to commit its work when it passes, with the
@@ -1283,11 +1283,11 @@ export type LoopEvent =
       depth: number;
       nodes: string[];
       /**
-       * The nodes whose rounds a judge decides: a node with its own judge, and
-       * each target of a send-back with a judge. Present when there is one,
-       * whether or not any judge is asked in the run.
+       * The nodes whose rounds a decision decides: a node with its own decision, and
+       * each target of a send-back with a decision. Present when there is one,
+       * whether or not any decision is asked in the run.
        */
-      judged?: string[];
+      decisionNodes?: string[];
     }
   | {
       kind: 'dag:node';
@@ -1357,7 +1357,7 @@ export type LoopEvent =
       accepted: boolean;
       /** The one-based request count for this target in this DAG run. */
       count: number;
-      /** The configured limit for this target, including the numeric form. Absent for a judge with no cap. */
+      /** The configured limit for this target, including the numeric form. Absent for a decision with no cap. */
       limit?: number;
       note?: string;
     }
@@ -1457,18 +1457,18 @@ export type LoopEvent =
       rounds?: Record<string, number>;
     }
   | {
-      // A judge's answer, between a review's verdict and the send-back: what
+      // A decision's answer, between a review's verdict and the send-back: what
       // it answered and which way the runtime went. Emitted whether the
       // answer sends the work back or lets it stand.
-      kind: 'refine:judge';
+      kind: 'refine:decision';
       ts: number;
       path: string[];
-      // The node or stage the judge decides about: the one a send-back
+      // The node or stage the decision decides about: the one a send-back
       // would rebuild.
       target: string;
-      // The round whose review the judge read; round 1 is the first build.
+      // The round whose review the decision read; round 1 is the first build.
       round: number;
-      answers: Readonly<Record<string, JudgeAnswer>>;
+      answers: Readonly<Record<string, DecisionAnswer>>;
       reason: string;
       // `again` sends the work back for another round; `stop` ends the
       // rounds. A round the spent cap grants for a falling acted-on count
@@ -1481,21 +1481,21 @@ export type LoopEvent =
       // The status a stop gives the node: `pass` when the work stands,
       // `fail` when the review's failure stands. Absent on `again`, and on
       // `stop_reason: product_decision`, which asks a person. Their answer
-      // goes to the builder, and the judge is asked again once that round
+      // goes to the builder, and the decision is asked again once that round
       // is reviewed. After the last round a cap allows, a change the
       // person asks for on an answered product decision buys exactly one
       // more round, marked `productDecision`; an answer that sends
       // nothing back lets the work stand.
-      // `paused` ends the judge step with a failure (`failure` keeps the
-      // original error): a judge call that did not pass, a reply that did
+      // `paused` ends the decision step with a failure (`failure` keeps the
+      // original error): a decision call that did not pass, a reply that did
       // not parse, or a reply that left an asked question without a usable
       // answer — never empty answers routed as `no clear answer`.
       status?: 'pass' | 'fail' | 'paused';
-      // When the judge decides each finding: every finding of the round, by
+      // When the decision stage checks each finding: every finding of the round, by
       // its id, with `act` (scored impactful or blocking at a confidence its
       // level's bar clears, or under the hand-off floor while another
       // finding was already going back — sent back to the builder) or
-      // `hold` (stays with the judge), the level and confidence its answer
+      // `hold` (stays with the decision), the level and confidence its answer
       // carried, and why. A saved event can still hold `pending` (its
       // answer sat under the hand-off floor, so a person was asked): the
       // person's call settles it, and an unnamed one is held.
@@ -1504,43 +1504,43 @@ export type LoopEvent =
       // collected for a person to read before the work lands, each with
       // its reviewer, severity and evidence.
       minorFindings?: readonly FeedbackFinding[];
-      // The findings still open when the judge lets the work stand after
+      // The findings still open when the decision lets the work stand after
       // the last review its cap allows.
       openFindings?: readonly FeedbackFinding[];
-      // How many characters the judge read, and what the size limit cut,
+      // How many characters the decision read, and what the size limit cut,
       // when it cut anything.
       packet?: { readonly size: number; readonly cut?: readonly string[] };
-      // The model identity the judge's engine result reported. Its
+      // The model identity the decision's engine result reported. Its
       // `modelSource` says whether the engine named the model that answered
       // (`reported`) or the record keeps the requested id (`requested`).
       effective?: EngineSelectionRecord;
-      // The error a stopped judge step kept: the engine failure's own code
+      // The error a stopped decision step kept: the engine failure's own code
       // and message, or the validation error for a bad reply.
       failure?: { readonly code: LoopErrorCode; readonly message: string };
     }
   | {
-      // What the judge was sent, recorded before its engine call: the
+      // What the decision was sent, recorded before its engine call: the
       // bounded packet, the complete question set (round questions plus the
       // generated per-finding ones), the question-set identity and the
-      // judge seat's declared model identity. Secret shapes and injected env
+      // decision seat's declared model identity. Secret shapes and injected env
       // values in the packet and questions are kept as `[redacted]`; the
-      // judge itself reads them in full. A call that fails still leaves the
+      // decision itself reads them in full. A call that fails still leaves the
       // request.
-      kind: 'refine:judge-request';
+      kind: 'refine:decision-request';
       ts: number;
       path: string[];
       target: string;
       round: number;
-      // The digest of the question set the judge was sent plus the options
+      // The digest of the question set the decision was sent plus the options
       // that shape the decision (`cap`, `perFinding`): two asks that put
       // the same questions under the same rules share it, whatever brief
       // or round they came from.
       identity: string;
       // The bounded packet, as sent, with secrets redacted.
-      packet: JudgePacket;
+      packet: DecisionPacket;
       // The complete expanded question set, with secrets redacted.
-      questions: JudgeQuestions;
-      // The judge seat's declared model identity.
+      questions: DecisionQuestions;
+      // The decision seat's declared model identity.
       seat: ExecutionTarget;
     }
   | {

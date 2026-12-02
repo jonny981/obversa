@@ -59,3 +59,25 @@ it('answers a stored request while the worker integrations are unavailable', asy
   expect(approvals).toHaveBeenCalledWith(expect.objectContaining({ records: '/tmp/an operator folder/records' }), 'A & B');
   expect(await callbacks.listPending()).toEqual([]);
 });
+
+it('requires the exact typed property in a decision answer and leaves approval separate', async () => {
+  const callbacks = createCallbackClient();
+  const ask = createCallbackGate({
+    gateId: 'route', gateVersion: 1, decisionText: 'Set the next step.',
+    responseSchema: { type: 'object', properties: { nextStep: { type: 'string', enum: ['send_back', 'seek_approval'] } },
+      required: ['nextStep'], additionalProperties: false },
+    input: { kind: 'typed-decision', ticket: 'A & B' },
+  });
+  await callbacks.post(ask);
+  const settings = settingsFor({ approvals: async () => callbacks });
+  const declaration = {} as Parameters<typeof projectMain>[1];
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    expect(await projectMain(workflow, declaration, settings, ['approve', 'A & B', ask.requestId])).toBe(1);
+    expect(await projectMain(workflow, declaration, settings, ['answer', 'A & B', ask.requestId, '{"nextStep":true}'])).toBe(1);
+    expect((await callbacks.listPending()).map(item => item.requestId)).toEqual([ask.requestId]);
+    expect(await projectMain(workflow, declaration, settings, ['answer', 'A & B', ask.requestId, '{"nextStep":"send_back"}'])).toBe(0);
+    expect((await callbacks.history(ask.requestId)).at(-1)).toMatchObject({ kind: 'callback-submitted', response: { nextStep: 'send_back' } });
+  } finally { log.mockRestore(); error.mockRestore(); }
+});

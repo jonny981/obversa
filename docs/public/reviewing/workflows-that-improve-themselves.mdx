@@ -88,7 +88,7 @@ score a run another way. It gets what the record says about the run:
 | --- | --- |
 | `passed` | The run ended `pass`. |
 | `goalMet` | Every requirement of the last goal check met, or true when the run had no goal check. |
-| `rounds` | One, plus one for each send-back to an earlier step, plus one for each round a loop runs after its first. A loop runs again when its build, check, goal check or review fails. A judge that stops the rounds adds no round. A build that waits out a rate limit and runs again stays one round. |
+| `rounds` | One, plus one for each send-back to an earlier step, plus one for each round a loop runs after its first. A loop runs again when its build, check, goal check or review fails. A decision that stops the rounds adds no round. A build that waits out a rate limit and runs again stays one round. |
 | `usd` | The dollars of the calls with a figure, reported by the engine or estimated from the price table. |
 | `unknownCostCalls` | The calls with no cost figure, which `usd` leaves out. |
 | `durationMs` | The time from the run's start to its end. |
@@ -260,7 +260,7 @@ the other questions to a person from the run's callbacks client:
 | `review` | `loop:review`, the `job:end` of a review panel, or a question that asks a person to approve a stage's work or send it back | The full path of the step, such as `note/write/write-review`. |
 | `reviewer` | The `job:end` of a review panel, which names each reviewer that ran | The panel's path, then the stage name and the reviewer's name, which is the stage name and its place in the panel, such as `note/write/write-review/review-panel: write/write-2`. |
 | `check` | `condition:result` or `loop:condition` | The full path, the check and the command it ran with each argument, such as `sums/last: test (pnpm test)`. A check also gives a `requires` label for each command whose failure alone fails the check, such as `answer: until requires (pnpm test)`. When some command's failure alone does not fail the check, as in `any` or `not`, it also gives one `requires` label for the whole check, such as `answer: until requires any((pnpm test), (pnpm lint))`. These labels count a command no round reached. |
-| `judge` | `dag:start`, which names each step that has a judge | The full path and the step the judge decides about, such as `note: write`. |
+| `decision` | `dag:start`, which names each step that has a decision | The full path and the step the decision step determines about, such as `note: write`. |
 | `goal check` | `goal:check` | The full path and the goal check's label. |
 | `approval` | The `job:end` of an approval step, which names the question it asked under `asked`. Any other question to a person comes from the run's callbacks client and names the step that asked it in its input, under `requester.path`. | The full path of the step that asked it, the gate and the question, such as `note/write/write-review: sign-off: Ship it?`. |
 
@@ -291,10 +291,10 @@ an `all` of that one command does. So a change from `test` to
 `any(test, always)` is refused, though the test still runs, and a change
 from `all(test)` to `test` keeps every label.
 
-A judge counts when the workflow has it, whether or not it decides in the
-run. A judge decides only after a review fails, so a run whose reviews all
-pass never uses it. A change that drops the judge is still refused, because
-the next task whose review fails would have no judge.
+A decision counts when the workflow has it, whether or not it decides in the
+run. A decision step runs only after a review fails, so a run whose reviews all
+pass never uses it. A change that drops the decision is still refused, because
+the next task whose review fails would have no decision.
 
 A change that adds a reviewer, or that changes only a prompt, leaves every
 protection in place, so the climb scores it.
@@ -327,7 +327,7 @@ run and the error.
 - **The score is only as good as the workflow's own checks.** A workflow
   with no check passes whatever its model writes.
 - **The climb sees what ran, not how strict it was.** It finds a review, a
-  check, a judge, an approval or a goal check that no longer runs. It does
+  check, a decision, an approval or a goal check that no longer runs. It does
   not find one that still runs but asks for less, such as a review prompt
   that passes everything. In `attended` mode the person sees the diff.
 - **A check written as plain code records no check.** A step such as

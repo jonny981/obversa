@@ -101,7 +101,7 @@ The starter combines findings that ask for the same change, then checks each com
 Run from a Git checkout with Node.js 22.20 or later and signed-in Claude and Codex CLIs. Install the runner and its engine adapters, prepare Curate, and copy the workflow into an operator-controlled directory. Use `claude auth login` and `codex login` to sign in.
 
 ```bash
-pnpm add -D @obversa/builtin-workflows @obversa/runtime @obversa/engine-claude-cli @obversa/engine-codex-cli tsx
+pnpm add -D @obversa/builtin-workflows @obversa/runtime @obversa/engine-claude-cli @obversa/engine-codex-cli @obversa/engine-jev-api tsx
 npm install -g @curatejs/cli
 curate setup
 cp -R node_modules/@obversa/builtin-workflows/assets/ticket ./ticket-workflow
@@ -117,7 +117,7 @@ The config connects Claude, Codex, Curate, Linear and GitHub. Curate reads the G
 
 | Environment variable | Value |
 | --- | --- |
-| `TYPESAFE_API_KEY` | API key for Curate recall. |
+| `TYPESAFE_API_KEY` | API key for Curate recall and Jev decisions. |
 | `OBVERSA_CURATE_EMBEDDING_MODEL` | Optional path to a local GGUF model. Curate uses it to search project history. |
 | `LINEAR_API_KEY` | Linear API key with access to the project and permission to update issues. |
 | `OBVERSA_LINEAR_DELIVERED_STATE_ID` | UUID of the completed state to apply after confirmed delivery. |
@@ -148,11 +148,31 @@ Start or resume the project with the same command each time.
 pnpm exec tsx ticket-workflow/run.ts
 ```
 
-The starter names any remaining `PROJECT-ID`, example acceptance assertion or example required check or sample App ID before taking the first ticket. Use `intake.excludeBlocked` to control whether Linear skips blocked issues. An empty `openItems` is valid. Set the field whenever a prompt uses `{{openItems}}`.
+The starter names any remaining `PROJECT-ID`, example acceptance assertion or example required check or sample App ID before taking the first ticket. With `intake.excludeBlocked` enabled, the starter reads Linear blocker IDs and states for the readiness decision. An unresolved blocker keeps the ticket out of the worktree queue. Set it to false to use the ready state alone. An empty `openItems` is valid. Set the field whenever a prompt uses `{{openItems}}`.
+
+### Draw the workflow
+
+Run this command to print Mermaid from the copied declaration. Each decision shows its named branches. In observe mode, it also shows the rule that controls the run.
+
+```bash
+pnpm exec tsx ticket-workflow/run.ts diagram
+```
+
+The question files under `questions/` declare named properties. Noul gives yes or no, Choice gives a named option, and Score gives the numeric index of the most likely level, starting at zero. The `on` property selects a branch. A later decision can use an earlier property as a named fact. A dependent job can read a property with `decisionValue(ctx, reference)`. The starter observes whether to start a ticket, send work back, or keep repairing. Its eligibility, verified-review, and repair-stop rules still control those steps. Observations record Jev's proposal and the value the run used.
+
+Use `decisionJob({ name, seat, questions }, facts)` to run a decision on its own. Pass a pinned Jev seat and a JSON object with named facts. The job returns the declared properties even when there is no branch.
+
+A question in `enforce` mode uses the leading value when the gap between the two highest probabilities meets its configured bar and the two values are not tied. Otherwise the run asks a person for the typed value and prints an answer command. Supply just the requested properties as a JSON object. For a readiness request asking whether the ticket should wait, the command takes this form.
+
+```bash
+pnpm exec tsx ticket-workflow/run.ts answer TICKET REQUEST_ID '{"readiness":"wait"}'
+```
+
+Restarting uses the recorded answer. Open blockers, failed checks and the repair stop rule still apply. Landing always waits for human approval.
 
 ### Follow a ticket
 
-1. **Intake and checks.** Linear supplies ready tickets without unresolved blockers. Each build runs the declared checks on its candidate. With `commandSucceeds('node', ['--eval'], { script: './acceptance.cjs' })`, the runtime passes the saved script contents to Node in the candidate worktree. Replacing a test in the worktree therefore cannot replace that check. A failed check sends its output to the builder before review.
+1. **Intake and checks.** Linear supplies ready candidates and their blocker states. The readiness step records its proposal before the runner defers candidates with unresolved blockers. Each build runs the declared checks on its candidate. With `commandSucceeds('node', ['--eval'], { script: './acceptance.cjs' })`, the runtime passes the saved script contents to Node in the candidate worktree. Replacing a test in the worktree therefore cannot replace that check. A failed check sends its output to the builder before review.
 2. **Independent review.** Spec checks the result against the brief. Standards checks what breaks in use and what project rules the change violates. Simplify looks for changes that remove code without weakening a requirement or protection. Each role reads the same checked tree in a separate turn and uses a different model family from the builder. The roles also see the builder’s report and the commit message when the report names a commit with the checked tree. A restart after a reviewer failure can reuse the checked build and any earlier reviews that finished on that tree.
 3. **Combine findings.** The panel asks Claude Sonnet once per round with findings to merge requests for the same change and identify contradictions. The runner checks that each source finding ID belongs to exactly one item. It retries an invalid result once. If the second result is invalid, the verifier checks the original findings individually. The run record links each combined item to its source finding IDs, so you can trace it to the reviewers.
 4. **Verify each item.** Claude verifies independently from the Codex reviewers. It reads the checked tree, the item and the titles of the other items in the round. It can send an item back, leave a note for another ticket or refute it. The runner checks that each answer cites lines on the checked tree. If an answer is missing or a citation is invalid, the finding stays eligible to go back. A cut can go back even when it changes one line without reducing the line count. Cut suggestions without a range also stay visible. When a finding names a check that passed on the reviewed tree, the builder also receives the check name and tree ID.
@@ -209,13 +229,13 @@ passed, reviewed change. It runs these steps in order:
    as proven. The first missing-proof send-back in a run goes to the report
    and costs no review round; a later one goes to the build, with the report
    the proof check read. A resumed run keeps both.
-8. **Review.** The panel reviews the change, with the judge between its
+8. **Review.** The panel reviews the change. The decision step runs between its
    verdict and each send-back. From round 2 each reviewer reads its own open
    findings and the diff since its last round.
 
-Only the review panel's verdicts go through the judge. A failed check, a
+The decision step reads the review panel’s verdicts. A failed check, a
 change too large to review and missing proof go straight back to their
-step, so a judge never passes a tree whose checks failed.
+step.
 
 The report's answer to a send-back runs on the builder's seat and its
 candidates, as the build does.
@@ -286,9 +306,9 @@ Both are re-exported from `@obversa/runtime/workflow-support`.
 | `reviewers` | `readonly ReviewerSeat[]` | required | The panel. The first also checks the brief. |
 | `reviewThreshold` | `number` | all reviewers | How many reviewers must pass a round. |
 | `reader` | `SeatChoice` | the first reviewer | The seat that checks the report's proof. |
-| `judge` | `TeamSeat` | none | The judge between each review and its send-back. |
-| `cap` | `number` | none | The judge's cap on rounds. |
-| `rounds` | `number` | `3` | The send-backs the build takes when there is no judge. |
+| `decision` | `TeamSeat` | none | The decision step between each review and its send-back. |
+| `cap` | `number` | none | The decision step’s cap on rounds. |
+| `rounds` | `number` | `3` | The send-backs the build takes without a decision step. |
 | `checks` | `readonly (string \| readonly string[])[]` | required | The commands the change must pass, with no shell syntax. |
 | `base` | `string` | `'origin/main'` | What the change is measured against. |
 | `buildMinutes` | `number` | `120` | Minutes one build attempt may run. |
@@ -308,7 +328,7 @@ Both are re-exported from `@obversa/runtime/workflow-support`.
 | `writer`, `reviewer`, `implement` | `TeamSeat` | required | One engine with its identity per role. |
 | `reviewers` | `readonly ReviewerSeat[]` | required | Each a `name`, a `seat` and an optional review `scope`. |
 | `threshold` | `number` | required | How many reviewers must accept. |
-| `refine` | `RefineBudget` | `1` | The send-backs each target may take. A number gives every target the same count. A map gives each named target its own count or judge, and a target the map leaves out refuses send-backs. |
+| `refine` | `RefineBudget` | `1` | The send-backs each target may take. A number gives every target the same count. A map gives each named target its own count or decision, and a target the map leaves out refuses send-backs. |
 
 ## Errors
 

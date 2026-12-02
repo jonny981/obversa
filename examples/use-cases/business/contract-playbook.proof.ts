@@ -9,7 +9,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const samples = sourceDir(here);
 const brief = await readFile(join(samples, 'briefs/playbook.md'), 'utf8');
 const contract = await readFile(join(samples, 'contracts/msa.md'), 'utf8');
-const judgeJson = await readFile(join(samples, 'judge.json'), 'utf8');
+const judgeJson = await readFile(join(samples, 'decision.json'), 'utf8');
 
 const clauses = [
   '1. Term: push back (auto-renewal; 30-day notice)',
@@ -47,15 +47,15 @@ Replacement: struck; exclusivity of any kind is never signed.
 `;
 
 // The checker sends the redlines back once: two never-sign clauses had no
-// redline, two findings the judge calls impactful. On the second set the
-// checker has only a taste note, and the judge calls it minor; the
+// redline, two findings the decision calls impactful. On the second set the
+// checker has only a taste note, and the decision calls it minor; the
 // positions note follows and is checked in its turn, and the run waits for
 // the lawyer, who answers on the run's page. The note is reviewed because deciding what to concede is the most
 // judgement-heavy step here; it used to be the only unreviewed one.
 await withExample({
   here,
   example: 'contract-playbook',
-  files: { 'briefs/playbook.md': brief, 'contracts/msa.md': contract, 'judge.json': judgeJson },
+  files: { 'briefs/playbook.md': brief, 'contracts/msa.md': contract, 'decision.json': judgeJson },
   answer: { approved: true },
   seats: {
     claude: [
@@ -84,8 +84,8 @@ await withExample({
   assert.match(run.stdout, /tok/, 'the run prints its usage lines');
 
   const events = await recordEvents(run, 'records/contract-playbook.jsonl');
-  const judged = events.filter((event) => event.kind === 'refine:judge');
-  assert.deepEqual(judged.map((event) => event.reason), ['the judge acts on 2 of 2 findings', 'the judge chose holds'], 'the judge is asked on both rounds: it calls the blocks impactful, then the taste note minor');
+  const judged = events.filter((event) => event.kind === 'refine:decision');
+  assert.deepEqual(judged.map((event) => event.reason), ['the decision acts on 2 of 2 findings', 'the decision chose holds'], 'the decision is asked on both rounds: it calls the blocks impactful, then the taste note minor');
   assert.ok(judged.every((event) => (event.path as string[]).includes('redline')), 'both judged rounds are the redline stage');
   const negotiate = events.filter((event) => event.kind === 'dag:node' && event.node === 'negotiate' && event.phase === 'done');
   assert.deepEqual(negotiate.map((event) => (event.outcome as { status: string }).status), ['paused', 'pass'], 'the run pauses at the lawyer, then the answer passes the step');
@@ -98,7 +98,7 @@ await withExample({
     clauses: 7,
     redlineRounds: 2,
     checkerKickbacks: 1,
-    judge: ['act', 'holds'],
+    decision: ['act', 'holds'],
     answeredOnPage: 'negotiate',
     mode: run.mode,
   }, null, 2));

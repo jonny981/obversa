@@ -28,10 +28,14 @@ export type {
 export { ticketDelivery, type TicketCandidate, type TicketDeliveryConfig } from './ticket-delivery.js';
 export { readPrompt, renderPrompt, loadPrompt, loadQuestion, type WorkflowFile } from './workflow-files.js';
 export {
-  agentCheck, agentJob, commandSucceeds, curate, dag, defineJob, humanGate, judge,
-  loop, predicate, prompt, pullRequestJob, questions, reviewPanel, runProject, validateProject, tickets,
+  agentCheck, agentJob, commandSucceeds, curate, dag, defineJob, humanGate,
+  loop, predicate, prompt, pullRequestJob, reviewPanel, runProject, validateProject, tickets,
   type ProjectConfig, type ProjectSource, type ProjectTicket,
 } from './ticket-project.js';
 export { answerTicketApproval, projectMain, startProject, type ProjectSettings, type ProjectBindings, type BindProject } from './ticket-project-start.js';
 export { ticketInbox } from './ticket-inbox.js';
 export { ticketRepository } from './ticket-repository.js';
+export { decision, decisionFact, decisionValue, defineQuestions, ticketFacts, type DecisionFact, type TicketDecision, type OutputValue } from './ticket-decision-definition.js';
+
+export { renderTicketMermaid } from './ticket-mermaid.js';
+export { decisionJob, evaluateDecision, validateDecisionQuestions, validateDecisionSeat, type DecisionQuestions, type DecisionValues } from './typed-decision.js';

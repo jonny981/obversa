@@ -172,7 +172,7 @@ describe('quorum', () => {
     expect(outcome.status).toBe('exhausted');
   });
 
-  it('counts a throwing judge as a "no" vote rather than crashing', async () => {
+  it('counts a throwing decision as a "no" vote rather than crashing', async () => {
     const { outcome } = await run(
       loop({
         name: 'x',
@@ -553,7 +553,7 @@ describe('agentCheck request options and output', () => {
     reason: 'ok',
   });
 
-  it('passes cwd and timeoutMs through to the judge engine', async () => {
+  it('passes cwd and timeoutMs through to the decision engine', async () => {
     const { engine, req } = capturing(verdictJson);
     await run(
       gateJob(
@@ -561,13 +561,13 @@ describe('agentCheck request options and output', () => {
         agentCheck({
           question: 'done?',
           engine,
-          cwd: '/judge/dir',
+          cwd: '/decision/dir',
           timeoutMs: 1234,
         }),
       ),
       noEngine,
     );
-    expect(req().cwd).toBe('/judge/dir');
+    expect(req().cwd).toBe('/decision/dir');
     expect(req().timeoutMs).toBe(1234);
   });
 

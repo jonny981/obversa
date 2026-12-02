@@ -23,7 +23,7 @@ import {
  * and by which rule, so the gates are checkable and nobody is excluded by
  * a model's impression. Two rankers from different model families then
  * rank the eligible applicants against the brief, each in its own
- * worktree; a judge function scores each ranking against the brief, and
+ * worktree; a decision function scores each ranking against the brief, and
  * only the better one lands. A person reads that ranking and decides who
  * is shortlisted. The run never contacts an applicant.
  */
@@ -112,7 +112,7 @@ const shortlist = pipeline('shortlist', [
         engine: engineNames[i]!,
         prompt: 'Rank the applicants in shortlist/eligible.json as briefs/role.md says, and write shortlist/ranking.md.',
       }),
-      judge: async (outcome: Outcome, ctx: JobContext) => {
+      decision: async (outcome: Outcome, ctx: JobContext) => {
         if (outcome.status !== 'pass') return -1;
         const read = async (path: string) => readFile(join(ctx.workspace.dir, 'shortlist', path), 'utf8');
         const eligible = (JSON.parse(await read('eligible.json')) as Application[]).map((application) => application.id);

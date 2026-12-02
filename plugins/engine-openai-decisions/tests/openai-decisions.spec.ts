@@ -330,7 +330,7 @@ describe('the seat', () => {
     expect(() => openaiDecisions()).toThrowError(/OPENAI_API_KEY/);
   });
 
-  it('returns the answers as assistant text, as the judge reads a jev() seat', async () => {
+  it('returns the answers as assistant text, as the decision reads a jev() seat', async () => {
     const fake = fakeFetch(200, ok());
     vi.stubGlobal('fetch', fake.call);
     try {
@@ -339,7 +339,7 @@ describe('the seat', () => {
       const final = result.parts.find((part) => part.final);
       expect(final).toMatchObject({ kind: 'assistant' });
       const answers = JSON.parse((final as { text: string }).text);
-      // The judge reads `noul ?? probability` and `choice`; both are here.
+      // The decision reads `noul ?? probability` and `choice`; both are here.
       expect(answers.holds.noul).toBe(0.82);
       expect(answers.stop_reason.choice).toBe('holds');
     } finally {

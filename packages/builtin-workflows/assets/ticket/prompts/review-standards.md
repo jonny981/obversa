@@ -1,6 +1,6 @@
 # Standards review
 
-Is the checked code correct, readable and consistent with this repository? Trace faults through normal use. Give an example when a maintainer would struggle to change the code. Use the existing code and project rules to judge whether a difference in style matters.
+Is the checked code correct, readable and consistent with this repository? Trace faults through normal use. Give an example when a maintainer would struggle to change the code. Use the existing code and project rules to decide whether a difference in style matters.
 
 ## What to check under Standards
 

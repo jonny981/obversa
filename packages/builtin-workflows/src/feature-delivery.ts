@@ -13,7 +13,7 @@ import {
   dag,
   fnJob,
   inputLimitCharacters,
-  judge,
+  decision,
   LoopError,
   loop,
   noteProofSendBack,
@@ -373,12 +373,12 @@ function proofSendBackPrompt(sentBack: RevisionRequest, report: string): string 
 }
 
 /**
- * A send-back no judge decides: a failed check, a change too large to
+ * A send-back no decision decides: a failed check, a change too large to
  * review, or missing proof goes straight back to its target. Only the
- * review panel's verdicts go through the judge.
+ * review panel's verdicts go through the decision.
  */
 function outsideTheJudge(outcome: Outcome): Outcome {
-  return outcome.revision === undefined ? outcome : { ...outcome, revision: { ...outcome.revision, skipJudge: true } };
+  return outcome.revision === undefined ? outcome : { ...outcome, revision: { ...outcome.revision, skipDecision: true } };
 }
 
 /** One check the run ran on the tree, and how it ended. */
@@ -395,7 +395,7 @@ function commandText(command: string | readonly string[]): string {
  * One feature, delivered by a team. A seat check, then a brief check, then
  * the build in the workspace; the builder's report; the given checks on the
  * tree; a proof check of the report against the brief; and the review panel,
- * with the judge between its verdict and each send-back. The research, plan
+ * with the decision between its verdict and each send-back. The research, plan
  * and tests stages run before the build when `analyse` and `testFiles` are
  * given.
  */
@@ -806,9 +806,9 @@ export function featureDelivery(config: FeatureDeliveryConfig): Job {
     last = 'tests-review';
   }
 
-  const rounds = config.judge === undefined
+  const rounds = config.decision === undefined
     ? review({ rounds: config.rounds ?? 3 })
-    : review({ judge: judge(config.judge, config.cap === undefined ? {} : { cap: config.cap }) });
+    : review({ decision: decision(config.decision, config.cap === undefined ? {} : { cap: config.cap }) });
   return dag({
     name: 'feature-delivery',
     brief,
@@ -867,7 +867,7 @@ export function featureDelivery(config: FeatureDeliveryConfig): Job {
         sendsBackTo: ['build'],
         job: panel,
         desc: 'The reviewers, read-only, read the change against the brief; from round 2 each reads its open findings and the diff since its last round.',
-        gate: 'The reviewers pass it, or the judge says another round is not worth it.',
+        gate: 'The reviewers pass it, or the decision says another round is not worth it.',
       },
     },
   });

@@ -1,6 +1,6 @@
 /**
  * Env-var pinning for a job subtree. `withEnv` wraps any `Job` so everything beneath
- * it (gate commands, judge calls, and the subprocesses agent leaves spawn) sees the
+ * it (gate commands, decision calls, and the subprocesses agent leaves spawn) sees the
  * given variables, without mutating the global `process.env`.
  *
  * Precedence (most specific wins):

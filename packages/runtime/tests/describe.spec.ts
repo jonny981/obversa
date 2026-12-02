@@ -44,7 +44,7 @@ describe('job introspection (meta + renderPlan)', () => {
     expect(meta?.kind).toBe('loop');
     expect(meta?.name).toBe('build');
     expect(meta?.max).toBe(20);
-    expect(meta?.gate).toEqual(['npm test', 'judge "done?" >=0.85']);
+    expect(meta?.gate).toEqual(['npm test', 'decision "done?" >=0.85']);
     const body = meta?.body as { kind: string; name: string };
     expect(body.kind).toBe('agent');
     expect(body.name).toBe('worker');
@@ -58,7 +58,7 @@ describe('job introspection (meta + renderPlan)', () => {
 
     const plan = renderPlan(meta).join('\n');
     expect(plan).toContain('loop "build" (max 20)');
-    expect(plan).toContain('gate: npm test, judge "done?" >=0.85');
+    expect(plan).toContain('gate: npm test, decision "done?" >=0.85');
     expect(plan).toContain('agent "worker"');
     expect(plan).toContain('contract: tier worker; outputs patch; requires tdd');
   });

@@ -20,7 +20,7 @@ Obversa puts the rules in a function, the ranking in a tournament, and the
 decision in your hands. A script applies the filters and writes the
 eligible and the excluded, each with its rule. Two rankers from different
 model families rank the eligible applicants against the brief, each in its
-own worktree; a judge function scores each ranking against the brief, and
+own worktree; a decision function scores each ranking against the brief, and
 only the better one lands. Then the run stops for your shortlist. This file
 is a three-stage pipeline: the gates, the tournament, and the person.
 
@@ -88,7 +88,7 @@ shortlist ◂ dag paused
 Six applications, three eligible. The gates excluded one applicant on
 years, one on the required skill and one on work region, and wrote each
 rule beside the name in `shortlist/excluded.json`. Two rankings were
-written; the judge scored one lower for dropping an eligible applicant and
+written; the decision scored one lower for dropping an eligible applicant and
 ranking one the gates had excluded, and the complete ranking landed as
 `shortlist/ranking.md`. The run stopped on the person's question.
 
@@ -106,7 +106,7 @@ function failedRule(application: Application, filters: Filters): string | null {
 }
 ```
 
-The judge is a function too. It scores a ranking against the brief: a point
+The decision is a function too. It scores a ranking against the brief: a point
 for each eligible applicant present, two more for all of them, a point for
 a reason on every line, and three off for each applicant the gates
 excluded:
@@ -125,7 +125,7 @@ function scoreRanking(text: string, eligible: readonly string[], excluded: reado
 ```
 
 The tournament runs one ranker per model family, each writing
-`shortlist/ranking.md` in its own worktree, and the judge reads that file
+`shortlist/ranking.md` in its own worktree, and the decision reads that file
 and the gates' result from the worktree. Only the highest-scoring ranking
 merges onto the main branch. Then the person is asked:
 
@@ -141,7 +141,7 @@ merges onto the main branch. Then the person is asked:
         engine: engineNames[i]!,
         prompt: 'Rank the applicants in shortlist/eligible.json as briefs/role.md says, and write shortlist/ranking.md.',
       }),
-      judge: async (outcome: Outcome, ctx: JobContext) => {
+      decision: async (outcome: Outcome, ctx: JobContext) => {
         if (outcome.status !== 'pass') return -1;
         const read = async (path: string) => readFile(join(ctx.workspace.dir, 'shortlist', path), 'utf8');
         const eligible = (JSON.parse(await read('eligible.json')) as Application[]).map((application) => application.id);
@@ -163,7 +163,7 @@ merges onto the main branch. Then the person is asked:
 The gates' result is committed before the rankers start, so each worktree
 holds the same eligible list; a ranker can't see an application the gates
 excluded unless it goes looking. The brief tells each ranker to rank the
-eligible file and nobody else, and the judge takes points off when one
+eligible file and nobody else, and the decision takes points off when one
 does.
 
 <Accordion title="The brief">
@@ -219,7 +219,7 @@ import {
  * and by which rule, so the gates are checkable and nobody is excluded by
  * a model's impression. Two rankers from different model families then
  * rank the eligible applicants against the brief, each in its own
- * worktree; a judge function scores each ranking against the brief, and
+ * worktree; a decision function scores each ranking against the brief, and
  * only the better one lands. A person reads that ranking and decides who
  * is shortlisted. The run never contacts an applicant.
  */
@@ -308,7 +308,7 @@ const shortlist = pipeline('shortlist', [
         engine: engineNames[i]!,
         prompt: 'Rank the applicants in shortlist/eligible.json as briefs/role.md says, and write shortlist/ranking.md.',
       }),
-      judge: async (outcome: Outcome, ctx: JobContext) => {
+      decision: async (outcome: Outcome, ctx: JobContext) => {
         if (outcome.status !== 'pass') return -1;
         const read = async (path: string) => readFile(join(ctx.workspace.dir, 'shortlist', path), 'utf8');
         const eligible = (JSON.parse(await read('eligible.json')) as Application[]).map((application) => application.id);
@@ -351,9 +351,9 @@ flowchart LR
   apps[("applications/*.json")] --> filter[["filter: the rules, each exclusion recorded"]]
   filter --> claude["ranker: Claude, own worktree"]
   filter --> codex["ranker: Codex, own worktree"]
-  claude --> judge[["judge: score against the brief"]]
-  codex --> judge
-  judge -->|"the higher score lands"| ranking[("shortlist/ranking.md")]
+  claude --> decision[["decision: score against the brief"]]
+  codex --> decision
+  decision -->|"the higher score lands"| ranking[("shortlist/ranking.md")]
   ranking -.-> choose{{"choose: the person"}}
 ```
 
@@ -363,7 +363,7 @@ The proof runs the file against two scripted seats and checks what the
 page describes: three eligible and three excluded with their rules, the
 complete ranking on the main branch and not the one with a stray, and the
 run stopped on the person's question. Obversa recorded the run as one
-event log, so it shows the gates, the two candidate branches, the judge's
+event log, so it shows the gates, the two candidate branches, the decision's
 score for each, the merge of the winner, and the question, in order.
 
 Nothing here contacts an applicant, and nothing decides who is hired. The

@@ -6,7 +6,7 @@ description: "A ticket built and tested, checked against every requirement, revi
 Hand a ticket to a team of coding agents and get back a change that passes
 the tests. A model from another family checks it against every requirement
 in the ticket. Three reviewers from
-three model families read it, and their notes arrive as one list. A judge
+three model families read it, and their notes arrive as one list. A decision
 decides which notes are worth another round, so a matter of taste does not
 cost one. A person approves the exact bytes before the change lands. Run it
 unattended, and the change lands without asking.
@@ -25,9 +25,9 @@ flowchart LR
   goal -->|"a requirement is unmet"| build
   goal -->|"every requirement is met"| battery["4. review battery: Codex, Gemini, Grok"]
   battery -->|"a reviewer asks for changes"| synthesis["5. synthesis: one list"]
-  synthesis --> judge{"6. judge: Jev"}
-  judge -->|"the findings it acts on"| build
-  judge -->|"no finding is acted on"| approve{{"7. approval, when attended"}}
+  synthesis --> decision{"6. decision: Jev"}
+  decision -->|"the findings it acts on"| build
+  decision -->|"no finding is acted on"| approve{{"7. approval, when attended"}}
   battery -->|"every reviewer passes"| approve
   approve --> lands((the change lands))
 ```
@@ -38,7 +38,7 @@ Set the project up as [Installation](/get-started/installation) describes.
 Sign in to Claude Code, Codex and Grok, and install OpenCode. Run the file
 from a Git repository. Put the ticket in `briefs/ticket.md`. List the files
 it changes and its test files in its front matter, and commit the tests. Put
-`judge.json` beside the file for the offline judge. `JEV=live` asks Jev instead,
+`decision.json` beside the file for the offline decision. `JEV=live` asks Jev instead,
 with `TYPESAFE_ENDPOINT` and `TYPESAFE_API_KEY` in the environment.
 
 ```bash Terminal
@@ -115,7 +115,7 @@ first:
             checks: [['node', '--test', ...tests]],
 ```
 
-A red check skips the reviewers and the judge for that round. A red check
+A red check skips the reviewers and the decision for that round. A red check
 sends the work back at most `checkRounds` times, 3 unless the node says
 otherwise. When the checks are still red after that, the run fails and
 nothing lands.
@@ -131,7 +131,7 @@ requirement met or unmet, with evidence:
 ```
 
 An unmet requirement goes back to the builder with its evidence. The
-reviewers do not run that round, and the judge is not asked.
+reviewers do not run that round, and the decision is not asked.
 [Check the brief was met](/patterns/check-the-brief) has the details.
 
 ## 4. Review battery
@@ -165,7 +165,7 @@ raised or backed it, unless it is a block. A finding the vote splits on
 stays, marked disputed. [Ask a panel](/patterns/review-panel) shows the
 vote in full.
 
-## 6. Judge
+## 6. Decision
 
 When a reviewer asks for changes, Jev calls each finding on the list,
 a block included: cosmetic to blocking, every round. The
@@ -176,17 +176,17 @@ does not cost a round, whatever the reviewers tagged it: Jev collects it on
 `minorFindings` with its reviewer,
 the level and confidence its answer carried, and the evidence it wrote, for a person
 to read before the change lands. With no cap, the rounds end when Jev stops them or
-every reviewer passes. Offline, `judge.json` replays Jev's answers:
+every reviewer passes. Offline, `decision.json` replays Jev's answers:
 
 ```ts examples/teams/feature-delivery.ts (excerpt)
-            judge: judge(judgeSeat),
+            decision: decision(decisionSeat),
 ```
 
-To bound the rounds as well, pass a cap: `judge(judgeSeat, { cap: 3 })`.
+To bound the rounds as well, pass a cap: `decision(decisionSeat, { cap: 3 })`.
 A `product_decision` Jev asks after the last review the cap allows buys
 exactly one more round for a change the person asks for, so it reaches
 the builder; an answer that sends nothing back lets the work stand.
-[Know when to stop](/patterns/judge-stops-the-loop) shows the questions
+[Know when to stop](/patterns/decision-stops-the-loop) shows the questions
 Jev answers.
 
 ## 7. Approval
@@ -327,14 +327,14 @@ import {
   formatEvent,
   goalCheck,
   isolated,
-  judge,
+  decision,
   review,
   run,
   type BriefSource,
   type Job,
   type TeamSeat,
 } from '@obversa/runtime';
-import { recordedJudge } from '@obversa/runtime/testing';
+import { recordedDecision } from '@obversa/runtime/testing';
 
 /**
  * A ticket, delivered the way a team delivers a change. One seat builds it:
@@ -343,8 +343,8 @@ import { recordedJudge } from '@obversa/runtime/testing';
  * builder with its output. A seat from another model family checks that
  * every requirement in the ticket was met. Three reviewers from three model
  * families review the change at the same time, and their reviews become one
- * list. A judge scores each finding cosmetic to blocking. The builder gets only the ones it acts on; a held-back one
- * stays with the judge, collected for a person to read before the change
+ * list. A decision scores each finding cosmetic to blocking. The builder gets only the ones it acts on; a held-back one
+ * stays with the decision, collected for a person to read before the change
  * lands. Attended, a person approves the exact bytes before the change
  * lands; with `--unattended`, it lands without asking. Each
  * ticket runs in its own worktree, and the change lands on the current
@@ -366,9 +366,9 @@ const reviewers = {
 } satisfies Record<string, TeamSeat>;
 
 // Offline, recorded answers stand in for Jev so the example runs with no
-// key: judge.json holds one answer object per round, and the last one
+// key: decision.json holds one answer object per round, and the last one
 // repeats. `JEV=live` asks Jev instead.
-const judgeSeat = process.env.JEV === 'live' ? jev() : recordedJudge('judge.json');
+const decisionSeat = process.env.JEV === 'live' ? jev() : recordedDecision('decision.json');
 
 // Attended, a person approves the change before it lands. `--unattended`
 // leaves the approval out.
@@ -451,7 +451,7 @@ export function featureTeam(ticket: BriefSource): Job {
             ],
             // The merge asks for no tools, a call Codex refuses; Grok takes it.
             synthesise: reviewers.grok,
-            judge: judge(judgeSeat),
+            decision: decision(decisionSeat),
           }),
         },
         ...(attended ? { approve: { needs: 'build', job: approve(start!) } } : {}),
@@ -536,7 +536,7 @@ console.log(JSON.stringify({ delivered }, null, 2));
 
 - [Shipping through GitHub](/workflows/forge-helper): what happens to the
   change after it lands.
-- [Know when to stop](/patterns/judge-stops-the-loop): the questions the
-  judge answers between a review and the next round.
+- [Know when to stop](/patterns/decision-stops-the-loop): the questions the
+  decision answers between a review and the next round.
 - [Check the brief was met](/patterns/check-the-brief): the goal check on
   its own.

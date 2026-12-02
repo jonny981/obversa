@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { execa } from 'execa';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createCallbackClient, dag, fnJob, goalCheck, judge, kickback, loop, predicate, review, revisionRequest, run, stage, workflow } from '../src/api.ts';
+import { createCallbackClient, dag, fnJob, goalCheck, decision, kickback, loop, predicate, review, revisionRequest, run, stage, workflow } from '../src/api.ts';
 import type { AgentRequest, CallbackRequest, DagNode, Job, LoopEvent, RunCallbacks, RunOptions, RunResult } from '../src/api.ts';
 import { MockEngine } from '../src/testing.ts';
 import { tmpRepo, cleanupRepos } from './git-helpers.ts';
@@ -532,7 +532,7 @@ describe('dag resume', () => {
     expect(counts).toEqual({ one: 2, two: 2, three: 2 });
   });
 
-  it('keeps the refinements spent and the judge history when the worker dies after a send-back', async () => {
+  it('keeps the refinements spent and the decision history when the worker dies after a send-back', async () => {
     let builds = 0;
     const judgeRounds: { round: number; rounds: unknown[] }[] = [];
     const build = () => dag({
@@ -541,13 +541,13 @@ describe('dag resume', () => {
         write: {
           job: fnJob('write', () => { builds += 1; }),
           refine: review({
-            judge: judge({
+            decision: decision({
               engine: new MockEngine((request) => {
                 const { when } = (JSON.parse(request.prompt) as { state: { when: { round: number; rounds: unknown[] } } }).state;
                 judgeRounds.push({ round: when.round, rounds: when.rounds });
                 return JSON.stringify(roundAnswers('continue'));
               }),
-              identity: { adapter: 'mock', provider: 'mock', modelFamily: 'judge', model: 'judge', tools: [] },
+              identity: { adapter: 'mock', provider: 'mock', modelFamily: 'decision', model: 'decision', tools: [] },
             }, { cap: 1, perFinding: false }),
           }),
         },
@@ -571,7 +571,7 @@ describe('dag resume', () => {
     expect(cut).toBeGreaterThanOrEqual(0);
     await writeFile(path, `${lines.slice(0, cut + 1).join('\n')}\n`);
 
-    // The resume keeps the second build, reviews it again, and the judge sees
+    // The resume keeps the second build, reviews it again, and the decision sees
     // the second round with the first in its history: no third build.
     judgeRounds.length = 0;
     const resumed = await result(build(), { recordTo: path, resume: true });
@@ -580,15 +580,15 @@ describe('dag resume', () => {
     expect(judgeRounds).toEqual([{ round: 2, rounds: [expect.objectContaining({ round: 1 })] }]);
   });
 
-  it('consults the judge of every target again when a failed review runs again on a resume', async () => {
+  it('consults the decision of every target again when a failed review runs again on a resume', async () => {
     let choice = 'not_converging';
     const consulted: string[] = [];
-    const judgeFor = (target: string) => judge({
+    const judgeFor = (target: string) => decision({
       engine: new MockEngine(() => {
         consulted.push(target);
         return JSON.stringify(roundAnswers(choice));
       }),
-      identity: { adapter: 'mock', provider: 'mock', modelFamily: 'judge', model: 'judge', tools: [] },
+      identity: { adapter: 'mock', provider: 'mock', modelFamily: 'decision', model: 'decision', tools: [] },
     }, { cap: 2, perFinding: false });
     const reviewOf = (target: string): DagNode => ({
       needs: target, sendsBackTo: [target], retrySafe: true,
@@ -598,8 +598,8 @@ describe('dag resume', () => {
       name: 'rounds',
       stopOnError: false,
       nodes: {
-        a: { job: fnJob('a', () => undefined), refine: review({ judge: judgeFor('a') }) },
-        b: { job: fnJob('b', () => undefined), refine: review({ judge: judgeFor('b') }) },
+        a: { job: fnJob('a', () => undefined), refine: review({ decision: judgeFor('a') }) },
+        b: { job: fnJob('b', () => undefined), refine: review({ decision: judgeFor('b') }) },
         'review-a': reviewOf('a'),
         'review-b': reviewOf('b'),
       },
@@ -608,7 +608,7 @@ describe('dag resume', () => {
     expect((await result(build(), { recordTo: path })).outcome.status).toBe('fail');
     expect(consulted.sort()).toEqual(['a', 'b']);
 
-    // Both reviews failed, so both run again on the resume. Each judge is
+    // Both reviews failed, so both run again on the resume. Each decision is
     // asked again, and both let the work stand.
     choice = 'holds';
     consulted.length = 0;
@@ -935,7 +935,7 @@ describe('dag resume', () => {
     expect(builds).toBe(3);
   });
 
-  it('keeps a reviewed stage\'s judge history and skipped findings when the run is aborted between its rounds', async () => {
+  it('keeps a reviewed stage\'s decision history and skipped findings when the run is aborted between its rounds', async () => {
     const controller = new AbortController();
     const writerCalls: AgentRequest[] = [];
     const reviewCalls: AgentRequest[] = [];
@@ -975,17 +975,17 @@ describe('dag resume', () => {
       roles: { writer: seat(writer, 'writer-mock', ['Write']), reviewer: [seat(reviewer, 'reviewer-mock', ['Read'])] },
       stages: [stage('write', {
         agent: 'writer', writes: 'page.md', reviewedBy: 'reviewer', retrySafe: true,
-        refine: judge(seat(judgeEngine, 'judge-mock'), { cap: 3 }),
+        refine: decision(seat(judgeEngine, 'decision-mock'), { cap: 3 }),
       })],
     });
     const path = recordTo();
     const first = await run(build(), { cwd, signal: controller.signal, recordTo: path });
     expect(first.outcome.status).toBe('aborted');
-    // Round 1's judge asks twice: the finding scores, then the round questions.
+    // Round 1's decision asks twice: the finding scores, then the round questions.
     expect(judgeCalls).toHaveLength(2);
 
-    // The resume builds the second round again with the judge's send-back.
-    // Its reviewer hears what the judge held back, and the judge reads round
+    // The resume builds the second round again with the decision's send-back.
+    // Its reviewer hears what the decision held back, and the decision reads round
     // two with round one in its history.
     writerCalls.length = 0;
     reviewCalls.length = 0;
@@ -1072,12 +1072,12 @@ describe('dag resume', () => {
             targetRuns += 1;
             return { status: 'pass' as const };
           },
-          refine: judge({
+          refine: decision({
             engine: new MockEngine(() => JSON.stringify({
               product_decision: { noul: 0.9 },
               stop_reason: { choice: 'continue', confidence: 0.95 },
             })),
-            identity: { adapter: 'mock', provider: 'mock', modelFamily: 'judge-mock', model: 'judge-mock', tools: [] },
+            identity: { adapter: 'mock', provider: 'mock', modelFamily: 'decision-mock', model: 'decision-mock', tools: [] },
           }, { cap: 2, perFinding: false }),
         }),
         stage('check', {

@@ -18,7 +18,7 @@ import {
   dag,
   fnJob,
   goalCheck,
-  judge,
+  decision,
   loop,
   LoopError,
   person,
@@ -925,22 +925,22 @@ describe('climbWorkflow', () => {
       expect(report.runs.every((one) => one.protections.length === 0)).toBe(true);
     });
 
-    /** A writer reviewed by a panel, with a judge when one is given. */
+    /** A writer reviewed by a panel, with a decision when one is given. */
     const reviewed = (panel: readonly string[], desc = 'Write the note.', refine = '') => [
-      "export default ({ workflow, stage, writer, reviewer, judge, judgeSeat }) => workflow('note', {",
+      "export default ({ workflow, stage, writer, reviewer, decision, judgeSeat }) => workflow('note', {",
       "  brief: 'Write note.md.',",
       `  roles: { write: writer, review: [${panel.map((model) => `reviewer('${model}')`).join(', ')}] },`,
       `  stages: [stage('write', { agent: 'write', writes: 'note.md', desc: '${desc}', reviewedBy: 'review'${refine} })],`,
       '});',
       '',
     ].join('\n');
-    const JUDGED = ', refine: judge(judgeSeat, { cap: 2, perFinding: false })';
+    const JUDGED = ', refine: decision(judgeSeat, { cap: 2, perFinding: false })';
 
     /** The job a version of `reviewed` describes. */
     const reviewedJob = (
       panel: readonly string[],
       desc: string,
-      refine: 2 | 'judge' | undefined,
+      refine: 2 | 'decision' | undefined,
       verdict: () => unknown = () => ({ status: 'pass', summary: 'reads well' }),
     ) => workflow('note', {
       brief: 'Write note.md.',
@@ -954,7 +954,7 @@ describe('climbWorkflow', () => {
       stages: [stage('write', {
         agent: 'write', writes: 'note.md', desc, reviewedBy: 'review',
         ...(refine === undefined ? {} : {
-          refine: refine === 2 ? 2 : judge(seat('judge', [], () => (round('continue'))), { cap: 2, perFinding: false }),
+          refine: refine === 2 ? 2 : decision(seat('decision', [], () => (round('continue'))), { cap: 2, perFinding: false }),
         }),
       })],
     });
@@ -1155,7 +1155,7 @@ describe('climbWorkflow', () => {
       expect(commits(root)).toBe('1');
     });
 
-    describe('a judge', () => {
+    describe('a decision', () => {
       /** The reviewer sends the first draft back; then it reads well. */
       const firstDraftSentBack = () => {
         let reviews = 0;
@@ -1164,7 +1164,7 @@ describe('climbWorkflow', () => {
           : { status: 'pass', summary: 'reads well' });
       };
 
-      it('keeps a candidate that keeps the judge, though its reviews pass so the judge never decides', async () => {
+      it('keeps a candidate that keeps the decision, though its reviews pass so the decision never decides', async () => {
         const after = reviewed(['first'], 'Write the note in full.', JUDGED);
         const { root, file, change } = await repoWith(reviewed(['first'], 'Write the note.', JUDGED), after);
         // The baseline's first draft is sent back; the candidate's is not.
@@ -1172,58 +1172,58 @@ describe('climbWorkflow', () => {
         const { report } = await climb({
           file, change, tasks: { tuning: TUNING, heldOut: HELD_OUT }, runs: 1, approve: () => ({ approved: true }),
           load: versions(after, (candidate) => candidate
-            ? reviewedJob(['first'], 'Write the note in full.', 'judge')
-            : reviewedJob(['first'], 'Write the note.', 'judge', sentBack)),
+            ? reviewedJob(['first'], 'Write the note in full.', 'decision')
+            : reviewedJob(['first'], 'Write the note.', 'decision', sentBack)),
         });
 
         const baseline = report.runs.find((one) => one.version === 'baseline')!;
-        expect(baseline.protections).toContainEqual({ kind: 'judge', label: 'note: write' });
+        expect(baseline.protections).toContainEqual({ kind: 'decision', label: 'note: write' });
         expect(report.refused).toBeUndefined();
         expect(report.tuning.candidate.meanRounds).toBeLessThan(report.tuning.baseline.meanRounds);
         expect(report.keep).toBe(true);
         expect(commits(root)).toBe('2');
       });
 
-      it('refuses a candidate that drops the judge, though its reviews pass and it takes fewer rounds', async () => {
+      it('refuses a candidate that drops the decision, though its reviews pass and it takes fewer rounds', async () => {
         const after = reviewed(['first'], 'Write the note in full.');
         const { root, file, change } = await repoWith(reviewed(['first'], 'Write the note.', JUDGED), after);
         const sentBack = firstDraftSentBack();
         const { report } = await climbIn(file, change, versions(after, (candidate) => candidate
           ? reviewedJob(['first'], 'Write the note in full.', undefined)
-          : reviewedJob(['first'], 'Write the note.', 'judge', sentBack)));
+          : reviewedJob(['first'], 'Write the note.', 'decision', sentBack)));
 
         // On the numbers it wins: the same score in fewer rounds.
         expect(report.tasks[0]!.candidate.meanScore).toBe(report.tasks[0]!.baseline.meanScore);
         expect(report.tasks[0]!.candidate.meanRounds).toBeLessThan(report.tasks[0]!.baseline.meanRounds);
         expect(report.keep).toBe(false);
-        expect(report.refused).toEqual({ task: '2 + 3', missing: [{ kind: 'judge', label: 'note: write' }] });
+        expect(report.refused).toEqual({ task: '2 + 3', missing: [{ kind: 'decision', label: 'note: write' }] });
         expect(commits(root)).toBe('1');
       });
 
-      it('refuses a candidate that drops a judge that never decided, because every review passed', async () => {
+      it('refuses a candidate that drops a decision that never decided, because every review passed', async () => {
         const after = reviewed(['first'], 'Write the note.');
         const { root, file, change } = await repoWith(reviewed(['first'], 'Write the note.', JUDGED), after);
         const { report } = await climbIn(file, change, versions(after, (candidate) =>
-          reviewedJob(['first'], 'Write the note.', candidate ? undefined : 'judge')));
+          reviewedJob(['first'], 'Write the note.', candidate ? undefined : 'decision')));
 
         expect(report.runs.every((one) => one.passed && one.rounds === 1)).toBe(true);
         expect(report.keep).toBe(false);
-        expect(report.refused).toEqual({ task: '2 + 3', missing: [{ kind: 'judge', label: 'note: write' }] });
+        expect(report.refused).toEqual({ task: '2 + 3', missing: [{ kind: 'decision', label: 'note: write' }] });
         expect(commits(root)).toBe('1');
       });
 
-      it('refuses a candidate whose review fails with no judge to decide', async () => {
+      it('refuses a candidate whose review fails with no decision to decide', async () => {
         const after = reviewed(['first'], 'Write the note.', ', refine: 2');
         const { file, change } = await repoWith(reviewed(['first'], 'Write the note.', JUDGED), after);
         const sentBack = firstDraftSentBack();
         const { report } = await climbIn(file, change, versions(after, (candidate) =>
-          reviewedJob(['first'], 'Write the note.', candidate ? 2 : 'judge', sentBack)));
+          reviewedJob(['first'], 'Write the note.', candidate ? 2 : 'decision', sentBack)));
 
         expect(report.keep).toBe(false);
-        expect(report.refused).toEqual({ task: '2 + 3', missing: [{ kind: 'judge', label: 'note: write' }] });
+        expect(report.refused).toEqual({ task: '2 + 3', missing: [{ kind: 'decision', label: 'note: write' }] });
       });
 
-      it('counts every judge the workflow has, whether or not a review failed at its stage', async () => {
+      it('counts every decision the workflow has, whether or not a review failed at its stage', async () => {
         const text = (stage: string) => `export const sentBackAt = '${stage}';\n`;
         const { file, change } = await repoWith(text('one'), text('two'));
         const passes = () => ({ status: 'pass', summary: 'reads well' });
@@ -1231,7 +1231,7 @@ describe('climbWorkflow', () => {
           execFileSync('sh', ['-c', `echo draft >> ${JSON.stringify(join(cwd, note))}`]);
           return { status: 'pass', summary: 'wrote' };
         });
-        const judged = (name: string) => judge(seat(name, [], () => (round('continue'))), { cap: 2, perFinding: false });
+        const judged = (name: string) => decision(seat(name, [], () => (round('continue'))), { cap: 2, perFinding: false });
         // The baseline's first stage sends its first draft back; the candidate's second stage does.
         const { report } = await climbIn(file, change, versions(text('two'), (candidate) => workflow('note', {
           brief: 'Write one.md, then two.md.',
@@ -1242,14 +1242,14 @@ describe('climbWorkflow', () => {
             reviewTwo: [seat('second', ['Read'], candidate ? firstDraftSentBack() : passes)],
           },
           stages: [
-            stage('one', { agent: 'writeOne', writes: 'one.md', desc: 'Write one.', reviewedBy: 'reviewOne', refine: judged('judge-one') }),
-            stage('two', { agent: 'writeTwo', writes: 'two.md', desc: 'Write two.', reviewedBy: 'reviewTwo', refine: judged('judge-two') }),
+            stage('one', { agent: 'writeOne', writes: 'one.md', desc: 'Write one.', reviewedBy: 'reviewOne', refine: judged('decision-one') }),
+            stage('two', { agent: 'writeTwo', writes: 'two.md', desc: 'Write two.', reviewedBy: 'reviewTwo', refine: judged('decision-two') }),
           ],
         })));
 
         for (const one of report.runs) {
-          expect(one.protections).toContainEqual({ kind: 'judge', label: 'note: one' });
-          expect(one.protections).toContainEqual({ kind: 'judge', label: 'note: two' });
+          expect(one.protections).toContainEqual({ kind: 'decision', label: 'note: one' });
+          expect(one.protections).toContainEqual({ kind: 'decision', label: 'note: two' });
         }
         expect(report.refused).toBeUndefined();
         expect(report.runs).toHaveLength(6);
@@ -1464,7 +1464,7 @@ describe('climbWorkflow', () => {
     expect(report.runs.map((one) => [one.status, one.rounds])).toEqual([['pass', 2], ['pass', 2], ['pass', 2], ['pass', 2]]);
   });
 
-  it('counts one round when a judge stops the first round', async () => {
+  it('counts one round when a decision stops the first round', async () => {
     const { file, change } = await repoWith(workflowText(BASELINE), workflowText(CANDIDATE));
     const load: ClimbConfig['load'] = async () => {
       const seat = (model: string, tools: string[], reply: (cwd: string) => unknown) => ({
@@ -1482,7 +1482,7 @@ describe('climbWorkflow', () => {
         },
         stages: [stage('write', {
           agent: 'write', writes: 'note.md', desc: 'Write the note.', reviewedBy: 'review',
-          refine: judge(seat('judge', [], () => (round('not_converging'))), { cap: 2, perFinding: false }),
+          refine: decision(seat('decision', [], () => (round('not_converging'))), { cap: 2, perFinding: false }),
         })],
       });
     };
@@ -1491,7 +1491,7 @@ describe('climbWorkflow', () => {
     expect(report.runs.map((one) => [one.status, one.rounds])).toEqual([['fail', 1], ['fail', 1], ['fail', 1], ['fail', 1]]);
   });
 
-  it('counts the rounds whose build ran when a judge stops a later round', async () => {
+  it('counts the rounds whose build ran when a decision stops a later round', async () => {
     const { file, change } = await repoWith(workflowText(BASELINE), workflowText(CANDIDATE));
     const builds: number[] = [];
     const load: ClimbConfig['load'] = async () => {
@@ -1513,8 +1513,8 @@ describe('climbWorkflow', () => {
         },
         stages: [stage('write', {
           agent: 'write', writes: 'note.md', desc: 'Write the note.', reviewedBy: 'review',
-          // The judge sends the first round back, then stops the second.
-          refine: judge(seat('judge', [], () => (round((decisions += 1) === 1 ? 'continue' : 'not_converging'))), { cap: 3, perFinding: false }),
+          // The decision sends the first round back, then stops the second.
+          refine: decision(seat('decision', [], () => (round((decisions += 1) === 1 ? 'continue' : 'not_converging'))), { cap: 3, perFinding: false }),
         })],
       });
     };

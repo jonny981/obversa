@@ -10,7 +10,7 @@ import { jev } from '@obversa/engine-jev-api';
 
 // The runtime's recorded seat, declared by type only: a plugin never imports
 // the runtime, and this fixture is compiled, not run.
-declare function recordedJudge(path: string): TeamSeat;
+declare function recordedDecision(path: string): TeamSeat;
 
 {
 const apiKey = process.env.TYPESAFE_API_KEY;
@@ -51,6 +51,6 @@ console.log(JSON.stringify(identity, null, 2));
 }
 
 {
-const judgeSeat = process.env.JUDGE === 'jev' ? jev() : recordedJudge('judge.json');
-void judgeSeat;
+const decisionSeat = process.env.DECISION === 'jev' ? jev() : recordedDecision('decision.json');
+void decisionSeat;
 }

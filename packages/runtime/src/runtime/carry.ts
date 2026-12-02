@@ -63,7 +63,7 @@ function isProof(value: unknown): value is AcceptedProof {
 export function readCarry(file: string): RecordCarry {
   if (!existsSync(file)) return { openFindings: [], acceptedProofs: [], reviewRounds: {} };
   const events = lines(file);
-  // A judge's skipped findings live on the graph's checkpoints, by target.
+  // A decision's skipped findings live on the graph's checkpoints, by target.
   const skipped = new Set<string>();
   for (const event of events) {
     if (event.kind !== 'interaction:checkpoint') continue;

@@ -545,9 +545,9 @@ function renderEvent(event: LoopEvent, totals?: UsageTotals): string {
       // State a resume reads back as rounds advance: the record keeps it, and
       // a person reads the steps and send-backs that follow it.
       return '';
-    case 'refine:judge-request':
-      // What the judge was asked, saved ahead of the call: the record keeps
-      // it, and a person reads the answer the judge gives next.
+    case 'refine:decision-request':
+      // What the decision was asked, saved ahead of the call: the record keeps
+      // it, and a person reads the answer the decision gives next.
       return '';
     case 'engine:tool':
       return `${at}  tool ${event.name} ${event.phase}${event.target ? ` ${event.target}` : ''}`;
@@ -560,7 +560,7 @@ function renderEvent(event: LoopEvent, totals?: UsageTotals): string {
       // that never answers the question being asked.
       return `${at}  ${event.model}: ${call}${totals ? ` (run ${runningTotal(totals)})` : ''}`;
     }
-    case 'refine:judge':
+    case 'refine:decision':
       return `${at}◆ ${event.target} round ${event.round}: ${event.route}${event.status ? ` as ${event.status}` : ''} on ${event.rule}: ${event.reason}`;
     case 'review:synthesis': {
       const count = (result: string) => event.entries.filter((entry) => entry.result === result).length;

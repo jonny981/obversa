@@ -75,11 +75,11 @@ const skip = 'A comment on a three-line function is taste.';
 // Round 1: the first build doubles and the test goes red, so the round
 // goes straight back with the test's output.
 // Round 2: the test passes and the goal check finds the TypeError missing,
-// so the round goes back with no review and no judge.
+// so the round goes back with no review and no decision.
 // Round 3: the goal check passes. The reviewers review at the same time:
 // Codex and Grok raise the same problem in other words, and Gemini, in
 // a pass, raises a comment. Grok's seat merges the first and third; each
-// reviewer votes on what it did not raise. The judge calls the merged
+// reviewer votes on what it did not raise. The decision calls the merged
 // finding impactful and the comment minor.
 // Round 4: the goal check and all three reviewers pass.
 const featureScript = {
@@ -110,7 +110,7 @@ const featureScript = {
   ],
 };
 
-// The judge is asked once, after round 3. It scores each finding left
+// The decision is asked once, after round 3. It scores each finding left
 // after the vote, in the order the synthesis lists them: the first is
 // impactful, the second minor.
 const judgeAnswers = [{
@@ -147,7 +147,7 @@ async function seed(name: string, files: Readonly<Record<string, string>>, scrip
   await mkdir(bin, { recursive: true });
   for (const [path, content] of Object.entries({
     ...files,
-    'judge.json': `${JSON.stringify(judgeAnswers, null, 2)}\n`,
+    'decision.json': `${JSON.stringify(judgeAnswers, null, 2)}\n`,
     '.obversa-stand-in.json': `${JSON.stringify(script, null, 2)}\n`,
   })) {
     await mkdir(dirname(join(dir, path)), { recursive: true });
@@ -216,7 +216,7 @@ const prompts = (dir: string, role: string) => readFileSync(join(dir, '.obversa-
 async function assertSevenSteps(seeded: Seeded, attended: boolean) {
   const record = readRecord(seeded.dir, 'feature-delivery');
   const builds = jobStarts(record, 'build', 'build-review');
-  assert.equal(builds.length, 4, 'the builder builds four rounds: the red test sends one back, the goal check one, the judge one');
+  assert.equal(builds.length, 4, 'the builder builds four rounds: the red test sends one back, the goal check one, the decision one');
   const roundOf = (at: number) => builds.filter((start) => start < at).length;
 
   // 1 and 2. Build and checks. The ticket's tests run ahead of everything
@@ -225,8 +225,8 @@ async function assertSevenSteps(seeded: Seeded, attended: boolean) {
   const tests = record.filter((e) => e.kind === 'job:end' && e.label === 'build-check-1');
   assert.deepEqual(tests.map((e) => e.outcome!.status), ['fail', 'pass', 'pass', 'pass']);
   const sendBacks = record.filter((e) => e.kind === 'loop:review' && e.accepted === true);
-  assert.equal(sendBacks.length, 3, 'three send-backs inside the node: the red test, the unmet requirement, the judge');
-  // A red check's outcome carries no revision; the goal's and the judge's do.
+  assert.equal(sendBacks.length, 3, 'three send-backs inside the node: the red test, the unmet requirement, the decision');
+  // A red check's outcome carries no revision; the goal's and the decision's do.
   // Only the red test draws on checkRounds — a review verdict spends a round.
   const checkBacks = sendBacks.filter((e) => e.outcome!.revision === undefined);
   assert.equal(checkBacks.length, 1, 'only the red test draws on checkRounds');
@@ -237,7 +237,7 @@ async function assertSevenSteps(seeded: Seeded, attended: boolean) {
   // What the builder was sent each time. The first build has the ticket
   // alone; each later one has what sent the work back.
   const toBuilder = prompts(seeded.dir, 'claude').filter((prompt) => prompt.includes('Make the change in src/triple.mjs'));
-  assert.equal(toBuilder.length, 4, 'four builds: the first, after the red test, after the goal check, after the judge');
+  assert.equal(toBuilder.length, 4, 'four builds: the first, after the red test, after the goal check, after the decision');
   assert.ok(!toBuilder[0]!.includes('Feedback to address'), 'the first build has nothing to address');
   assert.ok(toBuilder[1]!.includes('not ok 1 - triple returns three times its input') && toBuilder[1]!.includes('6 !== 9'), `the retry has the red test's output: ${toBuilder[1]}`);
 
@@ -268,15 +268,15 @@ async function assertSevenSteps(seeded: Seeded, attended: boolean) {
   assert.deepEqual(disputed!.finding.raisedBy, ['gemini']);
   assert.deepEqual(disputed!.finding.votes!.map((v) => `${v.reviewer} ${v.vote}`), ['codex disagree', 'grok agree']);
 
-  // 6. Judge. Asked once, after the synthesis, never about the goal check.
+  // 6. Decision. Asked once, after the synthesis, never about the goal check.
   // It calls the merged finding impactful and the comment minor: the
   // comment is collected for a person, not sent back.
-  const judges = record.flatMap((e, at) => (e.kind === 'refine:judge' ? [{ at, e }] : []));
-  assert.equal(judges.length, 1, 'the judge is asked about the review only');
-  assert.ok(judges[0]!.at > record.indexOf(syntheses[0]!), 'the judge reads the synthesised list');
+  const judges = record.flatMap((e, at) => (e.kind === 'refine:decision' ? [{ at, e }] : []));
+  assert.equal(judges.length, 1, 'the decision is asked about the review only');
+  assert.ok(judges[0]!.at > record.indexOf(syntheses[0]!), 'the decision reads the synthesised list');
   assert.deepEqual(judges[0]!.e.findings!.map((f) => [f.decision, f.reason]), [['act', act], ['hold', skip]]);
-  assert.ok(toBuilder[3]!.includes(message) && toBuilder[3]!.includes(act), `the builder gets the finding the judge called impactful: ${toBuilder[3]}`);
-  assert.ok(!toBuilder[3]!.includes(comment) && !toBuilder[3]!.includes(skip), `the builder never sees the finding the judge called minor: ${toBuilder[3]}`);
+  assert.ok(toBuilder[3]!.includes(message) && toBuilder[3]!.includes(act), `the builder gets the finding the decision called impactful: ${toBuilder[3]}`);
+  assert.ok(!toBuilder[3]!.includes(comment) && !toBuilder[3]!.includes(skip), `the builder never sees the finding the decision called minor: ${toBuilder[3]}`);
   // The minor finding lands on the build node's recorded pass, for a
   // person to read before the change lands.
   const buildEnds = record.filter((e) => e.kind === 'dag:node' && e.node === 'build' && e.outcome?.status === 'pass');
@@ -432,14 +432,14 @@ try {
   console.log(JSON.stringify({
     status: 'pass',
     // Four builds: the first, and one per accepted send-back. Only the red
-    // test draws on checkRounds; the unmet goal and the judge's acted
+    // test draws on checkRounds; the unmet goal and the decision's acted
     // finding are review verdicts, which spend the node's rounds.
     builds: attendedSteps.rounds.builds,
     checkBacks: attendedSteps.rounds.checkBacks,
     reviewBacks: attendedSteps.rounds.reviewBacks,
     goalChecks: ['unmet', 'met', 'met'],
     synthesis: ['kept', 'disputed'],
-    judge: ['act', 'hold'],
+    decision: ['act', 'hold'],
     approvedSha256: attendedSteps.landed.slice(0, 12),
     unattended: 'landed without asking',
     backlog: backlogRun.delivered.map((d) => `${d.ticket} ${d.status}`),

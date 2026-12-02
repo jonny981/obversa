@@ -9,7 +9,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const samples = sourceDir(here);
 const brief = await readFile(join(samples, 'briefs/backlog.md'), 'utf8');
 const raw = await readFile(join(samples, 'backlog/raw.md'), 'utf8');
-const judgeJson = await readFile(join(samples, 'judge.json'), 'utf8');
+const judgeJson = await readFile(join(samples, 'decision.json'), 'utf8');
 
 const story = (title: string, from: string, sentence: string, ...checks: string[]): string =>
   `## ${title}\n\nFrom: ${from}\n\n${sentence}\n\n${checks.map((check) => `- ${check}`).join('\n')}\n\n`;
@@ -21,15 +21,15 @@ const threeStories = [
 ].join('');
 const fourStories = `${threeStories}${story('Dark mode', 'Dark mode pls', 'A user switches the app to a dark theme that follows the system setting by default.', 'Every screen has a dark variant with readable contrast', 'The choice is remembered per user')}`;
 
-// The reviewer sends the first split back with one finding the judge calls
+// The reviewer sends the first split back with one finding the decision calls
 // impactful; the second split covers all four and the reviewer's remaining
-// note is taste, which the judge calls minor, so the split stands. The questions are
+// note is taste, which the decision calls minor, so the split stands. The questions are
 // written and accepted, and the run waits for the owner, who answers on
 // the run's page.
 await withExample({
   here,
   example: 'backlog-groom-then-rank',
-  files: { 'briefs/backlog.md': brief, 'backlog/raw.md': raw, 'judge.json': judgeJson },
+  files: { 'briefs/backlog.md': brief, 'backlog/raw.md': raw, 'decision.json': judgeJson },
   answer: { approved: true, note: 'Ship the PDF download first, then the export fix.' },
   seats: {
     claude: [
@@ -57,10 +57,10 @@ await withExample({
   assert.match(run.stdout, /tok/, 'the run prints its usage lines');
 
   const record = await recordEvents(run, 'records/backlog-groom-then-rank.jsonl');
-  const judged = record.filter((event) => event.kind === 'refine:judge');
+  const judged = record.filter((event) => event.kind === 'refine:decision');
   assert.deepEqual(judged.map((event) => event.reason), [
-    'the judge acts on 1 of 1 findings',
-    'the judge chose holds',
+    'the decision acts on 1 of 1 findings',
+    'the decision chose holds',
   ]);
   const rank = record.filter((event) => event.kind === 'dag:node' && event.node === 'rank' && event.phase === 'done');
   assert.deepEqual(rank.map((event) => (event.outcome as { status: string }).status), ['paused', 'pass'], 'the run pauses at the owner, then the answer passes the step');
@@ -73,7 +73,7 @@ await withExample({
     rawTickets: 4,
     stories: 4,
     reviewKickbacks: 1,
-    judge: ['continue', 'holds'],
+    decision: ['continue', 'holds'],
     answeredOnPage: 'rank',
     mode: run.mode,
   }, null, 2));

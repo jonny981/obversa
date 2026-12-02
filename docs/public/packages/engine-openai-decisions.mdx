@@ -11,7 +11,7 @@ call to `/v1/decisions`, and the answers come back as the structured result.
 It runs with workspace mode `none`; it never reads or edits files.
 
 It takes the questions of the [Jev API engine](/packages/engine-jev-api)'s
-prompt document (`noul`, `choice` and `score`), so the runtime's `judge` runs
+prompt document (`noul`, `choice` and `score`), so the runtime's `decision` runs
 on it unchanged. It loads none of your own setup, so it always runs clean and
 has no `clean` option.
 
@@ -36,11 +36,11 @@ Not in `@obversa/obversa`; install it on its own.
 - An OpenAI API key with access to the Decisions API, passed as the `apiKey`
   option. `openaiDecisions()` also reads it from `OPENAI_API_KEY`.
 
-## Use it as the judge
+## Use it as the decision
 
 `openaiDecisions()` makes a seat. It reads the key from `OPENAI_API_KEY` and
 defaults the model to `gpt-6-luna`. Pass the seat wherever a Jev seat goes,
-for example `judge(openaiDecisions())` in a stage's `refine`. The judge reads
+for example `decision(openaiDecisions())` in a stage's `refine`. The decision reads
 each answer the same way it reads Jev's.
 
 The seat wraps `OpenAIDecisionsEngine`. This example makes the engine with a

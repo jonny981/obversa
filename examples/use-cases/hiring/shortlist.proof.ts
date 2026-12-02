@@ -18,7 +18,7 @@ for (const name of (await readdir(join(samples, 'applications'))).sort()) {
 
 // Three applicants pass the gates; a-02 fails on years, a-03 on the skill,
 // a-05 on region. The first ranker drops one eligible applicant and ranks
-// one the gates excluded, so the judge scores it lower. The second covers
+// one the gates excluded, so the decision scores it lower. The second covers
 // all three with a reason each, and lands.
 const rankingWithAStray = [
   '1. a-04: three years on a developer-tools queue and reviews replies before they go out.',
@@ -56,7 +56,7 @@ await withExample({
 
   // Each ranker ran in its own worktree, so its seat call is logged there
   // and the worktree is gone by now; the ranking on the main branch is the
-  // evidence of which one the judge chose.
+  // evidence of which one the decision chose.
   const landed = await run.read('shortlist/ranking.md');
   assert.equal(landed, rankingComplete, 'the ranking that held against the brief is the one on the main branch');
   const excluded = await run.read('shortlist/excluded.json');

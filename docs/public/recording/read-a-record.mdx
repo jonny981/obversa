@@ -40,7 +40,7 @@ record without the command.
   nothing is hidden.
 
 The output below is the header and the first step of a run of the writer,
-reader and judge team over a docs page. The run was killed during the
+reader and decision team over a docs page. The run was killed during the
 writer's third round:
 
 ```text Output
@@ -59,7 +59,7 @@ Done. The page now reads as you would explain it to a colleague. Key changes:
 - claude-sonnet-4-5-20250929: 802,624 in, 7,903 out
 - Read ×3, Edit ×3, bash ×1
 
-Kickback from route, 1 of 6: round 1: the judge says another round is worth it (0.63); 6 block, 4 should, 0 nit
+Kickback from route, 1 of 6: round 1: the decision says another round is worth it (0.63); 6 block, 4 should, 0 nit
 
 ### Run 2: pass, 1m 22s, started 16:13:25
 
@@ -68,7 +68,7 @@ Fixed all 10 findings. The page now uses words a person would say: reject instea
 - claude-sonnet-4-5-20250929: 791,430 in, 2,876 out
 - Read ×1, Edit ×6
 
-Kickback from route, 2 of 6: round 2: the judge says another round is worth it (0.63); 3 block, 7 should, 0 nit
+Kickback from route, 2 of 6: round 2: the decision says another round is worth it (0.63); 3 block, 7 should, 0 nit
 
 ### Run 3: no end recorded, started 16:16:10
 
@@ -78,7 +78,7 @@ Kickback from route, 2 of 6: round 2: the judge says another round is worth it (
 The header says no end was recorded, and the third run of `write` has a
 start and no end: that is where the run was killed. The two lines that
 begin `Kickback` are the route returning the draft to the writer, with the
-judge's reason and the count against the writer's limit of six.
+decision's reason and the count against the writer's limit of six.
 
 ## Next steps
 

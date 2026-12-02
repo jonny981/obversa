@@ -19,14 +19,14 @@ import {
   formatEvent,
   goalCheck,
   isolated,
-  judge,
+  decision,
   review,
   run,
   type BriefSource,
   type Job,
   type TeamSeat,
 } from '@obversa/runtime';
-import { recordedJudge } from '@obversa/runtime/testing';
+import { recordedDecision } from '@obversa/runtime/testing';
 
 /**
  * A ticket, delivered the way a team delivers a change. One seat builds it:
@@ -35,8 +35,8 @@ import { recordedJudge } from '@obversa/runtime/testing';
  * builder with its output. A seat from another model family checks that
  * every requirement in the ticket was met. Three reviewers from three model
  * families review the change at the same time, and their reviews become one
- * list. A judge scores each finding cosmetic to blocking. The builder gets only the ones it acts on; a held-back one
- * stays with the judge, collected for a person to read before the change
+ * list. A decision scores each finding cosmetic to blocking. The builder gets only the ones it acts on; a held-back one
+ * stays with the decision, collected for a person to read before the change
  * lands. Attended, a person approves the exact bytes before the change
  * lands; with `--unattended`, it lands without asking. Each
  * ticket runs in its own worktree, and the change lands on the current
@@ -58,9 +58,9 @@ const reviewers = {
 } satisfies Record<string, TeamSeat>;
 
 // Offline, recorded answers stand in for Jev so the example runs with no
-// key: judge.json holds one answer object per round, and the last one
+// key: decision.json holds one answer object per round, and the last one
 // repeats. `JEV=live` asks Jev instead.
-const judgeSeat = process.env.JEV === 'live' ? jev() : recordedJudge('judge.json');
+const decisionSeat = process.env.JEV === 'live' ? jev() : recordedDecision('decision.json');
 
 // Attended, a person approves the change before it lands. `--unattended`
 // leaves the approval out.
@@ -143,7 +143,7 @@ export function featureTeam(ticket: BriefSource): Job {
             ],
             // The merge asks for no tools, a call Codex refuses; Grok takes it.
             synthesise: reviewers.grok,
-            judge: judge(judgeSeat),
+            decision: decision(decisionSeat),
           }),
         },
         ...(attended ? { approve: { needs: 'build', job: approve(start!) } } : {}),

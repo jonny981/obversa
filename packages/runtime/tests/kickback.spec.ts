@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { describe, it, expect } from 'vitest';
 
-import { agentJob, judge, review, run, dag, fnJob, jobMeta, kickback, renderPlan, reviewPanel, revisionRequest } from '../src/api.ts';
+import { agentJob, decision, review, run, dag, fnJob, jobMeta, kickback, renderPlan, reviewPanel, revisionRequest } from '../src/api.ts';
 import type { DagNode, LoopEvent, Outcome, RunOptions, TeamSeat } from '../src/api.ts';
 import { readResumeRecord } from '../src/runtime/persist.ts';
 import { formatEvent } from '../src/runtime/supervisor.ts';
@@ -13,7 +13,7 @@ import { MockEngine } from '../src/testing.ts';
 function judgeSeat(responder: () => string): TeamSeat {
   return {
     engine: new MockEngine(responder),
-    identity: { adapter: 'mock', provider: 'mock', modelFamily: 'judge', model: 'judge', tools: [] },
+    identity: { adapter: 'mock', provider: 'mock', modelFamily: 'decision', model: 'decision', tools: [] },
   };
 }
 
@@ -32,7 +32,7 @@ const roundAnswers = (choice: string): Record<string, unknown> => ({
   stop_reason: { choice, confidence: 0.95 },
 });
 
-/** A judge that scores each finding marked REAL impactful and the rest cosmetic, each with a reason. */
+/** A decision that scores each finding marked REAL impactful and the rest cosmetic, each with a reason. */
 const decideBlocks = (request: { prompt: string }): string => {
   const { questions } = JSON.parse(request.prompt) as { questions: Record<string, { type: string; instructions: string }> };
   return JSON.stringify({
@@ -543,11 +543,11 @@ describe('a decision node', () => {
   });
 });
 
-describe("a judge in a dag node's refine review", () => {
-  it('sends the work back while the judge says continue, then ships the work on holds: the requesting node becomes a pass and its own dependents run', async () => {
+describe("a decision in a dag node's refine review", () => {
+  it('sends the work back while the decision says continue, then ships the work on holds: the requesting node becomes a pass and its own dependents run', async () => {
     // F141: a stop means the same thing at both levels. holds and
     // over_polishing say the work is good enough as it stands, so review's
-    // own failing outcome is replaced with a pass carrying the judge's
+    // own failing outcome is replaced with a pass carrying the decision's
     // reason, and close (which needs review) gets to run.
     let judgeCalls = 0;
     let round = 0;
@@ -556,7 +556,7 @@ describe("a judge in a dag node's refine review", () => {
     const { outcome } = await run(dag({
       name: 'judged-kickback',
       nodes: {
-        implement: { refine: review({ judge: judge(judgeSeat(() => {
+        implement: { refine: review({ decision: decision(judgeSeat(() => {
           judgeCalls += 1;
           return JSON.stringify(roundAnswers(judgeCalls < 2 ? 'continue' : 'holds'));
         }), { cap: 5, perFinding: false }) }), job: fnJob('implement', async () => { round += 1; return { status: 'pass', summary: `round ${round}` }; }) },
@@ -574,17 +574,17 @@ describe("a judge in a dag node's refine review", () => {
     }), { ...mockOpts, onEvent: (event) => events.push(event) });
 
     expect(outcome.status).toBe('pass');
-    // One accepted kickback (the judge said continue), one shipped (the
-    // judge said holds), implement never gets a third run.
+    // One accepted kickback (the decision said continue), one shipped (the
+    // decision said holds), implement never gets a third run.
     expect(round).toBe(2);
     expect(judgeCalls).toBe(2);
     expect(closeRuns).toEqual([2]);
-    expect(outcome.data).toMatchObject({ review: { status: 'pass', summary: 'the judge chose holds' } });
+    expect(outcome.data).toMatchObject({ review: { status: 'pass', summary: 'the decision chose holds' } });
     const kickbacks = kbEvents(events);
     expect(kickbacks).toHaveLength(2);
-    expect(kickbacks[0]).toMatchObject({ accepted: true, reason: expect.stringContaining('the judge chose continue') });
-    expect(kickbacks[1]).toMatchObject({ accepted: false, note: 'the judge chose holds' });
-    const judgeEvents = events.filter((e): e is Extract<LoopEvent, { kind: 'refine:judge' }> => e.kind === 'refine:judge');
+    expect(kickbacks[0]).toMatchObject({ accepted: true, reason: expect.stringContaining('the decision chose continue') });
+    expect(kickbacks[1]).toMatchObject({ accepted: false, note: 'the decision chose holds' });
+    const judgeEvents = events.filter((e): e is Extract<LoopEvent, { kind: 'refine:decision' }> => e.kind === 'refine:decision');
     expect(judgeEvents).toHaveLength(2);
   });
 
@@ -596,7 +596,7 @@ describe("a judge in a dag node's refine review", () => {
     const { outcome } = await run(dag({
       name: 'judged-kickback-not-converging',
       nodes: {
-        implement: { refine: review({ judge: judge(judgeSeat(() => {
+        implement: { refine: review({ decision: decision(judgeSeat(() => {
           judgeCalls += 1;
           return JSON.stringify(roundAnswers(judgeCalls < 2 ? 'continue' : 'not_converging'));
         }), { cap: 5, perFinding: false }) }), job: fnJob('implement', async () => { round += 1; return { status: 'pass', summary: `round ${round}` }; }) },
@@ -619,10 +619,10 @@ describe("a judge in a dag node's refine review", () => {
     expect(closeRuns).toEqual([]);
     const kickbacks = kbEvents(events);
     expect(kickbacks).toHaveLength(2);
-    expect(kickbacks[1]).toMatchObject({ accepted: false, note: 'the judge chose not_converging' });
+    expect(kickbacks[1]).toMatchObject({ accepted: false, note: 'the decision chose not_converging' });
   });
 
-  it('asks the judge about a block finding, and a block it acts on goes back with its reason', async () => {
+  it('asks the decision about a block finding, and a block it acts on goes back with its reason', async () => {
     let judgeCalls = 0;
     let round = 0;
     const seen: Outcome[] = [];
@@ -630,7 +630,7 @@ describe("a judge in a dag node's refine review", () => {
     const { outcome } = await run(dag({
       name: 'judged-kickback-block',
       nodes: {
-        implement: { refine: review({ judge: judge({ engine: new MockEngine((request) => { judgeCalls += 1; return decideBlocks(request); }), identity: { adapter: 'mock', provider: 'mock', modelFamily: 'judge', model: 'judge', tools: [] } }, { cap: 2 }) }), job: fnJob('implement', async (ctx) => {
+        implement: { refine: review({ decision: decision({ engine: new MockEngine((request) => { judgeCalls += 1; return decideBlocks(request); }), identity: { adapter: 'mock', provider: 'mock', modelFamily: 'decision', model: 'decision', tools: [] } }, { cap: 2 }) }), job: fnJob('implement', async (ctx) => {
           round += 1;
           if (ctx.lastReview) seen.push(ctx.lastReview);
           return { status: 'pass', summary: `round ${round}` };
@@ -648,19 +648,19 @@ describe("a judge in a dag node's refine review", () => {
     expect(round).toBe(2);
     // One consultation, two calls: the finding scores, then the round questions.
     expect(judgeCalls).toBe(2);
-    expect(seen[0]!.revision!.findings).toEqual([{ id: 'finding-1', evidence: 'REAL: the build fails', severity: 'block', judgeReason: 'it breaks the build' }]);
+    expect(seen[0]!.revision!.findings).toEqual([{ id: 'finding-1', evidence: 'REAL: the build fails', severity: 'block', decisionReason: 'it breaks the build' }]);
     expect(kbEvents(events).map((e) => e.accepted)).toEqual([true]);
-    const judgeEvents = events.filter((e): e is Extract<LoopEvent, { kind: 'refine:judge' }> => e.kind === 'refine:judge');
+    const judgeEvents = events.filter((e): e is Extract<LoopEvent, { kind: 'refine:decision' }> => e.kind === 'refine:decision');
     expect(judgeEvents.map((e) => e.rule)).toEqual(['findings: 1 act, 0 held']);
   });
 
-  it('the cap stops it even when the judge always says continue: the review after the last kickback is judged and fails', async () => {
+  it('the cap stops it even when the decision always says continue: the review after the last kickback is judged and fails', async () => {
     let judgeCalls = 0;
     let round = 0;
     const { outcome } = await run(dag({
       name: 'judged-kickback-cap',
       nodes: {
-        implement: { refine: review({ judge: judge(judgeSeat(() => { judgeCalls += 1; return JSON.stringify(roundAnswers('continue')); }), { cap: 2, perFinding: false }) }), job: fnJob('implement', async () => { round += 1; return { status: 'pass', summary: `round ${round}` }; }) },
+        implement: { refine: review({ decision: decision(judgeSeat(() => { judgeCalls += 1; return JSON.stringify(roundAnswers('continue')); }), { cap: 2, perFinding: false }) }), job: fnJob('implement', async () => { round += 1; return { status: 'pass', summary: `round ${round}` }; }) },
         review: {
           needs: ['implement'], sendsBackTo: ['implement'],
           job: fnJob('review', () => revisionRequest({ target: 'implement', reason: 'still not there', findings: [{ evidence: 'x', severity: 'should-fix' }] })),
@@ -674,7 +674,7 @@ describe("a judge in a dag node's refine review", () => {
     expect(round).toBe(3);
   });
 
-  it('sends the target only the findings the judge calls impactful, and ships when it calls them all minor', async () => {
+  it('sends the target only the findings the decision calls impactful, and ships when it calls them all minor', async () => {
     // The finding marked REAL is impactful, the rest minor; the second round has only taste notes left.
     const decide = (request: { prompt: string }) => {
       const { questions } = JSON.parse(request.prompt) as { questions: Record<string, { type: string; instructions: string }> };
@@ -693,7 +693,7 @@ describe("a judge in a dag node's refine review", () => {
     const { outcome } = await run(dag({
       name: 'judged-per-finding',
       nodes: {
-        implement: { refine: review({ judge: judge({ engine: new MockEngine(decide), identity: { adapter: 'mock', provider: 'mock', modelFamily: 'judge', model: 'judge', tools: [] } }, { cap: 3 }) }), job: fnJob('implement', async (ctx) => {
+        implement: { refine: review({ decision: decision({ engine: new MockEngine(decide), identity: { adapter: 'mock', provider: 'mock', modelFamily: 'decision', model: 'decision', tools: [] } }, { cap: 3 }) }), job: fnJob('implement', async (ctx) => {
           round += 1;
           if (ctx.lastReview) seen.push(ctx.lastReview);
           return { status: 'pass', summary: `round ${round}` };
@@ -715,26 +715,26 @@ describe("a judge in a dag node's refine review", () => {
     expect(outcome.status).toBe('pass');
     expect(round).toBe(2);
     expect(seen).toHaveLength(1);
-    // Round 1 sends back only the finding the judge acts on: the
+    // Round 1 sends back only the finding the decision acts on: the
     // taste note it holds stays held back, a `hold` in the record.
     expect(seen[0]!.revision!.findings).toEqual([
-      { evidence: 'REAL: the build fails', severity: 'should-fix', judgeReason: 'it breaks the build', id: 'finding-1' },
+      { evidence: 'REAL: the build fails', severity: 'should-fix', decisionReason: 'it breaks the build', id: 'finding-1' },
     ]);
-    const judgeEvents = events.filter((e): e is Extract<LoopEvent, { kind: 'refine:judge' }> => e.kind === 'refine:judge');
+    const judgeEvents = events.filter((e): e is Extract<LoopEvent, { kind: 'refine:decision' }> => e.kind === 'refine:decision');
     expect(judgeEvents.map((e) => e.rule)).toEqual(['findings: 1 act, 1 held', 'findings: 0 act, 1 held']);
     expect(judgeEvents[1]!.findings).toEqual([
       { id: 'finding-1', decision: 'hold', level: 'cosmetic', confidence: 0.95, reason: expect.any(String) },
     ]);
-    expect(outcome.data).toMatchObject({ review: { status: 'pass', summary: 'the judge held every finding back' } });
+    expect(outcome.data).toMatchObject({ review: { status: 'pass', summary: 'the decision held every finding back' } });
     // The pass the target earns after the send-backs carries the collected
-    // list too: the taste note the judge called minor in round 2.
+    // list too: the taste note the decision called minor in round 2.
     expect(outcome.data).toMatchObject({
       implement: { status: 'pass', minorFindings: [{ evidence: 'taste: rename a variable', severity: 'nice-to-have' }] },
     });
   });
   it('adds a send-back\'s collected findings to the list a standing pass already carries', async () => {
     // implement's own reviews collect a minor finding in round 2; the
-    // downstream check then sends back a round the judge calls all minor.
+    // downstream check then sends back a round the decision calls all minor.
     // The target's pass keeps both lists' entries.
     let reviews = 0;
     const reviewerSeat: TeamSeat = {
@@ -748,7 +748,7 @@ describe("a judge in a dag node's refine review", () => {
       name: 'merge-minors',
       nodes: {
         implement: {
-          refine: review({ reviewers: [reviewerSeat], judge: judge({ engine: new MockEngine(decideBlocks), identity: { adapter: 'mock', provider: 'mock', modelFamily: 'judge', model: 'judge', tools: [] } }) }),
+          refine: review({ reviewers: [reviewerSeat], decision: decision({ engine: new MockEngine(decideBlocks), identity: { adapter: 'mock', provider: 'mock', modelFamily: 'decision', model: 'decision', tools: [] } }) }),
           job: fnJob('implement', async () => ({ status: 'pass' })),
         },
         check: {
@@ -774,8 +774,8 @@ describe("a judge in a dag node's refine review", () => {
       ] },
     });
   });
-  it('tells the review node\'s reviewers what the judge held back, on the context and in an agent\'s prompt', async () => {
-    // The finding marked REAL is acted on; the taste note the judge holds
+  it('tells the review node\'s reviewers what the decision held back, on the context and in an agent\'s prompt', async () => {
+    // The finding marked REAL is acted on; the taste note the decision holds
     // back in round 1 stays held back.
     const decide = (request: { prompt: string }) => {
       const { questions } = JSON.parse(request.prompt) as { questions: Record<string, { type: string; instructions: string }> };
@@ -798,7 +798,7 @@ describe("a judge in a dag node's refine review", () => {
     const { outcome } = await run(dag({
       name: 'judged-review-panel',
       nodes: {
-        implement: { refine: review({ judge: judge({ engine: new MockEngine(decide), identity: { adapter: 'mock', provider: 'mock', modelFamily: 'judge', model: 'judge', tools: [] } }, { cap: 3 }) }), job: fnJob('implement', async () => {
+        implement: { refine: review({ decision: decision({ engine: new MockEngine(decide), identity: { adapter: 'mock', provider: 'mock', modelFamily: 'decision', model: 'decision', tools: [] } }, { cap: 3 }) }), job: fnJob('implement', async () => {
           round += 1;
           return { status: 'pass', summary: `round ${round}` };
         }) },
@@ -836,12 +836,12 @@ describe("a judge in a dag node's refine review", () => {
     expect(reviewerPrompts[0]).not.toContain('taste: rename a variable');
     expect(reviewerPrompts[1]).toContain('Do not raise them again');
     expect(reviewerPrompts[1]).toContain('- taste: rename a variable (skipped: a matter of taste)');
-    // Its own open findings come back to it, without the one the judge held back.
+    // Its own open findings come back to it, without the one the decision held back.
     expect(reviewerPrompts[1]).toContain('=== your findings from round 1 ===\n- [should-fix] REAL: the build fails\n\n');
   });
 });
 
-describe("a judge in a dag node's refine review, with no cap or at its cap", () => {
+describe("a decision in a dag node's refine review, with no cap or at its cap", () => {
   const shouldFix = [{ evidence: 'say who the page is for', severity: 'should-fix' as const }];
   const judgedDag = (name: string, choices: readonly string[], cap: number | undefined, findings: (round: number) => { evidence: string; severity: 'block' | 'should-fix' }[] = () => shouldFix) => {
     const calls: string[] = [];
@@ -849,7 +849,7 @@ describe("a judge in a dag node's refine review, with no cap or at its cap", () 
     const job = dag({
       name,
               nodes: {
-        implement: { refine: review({ judge: judge(judgeSeat(() => {
+        implement: { refine: review({ decision: decision(judgeSeat(() => {
           const choice = choices[Math.min(calls.length, choices.length - 1)]!;
           calls.push(choice);
           return JSON.stringify(roundAnswers(choice));
@@ -863,7 +863,7 @@ describe("a judge in a dag node's refine review, with no cap or at its cap", () 
     return { job, calls, rounds: () => round };
   };
 
-  it('with no cap, runs until the judge stops it: continue twice, then holds, is three builds and a pass', async () => {
+  it('with no cap, runs until the decision stops it: continue twice, then holds, is three builds and a pass', async () => {
     const events: LoopEvent[] = [];
     const { job, calls, rounds } = judgedDag('no-cap-holds', ['continue', 'continue', 'holds'], undefined);
     const { outcome } = await run(job, { ...mockOpts, onEvent: (event) => events.push(event) });
@@ -874,7 +874,7 @@ describe("a judge in a dag node's refine review, with no cap or at its cap", () 
     expect(kbEvents(events)[0]!.limit).toBeUndefined();
   });
 
-  it('with no cap, fails when the judge says not_converging', async () => {
+  it('with no cap, fails when the decision says not_converging', async () => {
     const { job, calls, rounds } = judgedDag('no-cap-not-converging', ['continue', 'not_converging'], undefined);
     const { outcome } = await run(job, mockOpts);
     expect(outcome.status).toBe('fail');
@@ -882,7 +882,7 @@ describe("a judge in a dag node's refine review, with no cap or at its cap", () 
     expect(calls).toHaveLength(2);
   });
 
-  it('with no cap, stops a review that blocks every round on a new rare case when the judge calls them minor', async () => {
+  it('with no cap, stops a review that blocks every round on a new rare case when the decision calls them minor', async () => {
     const rare = ['a field limited to a list of values', 'a schema nested in allOf', 'a schema nested in anyOf', 'anyOf inside allOf', 'a schema nested in oneOf'];
     let round = 0;
     let judgeCalls = 0;
@@ -891,7 +891,7 @@ describe("a judge in a dag node's refine review, with no cap or at its cap", () 
     const { outcome } = await run(dag({
       name: 'no-cap-block',
       nodes: {
-        implement: { refine: review({ judge: judge({ engine: new MockEngine((request) => { judgeCalls += 1; return decideBlocks(request); }), identity: { adapter: 'mock', provider: 'mock', modelFamily: 'judge', model: 'judge', tools: [] } }) }), job: fnJob('implement', async () => { round += 1; return { status: 'pass' }; }) },
+        implement: { refine: review({ decision: decision({ engine: new MockEngine((request) => { judgeCalls += 1; return decideBlocks(request); }), identity: { adapter: 'mock', provider: 'mock', modelFamily: 'decision', model: 'decision', tools: [] } }) }), job: fnJob('implement', async () => { round += 1; return { status: 'pass' }; }) },
         review: {
           needs: ['implement'], sendsBackTo: ['implement'],
           job: fnJob('review', async (ctx) => {
@@ -908,7 +908,7 @@ describe("a judge in a dag node's refine review, with no cap or at its cap", () 
     }), { ...mockOpts, onEvent: (event) => events.push(event) });
     expect(outcome.status).toBe('pass');
     expect(outcome.data).toMatchObject({
-      review: { status: 'pass', summary: 'the judge held every finding back', minorFindings: [
+      review: { status: 'pass', summary: 'the decision held every finding back', minorFindings: [
         { evidence: 'rare: a field limited to a list of values', round: 1 },
         { evidence: 'rare: a schema nested in allOf', round: 2 },
       ] },
@@ -924,12 +924,12 @@ describe("a judge in a dag node's refine review, with no cap or at its cap", () 
       undefined,
       [{ round: 1, finding: { evidence: 'rare: a field limited to a list of values', severity: 'block' }, reason: 'outside how the work is really used', level: 'cosmetic', confidence: 0.95 }],
     ]);
-    const judgeEvents = events.filter((e): e is Extract<LoopEvent, { kind: 'refine:judge' }> => e.kind === 'refine:judge');
+    const judgeEvents = events.filter((e): e is Extract<LoopEvent, { kind: 'refine:decision' }> => e.kind === 'refine:decision');
     expect(judgeEvents.map((e) => e.rule)).toEqual(['findings: 1 act, 1 held', 'findings: 0 act, 1 held']);
     expect(judgeEvents[1]).toMatchObject({ route: 'stop', status: 'pass', findings: [{ id: 'finding-1', decision: 'hold', reason: 'outside how the work is really used' }] });
   });
 
-  it('with a plain number, sends a block finding back without a judge', async () => {
+  it('with a plain number, sends a block finding back without a decision', async () => {
     let round = 0;
     const events: LoopEvent[] = [];
     const { outcome } = await run(dag({
@@ -947,10 +947,10 @@ describe("a judge in a dag node's refine review, with no cap or at its cap", () 
     expect(outcome.status).toBe('pass');
     expect(round).toBe(2);
     expect(kbEvents(events).map((e) => e.accepted)).toEqual([true]);
-    expect(events.some((e) => e.kind === 'refine:judge')).toBe(false);
+    expect(events.some((e) => e.kind === 'refine:decision')).toBe(false);
   });
 
-  it('at a cap of 1, asks the judge about the last review, and holds makes the node pass with the open findings recorded', async () => {
+  it('at a cap of 1, asks the decision about the last review, and holds makes the node pass with the open findings recorded', async () => {
     const events: LoopEvent[] = [];
     const prompts: string[] = [];
     let round = 0;
@@ -958,13 +958,13 @@ describe("a judge in a dag node's refine review, with no cap or at its cap", () 
     const { outcome } = await run(dag({
       name: 'cap-holds',
       nodes: {
-        implement: { refine: review({ judge: judge({
+        implement: { refine: review({ decision: decision({
           engine: new MockEngine((request) => {
             prompts.push(request.prompt);
             judgeCalls += 1;
             return JSON.stringify(roundAnswers(judgeCalls < 2 ? 'continue' : 'holds'));
           }),
-          identity: { adapter: 'mock', provider: 'mock', modelFamily: 'judge', model: 'judge', tools: [] },
+          identity: { adapter: 'mock', provider: 'mock', modelFamily: 'decision', model: 'decision', tools: [] },
         }, { cap: 1, questions: { stop_reason: { type: 'choice', instructions: 'Stop?', criteria: { holds: 'It holds.', continue: 'Go again.' } } } }) }), job: fnJob('implement', async () => { round += 1; return { status: 'pass' }; }) },
         review: { needs: ['implement'], sendsBackTo: ['implement'], job: fnJob('review', () => revisionRequest({ target: 'implement', reason: 'needs a pass', findings: shouldFix })) },
       },
@@ -972,17 +972,17 @@ describe("a judge in a dag node's refine review, with no cap or at its cap", () 
     expect(outcome.status).toBe('pass');
     expect(round).toBe(2);
     expect(judgeCalls).toBe(2);
-    expect(outcome.data).toMatchObject({ review: { status: 'pass', summary: 'the judge chose holds', openFindings: shouldFix } });
+    expect(outcome.data).toMatchObject({ review: { status: 'pass', summary: 'the decision chose holds', openFindings: shouldFix } });
     const first = JSON.parse(prompts[0]!).state.when as Record<string, unknown>;
     const last = JSON.parse(prompts[1]!).state.when as Record<string, unknown>;
     expect(first.lastRound).toBeUndefined();
     expect(last).toMatchObject({ cap: 1, lastRound: true });
     expect(last.limit).toBe('This is the last round the cap of 1 allows (1 refinement after the first build): on a product decision, a change the person asks for buys exactly one more round; every other answer decides how this ends.');
-    const judgeEvents = events.filter((e): e is Extract<LoopEvent, { kind: 'refine:judge' }> => e.kind === 'refine:judge');
+    const judgeEvents = events.filter((e): e is Extract<LoopEvent, { kind: 'refine:decision' }> => e.kind === 'refine:decision');
     expect(judgeEvents[1]).toMatchObject({ route: 'stop', status: 'pass', openFindings: shouldFix });
   });
 
-  it('keeps the open findings the judge let stand in a compact record and in what resume reads back', async () => {
+  it('keeps the open findings the decision let stand in a compact record and in what resume reads back', async () => {
     const cwd = mkdtempSync(join(tmpdir(), 'obversa-kickback-record-'));
     try {
       const { job } = judgedDag('cap-holds-record', ['continue', 'holds'], 1);
@@ -993,7 +993,7 @@ describe("a judge in a dag node's refine review, with no cap or at its cap", () 
         .filter((event): event is Extract<LoopEvent, { kind: 'dag:node' }> => event.kind === 'dag:node' && event.node === 'review' && event.outcome !== undefined)
         .at(-1);
       expect(reviewEnd?.outcome).toMatchObject({ status: 'pass', openFindings: shouldFix });
-      // The review the judge let stand is the review's second run.
+      // The review the decision let stand is the review's second run.
       const resumed = readResumeRecord(recordPath!).outcomes.stages.get('cap-holds-record/review#2');
       expect(resumed).toMatchObject({ kind: 'completed', outcome: { status: 'pass', openFindings: shouldFix } });
     } finally {
@@ -1001,7 +1001,7 @@ describe("a judge in a dag node's refine review, with no cap or at its cap", () 
     }
   });
 
-  it('at a cap of 1, fails with the cap named when the judge says continue after the last review', async () => {
+  it('at a cap of 1, fails with the cap named when the decision says continue after the last review', async () => {
     const events: LoopEvent[] = [];
     const { job, calls, rounds } = judgedDag('cap-continue', ['continue'], 1);
     const { outcome } = await run(job, { ...mockOpts, onEvent: (event) => events.push(event) });
@@ -1019,7 +1019,7 @@ describe("a judge in a dag node's refine review, with no cap or at its cap", () 
     expect(review.revision?.findings).toEqual(shouldFix);
   });
 
-  it('at a cap of 1, asks the judge about a block in the last round, and calling it minor lets the work stand with it recorded as open', async () => {
+  it('at a cap of 1, asks the decision about a block in the last round, and calling it minor lets the work stand with it recorded as open', async () => {
     const block = { evidence: 'rare: a schema nested in anyOf', severity: 'block' as const };
     let round = 0;
     let judgeCalls = 0;
@@ -1027,7 +1027,7 @@ describe("a judge in a dag node's refine review, with no cap or at its cap", () 
     const { outcome } = await run(dag({
       name: 'cap-block',
       nodes: {
-        implement: { refine: review({ judge: judge({ engine: new MockEngine((request) => { judgeCalls += 1; return decideBlocks(request); }), identity: { adapter: 'mock', provider: 'mock', modelFamily: 'judge', model: 'judge', tools: [] } }, { cap: 1 }) }), job: fnJob('implement', async () => { round += 1; return { status: 'pass' }; }) },
+        implement: { refine: review({ decision: decision({ engine: new MockEngine((request) => { judgeCalls += 1; return decideBlocks(request); }), identity: { adapter: 'mock', provider: 'mock', modelFamily: 'decision', model: 'decision', tools: [] } }, { cap: 1 }) }), job: fnJob('implement', async () => { round += 1; return { status: 'pass' }; }) },
         review: {
           needs: ['implement'], sendsBackTo: ['implement'],
           job: fnJob('review', () => revisionRequest({ target: 'implement', reason: 'needs a pass', findings: round < 2 ? [{ evidence: 'REAL: the build fails', severity: 'block' }] : [block] })),
@@ -1038,11 +1038,11 @@ describe("a judge in a dag node's refine review, with no cap or at its cap", () 
     expect(round).toBe(2);
     expect(judgeCalls).toBe(4);
     expect(outcome.data).toMatchObject({
-      review: { status: 'pass', summary: 'the judge held every finding back', openFindings: [block], minorFindings: [block] },
+      review: { status: 'pass', summary: 'the decision held every finding back', openFindings: [block], minorFindings: [block] },
       implement: { status: 'pass', minorFindings: [block] },
     });
     expect(kbEvents(events).map((e) => e.accepted)).toEqual([true, false]);
-    const judgeEvents = events.filter((e): e is Extract<LoopEvent, { kind: 'refine:judge' }> => e.kind === 'refine:judge');
+    const judgeEvents = events.filter((e): e is Extract<LoopEvent, { kind: 'refine:decision' }> => e.kind === 'refine:decision');
     expect(judgeEvents[1]).toMatchObject({ route: 'stop', status: 'pass', openFindings: [block], minorFindings: [block] });
   });
 });

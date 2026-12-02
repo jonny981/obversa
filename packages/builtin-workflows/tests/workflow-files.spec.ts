@@ -86,8 +86,8 @@ it('locates duplicate keys, invalid criteria and malformed entries in the origin
 
 const score = { type: 'score', instructions: 'Read {{finding}}.', criteria: ['Style.', 'Rare.', 'Normal use.', 'Blocking.'], bar: { hold: 0.09, measuredOn: 'unmeasured' } };
 it('can still read a score question from an older workflow', () => {
-  const url = file('judge.json', JSON.stringify({ quality: score }));
-  expect(loadQuestion(url, 'judge.json').checks.quality).toEqual(score);
+  const url = file('decision.json', JSON.stringify({ quality: score }));
+  expect(loadQuestion(url, 'decision.json').checks.quality).toEqual(score);
 });
 
 it('declares the builder and all three reviewers in the shipped workflow', () => {
@@ -116,7 +116,7 @@ it('declares the builder and all three reviewers in the shipped workflow', () =>
 
 it('reports invalid score wording, thresholds and measured evidence with file and line', () => {
   const source = JSON.stringify({ quality: score }, null, 2);
-  const url = file('judge.json', '');
+  const url = file('decision.json', '');
   const cases = [
     ['{{finding}}', 'the finding', 'must identify {{finding}}'],
     ['"hold": 0.09', '"hold": 1.2', 'hold must be a probability'],
@@ -124,9 +124,9 @@ it('reports invalid score wording, thresholds and measured evidence with file an
   ];
   for (const [from, to, message] of cases as [string, string, string][]) {
     const line = source.slice(0, source.indexOf(from)).split('\n').length;
-    writeFileSync(new URL('judge.json', url), source.replace(from, to));
-    expect(() => loadQuestion(url, './judge.json')).toThrow('judge.json:' + line);
-    expect(() => loadQuestion(url, './judge.json')).toThrow(message);
+    writeFileSync(new URL('decision.json', url), source.replace(from, to));
+    expect(() => loadQuestion(url, './decision.json')).toThrow('decision.json:' + line);
+    expect(() => loadQuestion(url, './decision.json')).toThrow(message);
   }
 });
 
@@ -144,5 +144,14 @@ it('references every copied prompt and question in the workflow declaration', as
     return existsSync(dir) ? readdirSync(dir, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile())
       .map(entry => './' + relative(fileURLToPath(root), join(entry.parentPath, entry.name))) : [];
   });
+  const modules = {
+    './questions/ready.ts': (await import('../assets/ticket/questions/ready.js')).default,
+    './questions/review.ts': (await import('../assets/ticket/questions/review.js')).default,
+    './questions/progress.ts': (await import('../assets/ticket/questions/progress.js')).default,
+  };
+  for (const [path, questions] of Object.entries(modules)) {
+    expect(Object.values(workflow.body.nodes).some(node => 'questions' in node && node.questions === questions)).toBe(true);
+    files.add(path);
+  }
   expect(copied.sort()).toEqual([...files].sort());
 });

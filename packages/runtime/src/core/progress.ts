@@ -13,7 +13,7 @@
  *   - a caller-supplied `signal` value is new — the escape hatch for loop jobs whose
  *     progress lives outside the worktree (a queue length, a passing-test count);
  *   - the gate confidence beats its previous best by `minConfidenceDelta` — a
- *     high-water mark, so judge jitter around a flat score is not progress but
+ *     high-water mark, so decision jitter around a flat score is not progress but
  *     slow, steady improvement accumulates until it clears the bar;
  *   - (opt-in, `gate: true`) the failing until-gate's diagnostic OUTPUT is new
  *     — the same failure signature repeating is stall evidence, for
@@ -25,7 +25,7 @@
  * iteration. An iteration with NO evidence channel at all (no git workspace, no
  * confidence, no signal) is indeterminate — it neither extends nor resets the
  * stall run, and the detector reports itself inert so the loop can warn once.
- * Gate/review reasons are deliberately NOT compared: judge prose varies between
+ * Gate/review reasons are deliberately NOT compared: decision prose varies between
  * identical verdicts, so it is quoted in the report but never used as evidence.
  */
 

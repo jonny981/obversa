@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Tune the judge's confidence cut-offs against labelled findings.
+ * Tune the decision's confidence cut-offs against labelled findings.
  *
  * Usage:
  *   node tools/calibrate-judge.mjs <labelled.jsonl> [--dry-run]
@@ -57,10 +57,10 @@ if (file === undefined) usage('no labelled JSONL file given');
 if (!Number.isSafeInteger(flags.batchChars) || flags.batchChars < 1_000) usage('--batch-chars must be a whole number of characters, 1000 or more');
 
 // The questions and the bars come from the built runtime, so the tool asks
-// exactly what the judge asks. Run `pnpm build` first.
-let findingQuestions, FINDING_LEVELS, JUDGE_CONFIDENCE;
+// exactly what the decision asks. Run `pnpm build` first.
+let findingQuestions, FINDING_LEVELS, DECISION_CONFIDENCE;
 try {
-  ({ findingQuestions, FINDING_LEVELS, JUDGE_CONFIDENCE } = await import(
+  ({ findingQuestions, FINDING_LEVELS, DECISION_CONFIDENCE } = await import(
     pathToFileURL(resolve(here, '../packages/runtime/dist/api.js')).href
   ));
 } catch (error) {
@@ -243,13 +243,13 @@ console.log('\ncut-off  sent-back  wrongly-back  held  wrongly-held  to-person')
 for (const bar of bars) {
   let sentBack = 0, wronglyBack = 0, held = 0, wronglyHeld = 0, toPerson = 0;
   for (const { call, label } of rows) {
-    const person = call === undefined || call.confidence < JUDGE_CONFIDENCE.handOff;
+    const person = call === undefined || call.confidence < DECISION_CONFIDENCE.handOff;
     if (person) { toPerson += 1; continue; }
-    const sendBackBar = call.level === 'blocking' ? JUDGE_CONFIDENCE.sendBackBlocking : bar;
+    const sendBackBar = call.level === 'blocking' ? DECISION_CONFIDENCE.sendBackBlocking : bar;
     const acts = (call.level === 'impactful' || call.level === 'blocking') && call.confidence >= sendBackBar;
     if (acts) { sentBack += 1; if (!label.sendBack) wronglyBack += 1; }
     else { held += 1; if (label.sendBack) wronglyHeld += 1; }
   }
   console.log(`${bar.toFixed(2)}    ${sentBack}  ${wronglyBack}  ${held}  ${wronglyHeld}  ${toPerson}`);
 }
-console.log(`\nthe wrongly columns score each call against label.sendBack === true; the hand-off bar is ${JUDGE_CONFIDENCE.handOff}, and a blocking score sends back at or over ${JUDGE_CONFIDENCE.sendBackBlocking}`);
+console.log(`\nthe wrongly columns score each call against label.sendBack === true; the hand-off bar is ${DECISION_CONFIDENCE.handOff}, and a blocking score sends back at or over ${DECISION_CONFIDENCE.sendBackBlocking}`);

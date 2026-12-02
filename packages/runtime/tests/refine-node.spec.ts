@@ -1,6 +1,6 @@
 /**
  * A `dag()` node with `agent` and `refine`: one node owns the seat that does
- * the work, the checks and goal that gate it, the reviewers and judge, the
+ * the work, the checks and goal that gate it, the reviewers and decision, the
  * fixer that repairs it, and the round policy that governs its own reviews
  * and the send-backs later nodes declare to it. `pipeline()` stages carry
  * the same fields to the dag they compile to.
@@ -13,7 +13,7 @@ import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { assertGraph, dag, EngineError, fnJob, goalCheck, jobMeta, judge, pipeline, review, revisionRequest, run, stage, workflow } from '../src/api.ts';
+import { assertGraph, dag, EngineError, fnJob, goalCheck, jobMeta, decision, pipeline, review, revisionRequest, run, stage, workflow } from '../src/api.ts';
 import type { AgentRequest, LoopEvent, TeamSeat } from '../src/api.ts';
 import { MockEngine } from '../src/testing.ts';
 import { cleanupRepos, tmpRepo } from './git-helpers.ts';
@@ -236,7 +236,7 @@ describe('a dag node with agent and refine', () => {
       return 'wrote the page';
     }, ['Write']);
     let judgeCalls = 0;
-    const judgeSeat = seat('judge-one', () => {
+    const judgeSeat = seat('decision-one', () => {
       judgeCalls += 1;
       return '{}';
     });
@@ -246,10 +246,10 @@ describe('a dag node with agent and refine', () => {
         build: {
           agent: builder,
           writes: ['page.md'],
-          // An uncapped judge has no round budget to stop a retry: a failed
+          // An uncapped decision has no round budget to stop a retry: a failed
           // build must end the rounds itself, or the loop builds forever
           // with no feedback reaching it.
-          refine: review({ reviewers: [seat('beta-one', () => JSON.stringify(PASS))], judge: judge(judgeSeat) }),
+          refine: review({ reviewers: [seat('beta-one', () => JSON.stringify(PASS))], decision: decision(judgeSeat) }),
         },
       },
     }), { cwd });
@@ -265,7 +265,7 @@ describe('a dag node with agent and refine', () => {
 
   it('stops retrying a builder whose engine keeps failing, past the check budget', async () => {
     const cwd = workDir();
-    // An uncapped judge sets no bound of its own on the rounds, so a build
+    // An uncapped decision sets no bound of its own on the rounds, so a build
     // that fails before its review can run — a retryable engine failure the
     // review never sees — counts on the same budget a failed check draws
     // on, three by default.
@@ -275,7 +275,7 @@ describe('a dag node with agent and refine', () => {
       throw new Error('provider down');
     });
     let judgeCalls = 0;
-    const judgeSeat = seat('judge-one', () => {
+    const judgeSeat = seat('decision-one', () => {
       judgeCalls += 1;
       return '{}';
     });
@@ -286,7 +286,7 @@ describe('a dag node with agent and refine', () => {
         build: {
           agent: builder,
           writes: ['page.md'],
-          refine: review({ reviewers: [seat('beta-one', () => JSON.stringify(PASS))], judge: judge(judgeSeat) }),
+          refine: review({ reviewers: [seat('beta-one', () => JSON.stringify(PASS))], decision: decision(judgeSeat) }),
         },
       },
     }), { cwd, recordTo: recordPath });
@@ -295,7 +295,7 @@ describe('a dag node with agent and refine', () => {
     expect(builderCalls).toBe(4);
     // The node's own outcome in the record says why it stopped.
     expect(readFileSync(recordPath, 'utf8')).toContain('the build\'s failures sent the work back 3 times before its review could run');
-    // No review of a failed build ever ran, so the judge was never asked.
+    // No review of a failed build ever ran, so the decision was never asked.
     expect(judgeCalls).toBe(0);
   });
 
@@ -313,13 +313,13 @@ describe('a dag node with agent and refine', () => {
     });
     let reviewerCalls = 0;
     const reviewer = seat('beta-one', () => JSON.stringify((reviewerCalls += 1) === 1 ? REVISE : PASS));
-    const judgeSeat = seat('judge-one', () => JSON.stringify(round('continue')));
+    const judgeSeat = seat('decision-one', () => JSON.stringify(round('continue')));
     const { outcome } = await run(dag({
       name: 'page',
       nodes: {
         build: {
           agent: builder,
-          refine: review({ reviewers: [reviewer], judge: judge(judgeSeat, { perFinding: false }) }),
+          refine: review({ reviewers: [reviewer], decision: decision(judgeSeat, { perFinding: false }) }),
         },
       },
     }), { cwd });
@@ -454,7 +454,7 @@ describe('a dag node with agent and refine', () => {
       reviewerPrompts.push(req.prompt);
       return JSON.stringify(REVISE);
     });
-    const judgeSeat = seat('judge-one', (req) => {
+    const judgeSeat = seat('decision-one', (req) => {
       const { state } = JSON.parse(req.prompt) as { state: { what: { draft?: string } } };
       judgeDrafts.push(state.what.draft);
       return JSON.stringify(round('holds'));
@@ -471,7 +471,7 @@ describe('a dag node with agent and refine', () => {
             // way `pnpm build` produces it: it cannot be looked for first.
             checks: [['node', '-e', 'require("node:fs").mkdirSync("dist"); require("node:fs").writeFileSync("dist/page.md", "# built\\n")']],
             reviewers: [reviewer],
-            judge: judge(judgeSeat, { perFinding: false }),
+            decision: decision(judgeSeat, { perFinding: false }),
           }),
         },
       },
@@ -480,7 +480,7 @@ describe('a dag node with agent and refine', () => {
     expect(outcome.status).toBe('pass');
     expect(builderPrompts).toHaveLength(1);
     expect(reviewerPrompts).toHaveLength(1);
-    // The reviewer rejected, so the judge is asked: it reads the file the
+    // The reviewer rejected, so the decision is asked: it reads the file the
     // check left, not the absence that stood when the round began.
     expect(judgeDrafts).toEqual(['# built\n']);
     expect(readFileSync(join(cwd, 'dist', 'page.md'), 'utf8')).toBe('# built\n');
@@ -664,7 +664,7 @@ describe('a dag node with agent and refine', () => {
     expect(reviewerPrompts).toHaveLength(2);
   });
 
-  it('asks the judge about each finding and sends back only the ones it calls impactful', async () => {
+  it('asks the decision about each finding and sends back only the ones it calls impactful', async () => {
     const cwd = workDir();
     const builderPrompts: string[] = [];
     let judgeCalls = 0;
@@ -687,7 +687,7 @@ describe('a dag node with agent and refine', () => {
         ],
       });
     });
-    const judgeSeat = seat('judge-one', (req) => {
+    const judgeSeat = seat('decision-one', (req) => {
       judgeCalls += 1;
       const { questions } = JSON.parse(req.prompt) as { questions: Record<string, { type: string; instructions: string }> };
       return JSON.stringify({
@@ -708,19 +708,19 @@ describe('a dag node with agent and refine', () => {
           gate: 'A reader can tell who the page is for.',
           agent: builder,
           writes: ['page.md'],
-          refine: review({ reviewers: [reviewer], judge: judge(judgeSeat, { cap: 2 }) }),
+          refine: review({ reviewers: [reviewer], decision: decision(judgeSeat, { cap: 2 }) }),
         },
       },
     }), { cwd });
 
-    // Round 1's block is called impactful; the finding the judge calls
+    // Round 1's block is called impactful; the finding the decision calls
     // minor stays held back in both rounds, and round 2's ships the work.
     expect(outcome.status).toBe('pass');
     // Two consultations of two calls each: the finding scores, then the
     // round questions.
     expect(judgeCalls).toBe(4);
     expect(builderPrompts).toHaveLength(2);
-    // The builder sees only the finding the judge called impactful, with its reason.
+    // The builder sees only the finding the decision called impactful, with its reason.
     expect(builderPrompts[1]).toContain('REAL: the page never says who it is for');
     expect(builderPrompts[1]).not.toContain('prefer a warmer tone');
   });
@@ -949,7 +949,7 @@ describe('a dag node with agent and refine', () => {
     }));
   });
 
-  it('lets the judge read the rounds the node ran on its own reviews when a send-back arrives', async () => {
+  it('lets the decision read the rounds the node ran on its own reviews when a send-back arrives', async () => {
     const cwd = workDir();
     const whens: { round: number; rounds: { round: number }[] }[] = [];
     let accepts = 0;
@@ -959,7 +959,7 @@ describe('a dag node with agent and refine', () => {
       reviews += 1;
       return JSON.stringify(reviews === 1 || reviews === 3 ? REVISE : PASS);
     });
-    const judgeSeat = seat('judge-one', (req) => {
+    const judgeSeat = seat('decision-one', (req) => {
       whens.push((JSON.parse(req.prompt) as { state: { when: { round: number; rounds: { round: number }[] } } }).state.when);
       return JSON.stringify(round('continue'));
     });
@@ -968,7 +968,7 @@ describe('a dag node with agent and refine', () => {
       nodes: {
         write: {
           agent: builder,
-          refine: review({ reviewers: [reviewer], judge: judge(judgeSeat, { cap: 3, perFinding: false }) }),
+          refine: review({ reviewers: [reviewer], decision: decision(judgeSeat, { cap: 3, perFinding: false }) }),
         },
         accept: {
           needs: 'write',
@@ -984,7 +984,7 @@ describe('a dag node with agent and refine', () => {
     }), { cwd });
 
     expect(outcome.status).toBe('pass');
-    // The judge's second question — the send-back it allowed — already reads
+    // The decision's second question — the send-back it allowed — already reads
     // round 1, the node's own review. Its third — the send-back round's own
     // review — reads both earlier rounds.
     expect(whens).toHaveLength(3);
@@ -993,7 +993,7 @@ describe('a dag node with agent and refine', () => {
     expect(whens[2]!.rounds.map((entry) => entry.round)).toEqual([1, 2]);
   });
 
-  it('sends a build that leaves its file missing back, bounded by checkRounds, under an uncapped judge', async () => {
+  it('sends a build that leaves its file missing back, bounded by checkRounds, under an uncapped decision', async () => {
     const cwd = workDir();
     const builderPrompts: string[] = [];
     let reviews = 0;
@@ -1010,9 +1010,9 @@ describe('a dag node with agent and refine', () => {
           agent: builder,
           writes: ['notes.md'],
           file: 'page.md',
-          // With no cap on the judge there is no round budget to stop the
+          // With no cap on the decision there is no round budget to stop the
           // retry: the missing artifact sends back through checkRounds alone.
-          refine: review({ reviewers: [seat('beta-one', () => { reviews += 1; return JSON.stringify(PASS); })], judge: judge(seat('judge-one', () => { judgeCalls += 1; return '{}'; })) }),
+          refine: review({ reviewers: [seat('beta-one', () => { reviews += 1; return JSON.stringify(PASS); })], decision: decision(seat('decision-one', () => { judgeCalls += 1; return '{}'; })) }),
         },
       },
     }), { cwd });
@@ -1020,7 +1020,7 @@ describe('a dag node with agent and refine', () => {
     expect(outcome.status).toBe('fail');
     expect(outcome.summary).toContain('the checks sent the work back 3 times');
     // One first build and the three send-backs checkRounds allows; the
-    // missing file kept the reviewers and the judge from ever running.
+    // missing file kept the reviewers and the decision from ever running.
     expect(builderPrompts).toHaveLength(4);
     expect(reviews).toBe(0);
     expect(judgeCalls).toBe(0);
@@ -1047,23 +1047,23 @@ describe('a dag node with agent and refine', () => {
         // the way; page.md never lands and draws on the check budget alone.
         writes: ['page.md', 'notes.md'],
         reviewedBy: 'reviewer',
-        // With no cap on the judge there is no round budget to stop the
+        // With no cap on the decision there is no round budget to stop the
         // retry: the missing write sends back through the check budget alone.
-        refine: judge(seat('judge-one', () => { judgeCalls += 1; return '{}'; })),
+        refine: decision(seat('decision-one', () => { judgeCalls += 1; return '{}'; })),
       })],
     }), { cwd });
 
     expect(outcome.status).toBe('fail');
     expect(outcome.summary).toContain('the checks sent the work back 3 times');
     // One first build and the three send-backs the check budget allows; the
-    // missing write kept the reviewers and the judge from ever running.
+    // missing write kept the reviewers and the decision from ever running.
     expect(builderPrompts).toHaveLength(4);
     expect(reviews).toBe(0);
     expect(judgeCalls).toBe(0);
     expect(builderPrompts[1]).toContain('page.md');
   });
 
-  it('lets a workspace write repair a file outside the judge\'s artifact', async () => {
+  it('lets a workspace write repair a file outside the decision\'s artifact', async () => {
     const cwd = workDir();
     const builderPrompts: string[] = [];
     const reviewerPrompts: string[] = [];
@@ -1123,7 +1123,7 @@ describe('a dag node with agent and refine', () => {
 
     expect(outcome.status).toBe('pass');
     // 'workspace' scopes the whole run workspace: the review reads the
-    // node's work, not only the file the judge and a resume read.
+    // node's work, not only the file the decision and a resume read.
     expect(reviewerPrompts[0]).toContain('Review target: the work the node did.');
     expect(reviewerPrompts[0]).not.toContain('Review target: report.md');
   });
@@ -1233,7 +1233,7 @@ describe('a dag node with agent and refine', () => {
     expect(builderPrompts).toHaveLength(2);
   });
 
-  it('resumes a crashed round with the judge history it recorded', async () => {
+  it('resumes a crashed round with the decision history it recorded', async () => {
     const cwd = workDir();
     const recordPath = join(cwd, 'record.jsonl');
     const builderPrompts: string[] = [];
@@ -1248,7 +1248,7 @@ describe('a dag node with agent and refine', () => {
       reviewerPrompts.push(req.prompt);
       return JSON.stringify(REVISE);
     });
-    const judgeSeat = seat('judge-one', (req) => {
+    const judgeSeat = seat('decision-one', (req) => {
       judgePrompts.push(req.prompt);
       return JSON.stringify(round('continue'));
     });
@@ -1261,7 +1261,7 @@ describe('a dag node with agent and refine', () => {
           // The worker's death leaves the node mid-round: only a node
           // declared safe to retry continues without asking a person.
           retrySafe: true,
-          refine: review({ reviewers: [reviewer], judge: judge(judgeSeat, { cap: 1, perFinding: false }) }),
+          refine: review({ reviewers: [reviewer], decision: decision(judgeSeat, { cap: 1, perFinding: false }) }),
         },
       },
     });
@@ -1278,7 +1278,7 @@ describe('a dag node with agent and refine', () => {
       && (event.data as { phase?: unknown; iteration?: unknown } | undefined)?.iteration === 2);
 
     // The resume continues in round 2: its build and its review run again,
-    // and the judge sees round 2 with round 1 in its history.
+    // and the decision sees round 2 with round 1 in its history.
     const resumed = await run(build(), { cwd, recordTo: recordPath, resume: true });
     expect(resumed.outcome.status).toBe('fail');
     expect(builderPrompts).toHaveLength(3);
@@ -1293,7 +1293,7 @@ describe('a dag node with agent and refine', () => {
     const runForm = async (form: 'workflow' | 'dag', goalReplies?: readonly unknown[], cap = 2) => {
       const cwd = workDir();
       const events: LoopEvent[] = [];
-      const calls = { writer: [] as string[], reviewer: [] as string[], judge: [] as string[], goal: [] as string[] };
+      const calls = { writer: [] as string[], reviewer: [] as string[], decision: [] as string[], goal: [] as string[] };
       const writer = seat('writer-mock', (req) => {
         calls.writer.push(req.prompt);
         writeFileSync(join(req.cwd!, 'page.md'), `draft ${calls.writer.length}`);
@@ -1303,8 +1303,8 @@ describe('a dag node with agent and refine', () => {
         calls.reviewer.push(req.prompt);
         return JSON.stringify(calls.reviewer.length === 1 ? REVISE : PASS);
       });
-      const judgeSeat = seat('judge-mock', (req) => {
-        calls.judge.push(req.prompt);
+      const judgeSeat = seat('decision-mock', (req) => {
+        calls.decision.push(req.prompt);
         return JSON.stringify(round('continue'));
       });
       const goalSeat = goalReplies === undefined ? undefined : seat('goal-mock', (req) => {
@@ -1320,7 +1320,7 @@ describe('a dag node with agent and refine', () => {
             writes: 'page.md',
             ...(goalSeat === undefined ? {} : { goal: goalSeat }),
             reviewedBy: 'reviewer',
-            refine: judge(judgeSeat, { cap, perFinding: false }),
+            refine: decision(judgeSeat, { cap, perFinding: false }),
           })],
         })
         : dag({
@@ -1331,12 +1331,12 @@ describe('a dag node with agent and refine', () => {
               agent: writer,
               writes: 'page.md',
               // What the workflow stage becomes: a node whose first write is
-              // the artifact the judge reads.
+              // the artifact the decision reads.
               file: 'page.md',
               refine: review({
                 reviewers: [reviewer],
                 ...(goalSeat === undefined ? {} : { goal: goalCheck(goalSeat, { target: 'write', text: BRIEF }) }),
-                judge: judge(judgeSeat, { cap, perFinding: false }),
+                decision: decision(judgeSeat, { cap, perFinding: false }),
               }),
             },
           },
@@ -1366,13 +1366,13 @@ describe('a dag node with agent and refine', () => {
       expect(ran.verdict?.status).toBe('pass');
       expect(ran.calls.writer).toHaveLength(2);
       expect(ran.calls.reviewer).toHaveLength(2);
-      expect(ran.calls.judge).toHaveLength(1);
+      expect(ran.calls.decision).toHaveLength(1);
     }
     expect(recordOf(dg)).toEqual(recordOf(wf));
-    // The judge read the same state in both forms: the brief, the findings it
+    // The decision read the same state in both forms: the brief, the findings it
     // was asked about, and every round's record.
     const judgeStateOf = (prompt: string) => (JSON.parse(prompt) as { state: unknown }).state;
-    expect(judgeStateOf(dg.calls.judge[0]!)).toEqual(judgeStateOf(wf.calls.judge[0]!));
+    expect(judgeStateOf(dg.calls.decision[0]!)).toEqual(judgeStateOf(wf.calls.decision[0]!));
     // Both forms thread the finding into the second build the same way, once.
     for (const ran of [wf, dg]) {
       expect(ran.calls.writer[1]!.split('the title is vague').length - 1).toBe(1);
@@ -1422,11 +1422,11 @@ describe('a dag node with agent and refine', () => {
       expect(ran.result.outcome.status).toBe('fail');
       expect(ran.calls.writer).toHaveLength(2);
       expect(ran.calls.reviewer).toHaveLength(1);
-      expect(ran.calls.judge).toHaveLength(1);
+      expect(ran.calls.decision).toHaveLength(1);
       expect(goalRounds(ran)).toEqual([1, 2]);
     }
     expect(goalRecordOf(capped[1]!)).toEqual(goalRecordOf(capped[0]!));
-    expect(judgeStateOf(capped[1]!.calls.judge[0]!)).toEqual(judgeStateOf(capped[0]!.calls.judge[0]!));
+    expect(judgeStateOf(capped[1]!.calls.decision[0]!)).toEqual(judgeStateOf(capped[0]!.calls.decision[0]!));
   });
 
   it('describes the agent seat as agent work, in and out of the node\'s refine', () => {
@@ -1491,10 +1491,10 @@ describe('the node shape refusals', () => {
     })).toThrow('refine takes the value review() returns');
   });
 
-  it('refuses a review with no rounds and no judge', () => {
-    expect(() => review({})).toThrow('needs rounds or a judge');
-    expect(() => review({ rounds: 1, judge: judge(seat('judge-one', () => '{}')) }))
-      .toThrow('takes rounds or judge, not both');
+  it('refuses a review with no rounds and no decision', () => {
+    expect(() => review({})).toThrow('needs rounds or a decision');
+    expect(() => review({ rounds: 1, decision: decision(seat('decision-one', () => '{}')) }))
+      .toThrow('takes rounds or decision, not both');
   });
 
   it('refuses a check string with shell syntax, naming the fix', () => {

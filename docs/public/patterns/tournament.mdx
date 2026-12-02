@@ -19,16 +19,16 @@ flowchart LR
   start((start)) -->|candidate 0| c0["candidate-0: own worktree"]
   start -->|candidate 1| c1["candidate-1: own worktree"]
   start -->|candidate 2| c2["candidate-2: own worktree"]
-  c0 -->|judge| score[["judge: score each pass"]]
-  c1 -->|judge| score
-  c2 -->|judge| score
+  c0 -->|decision| score[["decision: score each pass"]]
+  c1 -->|decision| score
+  c2 -->|decision| score
   score -->|highest lands| main((main))
 ```
 
 ## The tournament
 
 `tournament` takes the number of candidates, a function from the candidate
-index to a job, and a judge. Each candidate runs in its own worktree on its
+index to a job, and a decision. Each candidate runs in its own worktree on its
 own branch:
 
 ```ts examples/tournament.ts (excerpt) {4-5,11}
@@ -42,14 +42,14 @@ own branch:
         await runNodeTest(ctx);
         return { status: 'pass' as const, data: { candidate: i } };
       }),
-      judge: score,
+      decision: score,
     }),
     { cwd: repo },
   );
 ```
 
 Every candidate writes `src/retry.ts` and a test, then runs the test with
-Node. A failed test fails the candidate. The judge reads each passing
+Node. A failed test fails the candidate. The decision reads each passing
 candidate's source and scores it:
 
 ```ts examples/tournament.ts (excerpt)
@@ -67,7 +67,7 @@ One point for passing, one for a named attempts cap, one for stopping when
 the caller aborts. The source on disk is the evidence, not the candidate's
 outcome data. A candidate that throws is never scored, so it can't win
 whatever its source looks like. The highest score lands on `main`; a tie
-goes to the first candidate, so give the judge enough resolution to
+goes to the first candidate, so give the decision enough resolution to
 separate the attempts you care about. Every candidate's worktree and branch
 is removed when the tournament ends, except a winner that can't merge: its
 branch stays so the work isn't lost. The outcome's `discarded` lists each
@@ -231,7 +231,7 @@ try {
         await runNodeTest(ctx);
         return { status: 'pass' as const, data: { candidate: i } };
       }),
-      judge: score,
+      decision: score,
     }),
     { cwd: repo },
   );
@@ -262,6 +262,6 @@ console.log(JSON.stringify({ ...report, temporaryDirectoryRemoved: !existsSync(t
 
 - [Workspace](/concepts/workspace): the worktree each candidate gets, and
   how the winner lands back.
-- [Evals](/reviewing/evals): what counts as an eval here, and where a judge
+- [Evals](/reviewing/evals): what counts as an eval here, and where a decision
   that picks a winner sits among them.
 - [Runtime](/packages/runtime): `tournament` and its options.

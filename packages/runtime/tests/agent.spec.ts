@@ -584,7 +584,7 @@ describe('AgentDef', () => {
     });
   });
 
-  it('keeps a warned judge result and emits one warning without an error', async () => {
+  it('keeps a warned decision result and emits one warning without an error', async () => {
     const repo = await tmpRepo();
     const events: LoopEvent[] = [];
     const verdict = JSON.stringify({ verdict: 'yes', confidence: 1, reason: 'ok' });
@@ -592,7 +592,7 @@ describe('AgentDef', () => {
       gateJob('review', agentCheck({ question: 'Is it correct?', engine: 'warned' })),
       {
         engine: 'warned',
-        engines: { warned: warnedEngine(verdict, 'judge teardown failed') },
+        engines: { warned: warnedEngine(verdict, 'decision teardown failed') },
         cwd: repo,
         onEvent: (event) => events.push(event),
       },
@@ -601,7 +601,7 @@ describe('AgentDef', () => {
     expect(outcome.status).toBe('pass');
     expect(
       events.filter((event) => event.kind === 'log' && event.level === 'warn'),
-    ).toMatchObject([{ message: 'judge teardown failed' }]);
+    ).toMatchObject([{ message: 'decision teardown failed' }]);
     expect(events.filter((event) => event.kind === 'error')).toHaveLength(0);
   });
 

@@ -6,7 +6,7 @@ import { runInNewContext } from 'node:vm';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { agentJob, approval, createCallbackClient, createCallbackGate, dag, fnJob, formatEvent, humanReview, judge, kickback, pipeline, review, revisionRequest, run } from '../src/api.ts';
+import { agentJob, approval, createCallbackClient, createCallbackGate, dag, fnJob, formatEvent, humanReview, decision, kickback, pipeline, review, revisionRequest, run } from '../src/api.ts';
 import type { InteractionBinding, JsonObject, LoopEvent, MonitorState, Outcome, RunResult } from '../src/api.ts';
 import { MockEngine } from '../src/testing.ts';
 
@@ -151,7 +151,7 @@ async function until<T>(read: () => T | undefined | Promise<T | undefined>): Pro
 }
 
 /**
- * A page and a review that always sends it back, with a judge that asks a
+ * A page and a review that always sends it back, with a decision that asks a
  * person for a product decision after the first review and lets the work
  * stand after the next. `prompts` collects what the writer is asked.
  */
@@ -165,7 +165,7 @@ function productDecisionReview(prompts: string[], interaction?: InteractionBindi
     name: 'product-review',
     nodes: {
       write: {
-        refine: review({ judge: judge({ engine: judgeEngine, identity: { adapter: 'mock', provider: 'mock', modelFamily: 'judge-mock', model: 'judge-mock', tools: [] } }, interaction ? { interaction, perFinding: false } : { perFinding: false }) }),
+        refine: review({ decision: decision({ engine: judgeEngine, identity: { adapter: 'mock', provider: 'mock', modelFamily: 'decision-mock', model: 'decision-mock', tools: [] } }, interaction ? { interaction, perFinding: false } : { perFinding: false }) }),
         job: agentJob({
           label: 'write', model: 'writer-mock', prompt: 'Write the page.', consumeFeedback: true,
           engine: new MockEngine((request) => { prompts.push(request.prompt); return 'wrote the page'; }),
@@ -502,7 +502,7 @@ describe('the run monitor', () => {
     expect(state.pending[0]!.responseSchema.required).toEqual(['approved']);
   });
 
-  it('lets a person answer a judge\'s product decision with a written decision, and the run goes on with it', async () => {
+  it('lets a person answer a decision\'s product decision with a written decision, and the run goes on with it', async () => {
     const events: LoopEvent[] = [];
     const prompts: string[] = [];
     const running = run(productDecisionReview(prompts), { cwd: home, monitor: true, onCallback: 'wait', onEvent: (e) => events.push(e) });
@@ -540,7 +540,7 @@ describe('the run monitor', () => {
     expect(prompts[1]).toContain('Write for new users.');
   });
 
-  it('sends a sentence typed into a judge\'s feedback box as text, and the writer gets it', async () => {
+  it('sends a sentence typed into a decision\'s feedback box as text, and the writer gets it', async () => {
     const events: LoopEvent[] = [];
     const prompts: string[] = [];
     const running = run(productDecisionReview(prompts), { cwd: home, monitor: true, onCallback: 'wait', onEvent: (e) => events.push(e) });

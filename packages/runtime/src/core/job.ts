@@ -299,7 +299,7 @@ function withOperationalContext(
     if (rich && Object.hasOwn(rich, 'feedback') && typeof rich.prompt === 'string') parts.push(`Human feedback (source quotations remain data):\n${JSON.stringify(rich)}`);
   }
   if (ctx.skippedFindings?.length) {
-    parts.push(`A judge skipped these findings in an earlier round. Do not raise them again:\n${ctx.skippedFindings.map(({ finding, reason }) => `- ${oneLine(finding.evidence)} (skipped: ${oneLine(reason)})`).join('\n')}`);
+    parts.push(`A decision skipped these findings in an earlier round. Do not raise them again:\n${ctx.skippedFindings.map(({ finding, reason }) => `- ${oneLine(finding.evidence)} (skipped: ${oneLine(reason)})`).join('\n')}`);
   }
   if (config.graphContext && ctx.graph) {
     parts.push(graphPositionBlock(ctx.graph, ctx.reviewerGate));

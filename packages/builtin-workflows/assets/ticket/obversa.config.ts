@@ -22,6 +22,7 @@ export const settings = {
   engines: {
     claude: { adapter: 'claude-cli', model: 'claude-sonnet-4-5' },
     codex: { adapter: 'codex-cli', model: 'gpt-5.6-luna' },
+    jev: { adapter: 'jev-api', model: 'jev-1.14.0' },
   },
   intake: { excludeBlocked: true },
   workerTimeoutMs: 3_600_000,

@@ -48,12 +48,14 @@ export async function connectProject(settings: ProjectSettings, destination: str
   catch (error) { issues.push(error instanceof Error ? error.message : String(error)); }
   if (issues.length) throw new Error(issues.join('\n'));
 
-  const [{ claude }, { codex }] = await Promise.all([
-    import('@obversa/engine-claude-cli'), import('@obversa/engine-codex-cli'),
-  ]).catch((cause: unknown) => { throw new Error('Install the starter adapters with pnpm add @obversa/engine-claude-cli @obversa/engine-codex-cli.', { cause }); });
+  const [{ claude }, { codex }, { jev }] = await Promise.all([
+    import('@obversa/engine-claude-cli'), import('@obversa/engine-codex-cli'), import('@obversa/engine-jev-api'),
+  ]).catch((cause: unknown) => { throw new Error('Install the starter adapters with pnpm add @obversa/engine-claude-cli @obversa/engine-codex-cli @obversa/engine-jev-api.', { cause }); });
   const host = projectHost(repository, settings, destination);
   return {
-    engines: { 'claude-cli': claude, 'codex-cli': codex },
+    engines: { 'claude-cli': claude, 'codex-cli': codex,
+      'jev-api': (model: string) => jev(model, { endpoint: 'https://api.typesafe.ai/v1/systemone', apiKey: curateKey }),
+    },
     curate: { async recall(brief: string, { signal }: { signal: AbortSignal }) {
       return { rules: '', log: await curate('Ticket: ' + brief, signal) };
     } },

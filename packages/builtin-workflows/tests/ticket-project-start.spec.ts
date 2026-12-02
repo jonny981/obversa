@@ -21,10 +21,12 @@ const settings: ProjectSettings = {
     claude: { adapter: 'author', model: 'writer' },
     codex: { adapter: 'reader', model: 'reviewer' },
     decider: { adapter: 'decision', model: 'decision-model' },
-  }, judge: 'decider',
+  },
   workerTimeoutMs: 10, tokenBudget: 50, records: './records', worktrees: './worktrees',
 };
-const declaration = workflow;
+const declaration = { ...workflow, body: { ...workflow.body, nodes: Object.fromEntries(
+  Object.entries(workflow.body.nodes).filter(([, node]) => !('kind' in node && String(node.kind) === 'decision')),
+) } } as typeof workflow;
 
 it('calls the configured bindings, resolves directories and enforces the tighter hard limits', async () => {
   const bindings = vi.fn((resolved: ProjectSettings) => ({
@@ -74,9 +76,9 @@ it('names a missing prompt slot before opening credentialed bindings on a fresh 
   const bindings = vi.fn(() => { throw new Error('Set the tracker credentials'); });
   const engines = {
     claude: { adapter: 'writer', model: 'writer' }, codex: { adapter: 'reader', model: 'reader' },
-    jev: { adapter: 'judge', model: 'judge' },
+    jev: { adapter: 'decision', model: 'jev-1.14.0' },
   };
-  await expect(startProject(join(directory, 'workflow.ts'), { ...settings, engines, judge: 'jev', bindings }, workflow))
+  await expect(startProject(join(directory, 'workflow.ts'), { ...settings, engines, bindings }, workflow))
     .rejects.toThrow(/implement\.md:\d+.*projectRules/);
   expect(bindings).not.toHaveBeenCalled();
 });
@@ -87,26 +89,22 @@ it('lists the copied examples and missing service settings before starting a tic
   await cp(new URL('../assets/ticket/', import.meta.url), directory, { recursive: true });
   vi.stubEnv('OBVERSA_LINEAR_DELIVERED_STATE_ID', '');
   const { settings: shipped } = await import('../assets/ticket/obversa.config.ts');
-  const message = await startProject(join(directory, 'workflow.ts'), shipped, declaration).catch((error: Error) => error.message);
+  const message = await startProject(join(directory, 'workflow.ts'), shipped, workflow).catch((error: Error) => error.message);
   for (const fragment of ['PROJECT-ID', 'REQUIRED-CHECK-NAME', 'acceptance.cjs', 'OBVERSA_LINEAR_DELIVERED_STATE_ID']) {
     expect(message).toContain(fragment);
   }
   expect(runProject).not.toHaveBeenCalled();
 });
 
-it('binds the configured same-change model alongside the author and reviewers', async () => {
-  const decider = vi.fn(() => ({ identity: { model: 'same-change-fixture' } }));
-  const bindings = vi.fn(() => ({
-    engines: { author: vi.fn(), reader: vi.fn(), decision: decider }, host: {},
-  }) as unknown as ProjectBindings);
-  const build = declaration.body.nodes.build;
-  if (!build || !('review' in build)) throw new Error('Expected the build loop');
-  const { synthesise: _, ...review } = build.review;
-  const oldPanel = { ...declaration, body: { ...declaration.body, nodes: { ...declaration.body.nodes, build: { ...build, review } } } };
-  await startProject(join(directory, 'workflow.ts'), { ...settings, sameChange: 'decider', bindings }, oldPanel);
-  expect(decider).toHaveBeenCalledExactlyOnceWith('decision-model');
+it('binds the shared model declared by all three ticket decisions only once', async () => {
+  const choose = vi.fn(() => ({ identity: { model: 'jev-1.14.0' } }));
+  const bindings = () => ({ engines: { author: vi.fn(), reader: vi.fn(), decision: choose }, host: {} }) as unknown as ProjectBindings;
+  await startProject(join(directory, 'workflow.ts'), { ...settings, bindings,
+    engines: { ...settings.engines, jev: { adapter: 'decision', model: 'jev-1.14.0' } },
+  }, workflow);
+  expect(choose).toHaveBeenCalledExactlyOnceWith('jev-1.14.0');
   expect(vi.mocked(runProject).mock.calls[0]?.[1]).toMatchObject({
-    sameChange: 'decider', engines: { decider: { identity: { model: 'same-change-fixture' } } },
+    decisionBudget: 50, decisionTimeoutMs: 10, engines: { jev: { identity: { model: 'jev-1.14.0' } } },
   });
 });
 
@@ -124,7 +122,7 @@ it('opens a verifier engine declared under its own alias', async () => {
   expect(vi.mocked(runProject).mock.calls[0]?.[1].engines.decider).toEqual({ identity: { modelFamily: 'independent' } });
 });
 
-it('binds a separate synthesis engine and skips the old comparison engine', async () => {
+it('binds a separate synthesis engine and skips unused aliases', async () => {
   const slots = declaration.body.nodes;
   const build = slots.build;
   if (!build || !('review' in build)) throw new Error('Expected the build loop');
@@ -133,12 +131,29 @@ it('binds a separate synthesis engine and skips the old comparison engine', asyn
     build: { ...build, review: { ...build.review, synthesise } },
   } } };
   const combine = vi.fn(() => ({ identity: { modelFamily: 'synthesis' } }));
-  const old = vi.fn(() => { throw new Error('Retired decision engine needs credentials'); });
+  const old = vi.fn(() => { throw new Error('Unused decision engine needs credentials'); });
   const bindings = () => ({ engines: { author: vi.fn(), reader: vi.fn(), synthesis: combine, decision: old }, host: {} }) as unknown as ProjectBindings;
   await startProject(join(directory, 'workflow.ts'), { ...settings,
-    engines: { ...settings.engines, combine: { adapter: 'synthesis', model: 'synthesis-model' } }, sameChange: 'decider', bindings,
+    engines: { ...settings.engines, combine: { adapter: 'synthesis', model: 'synthesis-model' } }, bindings,
   }, checked);
   expect(combine).toHaveBeenCalledExactlyOnceWith('synthesis-model');
   expect(old).not.toHaveBeenCalled();
-  expect(vi.mocked(runProject).mock.calls[0]?.[1]).not.toHaveProperty('sameChange');
+});
+
+it('renders the declaration and its observed branches without opening bindings', async () => {
+  const { projectMain } = await import('../src/ticket-project-start.js');
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  try {
+    const bindings = vi.fn(() => { throw new Error('Diagram must run offline'); });
+    expect(await projectMain(new URL('file://' + join(directory, 'workflow.ts')), workflow, { ...settings, bindings }, ['diagram'])).toBe(0);
+    expect(bindings).not.toHaveBeenCalled();
+    const chart = log.mock.calls[0]?.[0] as string;
+    expect(chart).toContain('ready{"ready • on readiness • observe • ticket eligibility"}');
+    expect(chart).toContain('route{"route • on nextStep • observe • verified findings"}');
+    expect(chart).toContain('route -->|send_back| progress');
+    expect(chart).toContain('review["Panel (spec, standards, simplify) → synthesise → verify"]');
+    expect(chart).toContain('progress -->|false| repair_pause');
+    expect(chart).toContain('checks["pnpm typecheck<br/>pnpm test<br/>node --eval ./acceptance.cjs"]');
+    expect(chart).not.toContain('below bar');
+  } finally { log.mockRestore(); }
 });

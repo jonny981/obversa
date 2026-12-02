@@ -4,7 +4,7 @@ description: "Familiar ways to review, compare, decide, and keep work moving."
 ---
 
 Choose a way of working that people recognise, then use it inside your
-workflow. One model does the work, another reviews it, and a judge decides
+workflow. One model does the work, another reviews it, and a decision step determines
 whether another revision is worth doing. A person makes the calls you
 leave to them. The same patterns fit a research summary, a translated
 passage or a code change.
@@ -13,7 +13,7 @@ passage or a code change.
 | --- | --- |
 | Give a writer useful notes from another model | [Get a Second Opinion](/patterns/writer-and-reviewer) |
 | Make sure every requirement in the brief is done before the reviews | [Check the Brief Was Met](/patterns/check-the-brief) |
-| Decide whether another review round is worth it | [Know When to Stop](/patterns/judge-stops-the-loop) |
+| Decide whether another review round is worth it | [Know When to Stop](/patterns/decision-stops-the-loop) |
 | Hear from several reviewers before accepting work | [Ask a Panel](/patterns/review-panel) |
 | Try several approaches and keep the best-scoring pass | [Compare Different Approaches](/patterns/tournament) |
 | Run a test or check and use its result | [Automate the Routine Work](/patterns/command-kickback) |
@@ -26,7 +26,7 @@ passage or a code change.
 | Set the order, checks and decisions | [Follow a process](/concepts/workflows) |
 
 The [feature team](/workflows/feature-team) gives Jev the decision about
-another revision. `judge()` from `@obversa/runtime` sets the stopping rule
+another revision. `decision()` from `@obversa/runtime` sets the stopping rule
 inside the build node's `review()`:
 
 ```ts examples/teams/feature-delivery.ts (excerpt)
@@ -40,19 +40,19 @@ inside the build node's `review()`:
             ],
             // The merge asks for no tools, a call Codex refuses; Grok takes it.
             synthesise: reviewers.grok,
-            judge: judge(judgeSeat),
+            decision: decision(decisionSeat),
           }),
 ```
 
-The judge weighs every finding, a blocking one included, against the work
+The decision weighs every finding, a blocking one included, against the work
 and its revision history, and the run ends when it stops the rounds or the
-review passes. [Know when to stop](/patterns/judge-stops-the-loop)
+review passes. [Know when to stop](/patterns/decision-stops-the-loop)
 shows the questions and a complete writing example.
 
 The [literature watch](/workflows/research/literature-watch) combines
 summaries, a person's selection and a question answered from the kept
 notes. [Feature delivery](/workflows/feature-team) combines tests, a goal
-check, a review battery, a judge and approval. Start with the patterns that fit
+check, a review battery, a decision and approval. Start with the patterns that fit
 your work and combine them around the result you need.
 
 ## Next steps

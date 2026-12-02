@@ -2,7 +2,10 @@ import { createHash, randomUUID } from 'node:crypto';
 import { link, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-interface Ticket { id: string; brief: string; declaration?: string }
+interface Ticket {
+  id: string; brief: string; declaration?: string;
+  decisionOutputs?: Readonly<Record<string, Readonly<Record<string, string | number | boolean | null>>>>;
+}
 export interface TicketProjectRecord {
   readonly completed: ReadonlySet<string>;
   readonly pending: ReadonlyMap<string, Ticket>;

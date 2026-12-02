@@ -1,6 +1,6 @@
 /**
  * The node owns its refinement. `review()` builds the `refine` a `dag()`
- * node carries: the checks, goal check, reviewers, judge and round limits of
+ * node carries: the checks, goal check, reviewers, decision and round limits of
  * the work it does, which govern the send-backs later nodes declare to it
  * as well as the node's own reviews.
  *
@@ -27,14 +27,14 @@ import { reviewPanel } from './synthesis.js';
 import {
   consultJudge,
   goalVerdicts,
-  isJudge,
+  isDecision,
   judgedFindings,
   judgeRound,
   judgeState,
   minorFindings,
   productDecisionFeedback,
   readJudgedWork,
-  type JudgeCheck,
+  type DecisionCheck,
   type JudgeState,
 } from './judge.js';
 import { agentJob, RECORDED_ENGINE_USAGE, type RecordedEngineUsage } from './job.js';
@@ -55,7 +55,7 @@ import type {
   DagNode,
   Job,
   JobContext,
-  Judge,
+  Decision,
   Outcome,
   Review,
   ReviewConfig,
@@ -178,8 +178,8 @@ const autoNamed = new WeakSet<ReviewerSeat>();
  * Build the `refine` a `dag()` node carries. `checks` are commands run
  * through `commandJob` as it ships; `goal` is the job `goalCheck()` returns;
  * `reviewers` are seats (or named seats with a scope) run as one panel;
- * `judge` is the value `judge()` returns. `rounds` bounds the review rounds
- * after the first build when there is no judge, and is required then;
+ * `decision` is the value `decision()` returns. `rounds` bounds the review rounds
+ * after the first build when there is no decision, and is required then;
  * `checkRounds` bounds how often a failed check or a missing file sends the
  * work back (default 3). `fixer` names the seat that repairs the work on
  * the kept findings; the node's own `agent` is the default.
@@ -242,14 +242,14 @@ export function review(config: ReviewConfig): Review {
   if (config.synthesise !== undefined && reviewers === undefined) {
     throw new TypeError('review() synthesise needs reviewers');
   }
-  if (config.judge !== undefined && !isJudge(config.judge)) {
-    throw new TypeError('review() judge takes the value judge() returns');
+  if (config.decision !== undefined && !isDecision(config.decision)) {
+    throw new TypeError('review() decision takes the value decision() returns');
   }
-  if (config.judge !== undefined && config.rounds !== undefined) {
-    throw new TypeError('review() takes rounds or judge, not both: the judge and its cap decide the rounds');
+  if (config.decision !== undefined && config.rounds !== undefined) {
+    throw new TypeError('review() takes rounds or decision, not both: the decision and its cap decide the rounds');
   }
-  if (config.judge === undefined && config.rounds === undefined) {
-    throw new TypeError('review() needs rounds or a judge: with no judge, rounds bounds the send-backs');
+  if (config.decision === undefined && config.rounds === undefined) {
+    throw new TypeError('review() needs rounds or a decision: with no decision, rounds bounds the send-backs');
   }
   if (config.rounds !== undefined && config.rounds !== 'unbounded' && (!Number.isSafeInteger(config.rounds) || config.rounds < 0)) {
     throw new TypeError('review() rounds must be a whole number, 0 or more, or unbounded');
@@ -265,16 +265,16 @@ export function review(config: ReviewConfig): Review {
     ...(reviewers === undefined ? {} : { reviewers }),
     pass,
     ...(config.synthesise === undefined ? {} : { synthesise: config.synthesise }),
-    ...(config.judge === undefined ? {} : { judge: config.judge }),
+    ...(config.decision === undefined ? {} : { decision: config.decision }),
     ...(config.rounds === undefined ? {} : { rounds: config.rounds }),
     checkRounds: config.checkRounds ?? 3,
     ...(config.fixer === undefined ? {} : { fixer: config.fixer }),
   };
 }
 
-/** The node's send-back policy: `rounds` or the judge's cap (none when the judge is uncapped). */
-export function refinePolicy(refine: Review): number | 'unbounded' | Judge {
-  return refine.judge ?? refine.rounds!;
+/** The node's send-back policy: `rounds` or the decision's cap (none when the decision is uncapped). */
+export function refinePolicy(refine: Review): number | 'unbounded' | Decision {
+  return refine.decision ?? refine.rounds!;
 }
 
 /** Whether the node's refine runs its own review each round, past a plain round limit. */
@@ -304,14 +304,14 @@ function reviewFiles(node: DagNode): string[] {
 
 /**
  * Why a judged review stopped the rounds, by the error it threw to end its
- * loop: the review's failure, with its findings and the judge's reason. A
+ * loop: the review's failure, with its findings and the decision's reason. A
  * check that sent the work back once too often stops the same way.
  */
 export const roundStops = new WeakMap<LoopError, Outcome>();
 
 /**
  * What one run of a judged stage keeps between its rounds. The graph keeps
- * the count of builds, the judge's history and the draft the last round
+ * the count of builds, the decision's history and the draft the last round
  * reviewed, shared with the send-backs to the stage.
  */
 export interface JudgedRun {
@@ -331,14 +331,14 @@ export interface RefinedWork {
   readonly config: unknown;
   /** The files the work declares it writes, for the builds' declared writes. */
   readonly writes: readonly string[];
-  /** The round policy: N refinements after the first build, or a judge. */
-  readonly refine: number | 'unbounded' | Judge;
+  /** The round policy: N refinements after the first build, or a decision. */
+  readonly refine: number | 'unbounded' | Decision;
 }
 
-/** The numeric cap, whichever shape the policy was given; none for a judge with no cap. */
-function refineCap(refine: number | 'unbounded' | Judge): number | undefined {
+/** The numeric cap, whichever shape the policy was given; none for a decision with no cap. */
+function refineCap(refine: number | 'unbounded' | Decision): number | undefined {
   if (refine === 'unbounded') return undefined;
-  return isJudge(refine) ? refine.cap : refine;
+  return isDecision(refine) ? refine.cap : refine;
 }
 
 /** A refine loop's build round, followed by a record of what it changed. */
@@ -352,10 +352,10 @@ export function recordRoundChange(job: Job): Job {
 }
 
 /**
- * A review with a judge between its verdict and the send-back, for every
- * finding, a block included. The judge's history, the findings it skipped
+ * A review with a decision between its verdict and the send-back, for every
+ * finding, a block included. The decision's history, the findings it skipped
  * and a person's product answers live in `run`, which belongs to one run of
- * the graph. The judge reads what the graph gives a judge of this work
+ * the graph. The decision reads what the graph gives a decision of this work
  * (`shared.work`: the brief, the use case, the node's `desc` and `gate`,
  * its file and the workspace when the work began), this round's checks
  * and goal check verdicts (`shared.evidence()`), the latest findings, the
@@ -366,14 +366,14 @@ export function recordRoundChange(job: Job): Job {
  * calls impactful, and the findings it holds back go to the next round's
  * reviewers as `ctx.skippedFindings`. `before`, when set, runs ahead of the review each
  * round, and a result that is not a pass is the round's outcome with no
- * review and no judge.
+ * review and no decision.
  */
-export function judgedReview(work: RefinedWork, cfgJudge: Judge, review: Job, run: JudgedRun, before?: Job): Job {
+export function judgedReview(work: RefinedWork, cfgJudge: Decision, review: Job, run: JudgedRun, before?: Job): Job {
   const shared = run.shared;
   const judgedWork = shared.work;
   const identity = interactionIdentity({ brief: work.brief, config: work.config, cfgJudge });
   return async (ctx) => {
-    const checkpointPath = [...ctx.path, '@judge-review'];
+    const checkpointPath = [...ctx.path, '@decision-review'];
     let saved = savedInteraction(ctx, checkpointPath, identity);
     let { draft, changedLines, tree } = await readJudgedWork(ctx.workspace.dir, judgedWork, { draft: shared.previousDraft, tree: shared.rounds.at(-1)?.tree }, ctx.fingerprintExcludePaths);
     const savedState = saved?.state as unknown as JudgeState | undefined;
@@ -398,8 +398,8 @@ export function judgedReview(work: RefinedWork, cfgJudge: Judge, review: Job, ru
       // `before` has none, and writing an empty goals entry is just noise.
       const verdicts = goalVerdicts(checked);
       if (verdicts !== undefined) shared.goal = verdicts;
-      // A check can write or update the file the judge reads, the way a
-      // build produces it: read the work again so the judge and the round
+      // A check can write or update the file the decision reads, the way a
+      // build produces it: read the work again so the decision and the round
       // the record keeps describe the bytes it left.
       ({ draft, changedLines, tree } = await readJudgedWork(ctx.workspace.dir, judgedWork, { draft: shared.previousDraft, tree: shared.rounds.at(-1)?.tree }, ctx.fingerprintExcludePaths));
     }
@@ -407,8 +407,8 @@ export function judgedReview(work: RefinedWork, cfgJudge: Judge, review: Job, ru
       ...ctx,
       ...(shared.skipped.length ? { skippedFindings: shared.skipped } : {}),
     });
-    // Only a refusal goes to the judge: a pass stands, and a review still
-    // waiting for a person pauses the run before the judge is asked. A pass
+    // Only a refusal goes to the decision: a pass stands, and a review still
+    // waiting for a person pauses the run before the decision is asked. A pass
     // still carries the findings the earlier rounds held back: the list a
     // person reads before the work lands.
     if (reviewOutcome.status !== 'fail') {
@@ -420,12 +420,12 @@ export function judgedReview(work: RefinedWork, cfgJudge: Judge, review: Job, ru
     // run of it, and the rounds this one counted toward the review budget.
     // A round a red check sent back does not count toward it.
     const round = roundRule(run.base + run.reviewed(), cfgJudge.cap);
-    // A judge paused on a failed call, like a pending product decision, is
+    // A decision paused on a failed call, like a pending product decision, is
     // asked again over the state it saved: the same draft, findings and
     // evidence its first call read. `judgeRetry` on the checkpoint is what
     // tells the two apart: only a product decision waits on a person.
     const state: JudgeState = saved !== undefined ? savedState! : judgeState({
-      work: judgedWork, draft, tree, ...shared.evidence(), productFeedback: shared.productFeedback, latestFindings: findings, skipped: shared.skipped, rounds: shared.rounds, round: round.judge,
+      work: judgedWork, draft, tree, ...shared.evidence(), productFeedback: shared.productFeedback, latestFindings: findings, skipped: shared.skipped, rounds: shared.rounds, round: round.decision,
     });
     const result = await consultJudge(cfgJudge, state, ctx, ctx.path, {
       target: work.name, identity, pending: saved !== undefined && saved.judgeRetry !== true,
@@ -459,12 +459,12 @@ export function judgedReview(work: RefinedWork, cfgJudge: Judge, review: Job, ru
       throw error;
     };
     // A person's answer goes back to the builder as the next round; the
-    // judge sees the result only after that round has been reviewed.
+    // decision sees the result only after that round has been reviewed.
     if ('answer' in result) {
       // An answered product decision buys the round that applies it, on
       // every past-cap review it lands, each time one is asked and answered:
       // the person answering is the bound.
-      // The judge decided each finding before asking: the answer goes with the findings those decisions send back.
+      // The decision decided each finding before asking: the answer goes with the findings those decisions send back.
       const answered = judgedFindings(findings, { findings: result.state.decided }, result.state.skipped ?? [], state.round);
       shared.skipped = answered.skipped;
       // The person's call can let the work stand — an approval, "hold all",
@@ -498,7 +498,7 @@ export function judgedReview(work: RefinedWork, cfgJudge: Judge, review: Job, ru
         ...(minors.length ? { minorFindings: minors } : {}),
       };
     }
-    // The review's own summary lists every finding; when the judge decided
+    // The review's own summary lists every finding; when the decision decided
     // each one, the one-line reason stands in for it so the builder reads
     // only the findings it acts on. `converging` marks the round a spent cap
     // granted because the acted-on count fell, so the rounds rule lets it
@@ -515,18 +515,18 @@ export function judgedReview(work: RefinedWork, cfgJudge: Judge, review: Job, ru
 
 /**
  * A refined node's rounds. Its own reviews and the send-backs to it from
- * later nodes share one count of builds and one judge history for the run:
+ * later nodes share one count of builds and one decision history for the run:
  * the graph keeps both, so a send-back after the node's own reviews gets
- * only the refinements left, and a judge reads every round so far. `before`,
+ * only the refinements left, and a decision reads every round so far. `before`,
  * when set, runs ahead of the review each round, and a result that is not a
  * pass is the round's outcome with no review; `checkCap` bounds how often
  * that happens before the rounds stop with the check's failure. A stop the
- * judge decides, or the check cap ends, becomes the node's outcome. The
+ * decision decides, or the check cap ends, becomes the node's outcome. The
  * builds this run of the node started from are saved whenever anything in
  * it pauses for a person or its rounds advance, and a resume starts from
  * them. Each rejected round that another build follows saves the rounds so
  * far with its feedback, so a resume after a pause, an abort or a crash
- * runs the node again from the next round, with the judge's history, the
+ * runs the node again from the next round, with the decision's history, the
  * findings it skipped and the draft it last read.
  */
 export function refinedRounds(
@@ -542,7 +542,7 @@ export function refinedRounds(
   // A failed check sends the work straight back, bounded by `checkCap`
   // across the run (its own rounds and the send-backs to it, one count in
   // `shared.checkBacks`). The rounds stop with the check's failure; no
-  // judge or vote can waive it.
+  // decision or vote can waive it.
   const guardedBefore: Job | undefined = before === undefined ? undefined : async (ctx) => {
     const checked = await before(ctx);
     const shared = (ctx as JobContext & { [TARGET_ROUNDS]?: TargetRounds })[TARGET_ROUNDS];
@@ -577,7 +577,7 @@ export function refinedRounds(
   return declareWrites(copyJobMeta(async (ctx: JobContext) => {
     const shared = (ctx as JobContext & { [TARGET_ROUNDS]: TargetRounds })[TARGET_ROUNDS];
     if (shared === undefined) return body(ctx);
-    const checkpointPath = [...ctx.path, '@judge-rounds'];
+    const checkpointPath = [...ctx.path, '@decision-rounds'];
     const saved = savedInteraction(ctx, checkpointPath, identity) as { base?: number } | undefined;
     // The count this run counts on from: the graph's committed count, which a
     // send-back it accepted advanced, or the count a paused run had consumed
@@ -616,11 +616,11 @@ export function refinedRounds(
     const run: JudgedRun = { shared, base, reviewed: () => reviewed };
     // A body outcome that names a send-back route leaves the rounds now: the
     // graph routes it. Any other failure ends the rounds with the body's own
-    // failure — it is not the work the reviewers judge, and no feedback
+    // failure — it is not the work the reviewers decision, and no feedback
     // reaches it to build again. The error ends the loop before this round's
     // checks and reviewers take it for a rejection of the work. A retryable
     // failure the round's gates do not take goes back unanswered — the
-    // review and the judge never see it — so the loop's own retry draws on
+    // review and the decision never see it — so the loop's own retry draws on
     // the same bound `checkRounds` sets, defaulting to 3 where a node
     // declares no check budget of its own. An unbounded or judged node needs
     // it because it can retry indefinitely, while `rounds: N` spends each
@@ -645,7 +645,7 @@ export function refinedRounds(
       if (unreviewed !== undefined) {
         const error = unreviewed;
         unreviewed = undefined;
-        if ((isJudge(refine) || refine === 'unbounded') && (shared.failed += 1) > failBound) return unrunnable(error);
+        if ((isDecision(refine) || refine === 'unbounded') && (shared.failed += 1) > failBound) return unrunnable(error);
       }
       let outcome: Outcome;
       try {
@@ -683,7 +683,7 @@ export function refinedRounds(
       if (outcome.status === 'fail' && revisionFromOutcome(outcome)?.target === undefined) {
         const round = base + reviewed;
         // Each answered product decision past the cap buys its round, and
-        // the spent cap grants a round while the findings the judge acts on
+        // the spent cap grants a round while the findings the decision acts on
         // are still falling: both are marked on the send-back they bought.
         const granted = refinements !== undefined && round > refinements
           && (outcome.productDecision === true || outcome.converging === true);
@@ -705,16 +705,16 @@ export function refinedRounds(
     }, job);
     // The loop's bound is the most builds one invocation of it can make:
     // a first build and the review rounds `rounds` allows, plus the
-    // check-backs `checkRounds` allows when the node has checks. A judge
-    // sets no bound here: past the cap, `saveRejected` and the judge's own
+    // check-backs `checkRounds` allows when the node has checks. A decision
+    // sets no bound here: past the cap, `saveRejected` and the decision's own
     // routing decide each round, a product answer or a still-falling count
     // grants one and a pause waits on a person, so the count cannot be fixed
     // ahead of the rounds. It stays the same whatever `base` the run counts
     // on from, so the loop's saved checkpoint matches it on a resume. A red
     // check past `checkCap` ends the rounds in `guardedBefore`.
-    const max = refinements === undefined || isJudge(refine) ? undefined : refinements + 1 + (guardedBefore === undefined ? 0 : (checkCap ?? 0));
+    const max = refinements === undefined || isDecision(refine) ? undefined : refinements + 1 + (guardedBefore === undefined ? 0 : (checkCap ?? 0));
     let checkpointed = saved !== undefined;
-    const outcome = await rounds(declareWrites(routed(body), declared), saveRejected(isJudge(refine) ? judgedReview(work, refine, countedReview(review), run, countedBefore) : countedPlain), max)({
+    const outcome = await rounds(declareWrites(routed(body), declared), saveRejected(isDecision(refine) ? judgedReview(work, refine, countedReview(review), run, countedBefore) : countedPlain), max)({
       ...ctx,
       interactionCheckpoint(progress) {
         ctx.interactionCheckpoint?.(progress);
@@ -730,7 +730,7 @@ export function refinedRounds(
     shared.builds = base + Math.max(0, reviewed - 1);
     const stop = outcome.status === 'fail' && outcome.error ? roundStops.get(outcome.error) : undefined;
     return stop ? { ...outcome, ...stop } : outcome;
-  }, rounds(body, plain, refinements === undefined || isJudge(refine) ? undefined : refinements + 1 + (guardedBefore === undefined ? 0 : (checkCap ?? 0)))), declared);
+  }, rounds(body, plain, refinements === undefined || isDecision(refine) ? undefined : refinements + 1 + (guardedBefore === undefined ? 0 : (checkCap ?? 0)))), declared);
 }
 
 /* ------------------------------------------------------------------ */
@@ -995,10 +995,10 @@ async function missingWrites(dir: string, files: readonly string[], nonEmpty = f
  * order, then the `file` the build must produce, then its `goal` check. The
  * file is looked for after the checks so a check that builds it, the way
  * `pnpm build` produces its output, gets to run first. A result that is not
- * a pass is the round's outcome — no reviewers and no judge that round. A
+ * a pass is the round's outcome — no reviewers and no decision that round. A
  * red check or a missing file draws on `checkRounds`; an unmet goal counts
  * as a review round, the same round a standalone goal check's send-back
- * counts as. Each check's result is kept on the shared rounds so the judge
+ * counts as. Each check's result is kept on the shared rounds so the decision
  * reads it ahead of the graph's own check steps. A `goal` covers a missing
  * `file`: its verdicts already say what is not there.
  */
@@ -1012,7 +1012,7 @@ function nodeBefore(name: string, node: DagNode, refine: Review): Job | undefine
   if (artifact === undefined && !checks.length && refine.goal === undefined) return undefined;
   return async (ctx) => {
     const shared = (ctx as JobContext & { [TARGET_ROUNDS]?: TargetRounds })[TARGET_ROUNDS];
-    const collected: JudgeCheck[] = [];
+    const collected: DecisionCheck[] = [];
     for (const check of checks) {
       const meta = jobMeta(check);
       const outcome = await check({ ...ctx, depth: ctx.depth + 1, path: [...ctx.path, String(meta?.name ?? 'check')] });
@@ -1076,7 +1076,7 @@ function reviewerJob(
     `Review target: ${target.length ? target.join(', ') : 'the work the node did'}.`,
     node.desc === undefined ? undefined : `Task: ${node.desc}`,
     node.gate === undefined ? undefined : `Gate: ${node.gate}`,
-    'Judge only that target against this node gate; do not require files from another node.',
+    'Assess only that target against this node gate; do not require files from another node.',
     definition.scope === undefined ? undefined : `Scope: ${definition.scope}`,
   ].filter((line): line is string => line !== undefined).join('\n');
   // The job's label names the node and the reviewer, the way a workflow
@@ -1158,7 +1158,7 @@ function nodePanel(
  * Compile a `dag()` node to the job it runs. `agent` seats become agent
  * jobs whose feedback the kept send-backs carry; `refine` wraps the build
  * in the shared rounds machinery: its own checks, goal check and reviewers
- * each round, and the `rounds` or `judge` policy the send-backs to it share.
+ * each round, and the `rounds` or `decision` policy the send-backs to it share.
  * A `fixer` seat, when declared, repairs the work on the kept findings; the
  * node's own agent is the default.
  */

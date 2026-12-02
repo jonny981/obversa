@@ -2,7 +2,7 @@
  * The same intent, written as a reviewed `workflow()` stage, as a `dag()`
  * (a writer node with its `refine` and a review node that sends back) and, where it applies, as
  * a `loop()` with a graph body, behaves the same: the same outcome, the same
- * number of builds, the same judge consultations and the same judge input.
+ * number of builds, the same decision consultations and the same decision input.
  */
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -11,7 +11,7 @@ import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { agentJob, approval, commandJob, createStoredCallbackClient, dag, exitCodeFor, fnJob, goalCheck, judge, kickback, loop, LoopError, person, review as buildReview, reviewPanel, revisionRequest, run, stage, workflow } from '../src/api.ts';
+import { agentJob, approval, commandJob, createStoredCallbackClient, dag, exitCodeFor, fnJob, goalCheck, decision, kickback, loop, LoopError, person, review as buildReview, reviewPanel, revisionRequest, run, stage, workflow } from '../src/api.ts';
 import type { AgentRequest, InteractionBinding, InteractionResponse, Job, LoopEvent, Outcome, RunResult, StoredCallbackClient, TeamSeat, WorkflowRole } from '../src/api.ts';
 import { outcomeFromAgentText } from '../src/workflow-agent-response.ts';
 import { MockEngine } from '../src/testing.ts';
@@ -50,15 +50,15 @@ function scripted(replies: readonly unknown[], calls: string[], timeouts: (numbe
   });
 }
 
-/** The judge asks the round questions in this call: not only `finding-*` scores. */
+/** The decision asks the round questions in this call: not only `finding-*` scores. */
 function isRoundCall(prompt: string): boolean {
   const { questions } = JSON.parse(prompt) as { questions: Record<string, unknown> };
   return Object.keys(questions).some((key) => !key.startsWith('finding-'));
 }
 
 /**
- * Scripted judge replies, one per round. With per-finding judging a round
- * asks the judge twice — the finding scores, then the round questions — and
+ * Scripted decision replies, one per round. With per-finding judging a round
+ * asks the decision twice — the finding scores, then the round questions — and
  * both calls read the same round's reply. `calls` records every request.
  */
 function scriptedJudge(replies: readonly unknown[], calls: string[], timeouts: (number | undefined)[] = []) {
@@ -74,7 +74,7 @@ function scriptedJudge(replies: readonly unknown[], calls: string[], timeouts: (
 interface Intent {
   /** One list of replies per reviewer, by round. */
   readonly reviews: readonly (readonly unknown[])[];
-  /** A number of refinements, or a judge's options and replies. */
+  /** A number of refinements, or a decision's options and replies. */
   readonly refine: number | { readonly cap?: number; readonly replies: readonly unknown[]; readonly interaction?: InteractionBinding; readonly perFinding?: boolean };
   /** Reviewers that must pass for the round to pass; every one by default. */
   readonly agree?: number;
@@ -105,22 +105,22 @@ interface Intent {
   readonly repo?: (dir: string) => Promise<void>;
   /** The run works in this folder of the repository, not at its top. */
   readonly folder?: string;
-  /** The run's `judgeContextLimit`. */
-  readonly judgeContextLimit?: number;
+  /** The run's `decisionContextLimit`. */
+  readonly decisionContextLimit?: number;
 }
 
 interface Built {
   readonly job: Job;
   readonly writer: string[];
   readonly reviewer: string[];
-  readonly judge: string[];
+  readonly decision: string[];
   readonly judgeTimeouts: (number | undefined)[];
   readonly goal: string[];
 }
 
 /** The same intent, in the form asked for. */
 function build(form: Form, intent: Intent): Built {
-  const calls = { writer: [] as string[], reviewer: [] as string[], judge: [] as string[], judgeTimeouts: [] as (number | undefined)[], goal: [] as string[] };
+  const calls = { writer: [] as string[], reviewer: [] as string[], decision: [] as string[], judgeTimeouts: [] as (number | undefined)[], goal: [] as string[] };
   const writerEngine = new MockEngine((req: AgentRequest) => {
     calls.writer.push(req.prompt);
     const draft = intent.unchanged ? 'draft' : `draft ${calls.writer.length}`;
@@ -144,7 +144,7 @@ function build(form: Form, intent: Intent): Built {
   const judgeOf = typeof intent.refine === 'number' ? undefined : intent.refine;
   const refine = judgeOf === undefined
     ? intent.refine as number
-    : judge(seat(scriptedJudge(judgeOf.replies, calls.judge, calls.judgeTimeouts), 'judge-mock'), {
+    : decision(seat(scriptedJudge(judgeOf.replies, calls.decision, calls.judgeTimeouts), 'decision-mock'), {
       ...(judgeOf.cap !== undefined ? { cap: judgeOf.cap } : {}),
       ...(judgeOf.interaction ? { interaction: judgeOf.interaction } : {}),
       ...(judgeOf.perFinding !== undefined ? { perFinding: judgeOf.perFinding } : {}),
@@ -226,7 +226,7 @@ function build(form: Form, intent: Intent): Built {
   });
 
   if (form === 'loop') {
-    if (typeof refine !== 'number') throw new Error('a loop takes no judge');
+    if (typeof refine !== 'number') throw new Error('a loop takes no decision');
     return {
       ...calls,
       job: loop({ name: 'page', max: refine + 1, body: dag({ name: 'build', nodes: { write: { job: writer, file: 'page.md' } } }), review: panel() }),
@@ -253,7 +253,7 @@ function build(form: Form, intent: Intent): Built {
       nodes: {
         ...(intent.lint ? { lint: commandJob('lint', intent.lint) } : {}),
         write: {
-          refine: buildReview(typeof refine === 'number' ? { rounds: refine } : { judge: refine }),
+          refine: buildReview(typeof refine === 'number' ? { rounds: refine } : { decision: refine }),
           job: writer,
           file: 'page.md',
           ...(intent.lint ? { needs: 'lint' } : {}),
@@ -283,7 +283,7 @@ function verdict(form: Form, result: RunResult): Outcome {
   return result.outcome;
 }
 
-/** Everything the judge reads, in its four labelled parts, and what the size limit cut. */
+/** Everything the decision reads, in its four labelled parts, and what the size limit cut. */
 type Packet = Record<'why' | 'what' | 'how' | 'when', Record<string, unknown>> & { cut?: string[] };
 function judgeInput(prompt: string): Packet {
   return (JSON.parse(prompt) as { state: Packet }).state;
@@ -298,12 +298,12 @@ async function runForm(form: Form, intent: Intent) {
   const result = await run(built.job, {
     cwd,
     onEvent: (event) => events.push(event),
-    ...(intent.judgeContextLimit !== undefined ? { judgeContextLimit: intent.judgeContextLimit } : {}),
+    ...(intent.decisionContextLimit !== undefined ? { decisionContextLimit: intent.decisionContextLimit } : {}),
   });
   return { ...built, result, events, verdict: verdict(form, result) };
 }
 
-/** Run every form, check each against `expected`, and check they agree on the judge's input. */
+/** Run every form, check each against `expected`, and check they agree on the decision's input. */
 async function sameInEveryForm(forms: readonly Form[], intent: Intent, expected: {
   readonly status: Outcome['status'];
   readonly builds: number;
@@ -315,15 +315,15 @@ async function sameInEveryForm(forms: readonly Form[], intent: Intent, expected:
     expect(ran.result.outcome.status, `${form}: outcome`).toBe(expected.status);
     expect(exitCodeFor(ran.result.outcome), `${form}: exit code`).toBe(exitCodeFor({ status: expected.status }));
     expect(ran.writer, `${form}: builds`).toHaveLength(expected.builds);
-    // A consultation is one round's asks of the judge: with per-finding
+    // A consultation is one round's asks of the decision: with per-finding
     // judging that is two calls — the finding scores, then the round
     // questions — so the count reads the round calls.
-    expect(ran.judge.filter(isRoundCall), `${form}: judge consultations`).toHaveLength(expected.judged ?? 0);
+    expect(ran.decision.filter(isRoundCall), `${form}: decision consultations`).toHaveLength(expected.judged ?? 0);
     runs.push({ form, ...ran });
   }
   const [first, ...rest] = runs;
   for (const other of rest) {
-    expect(other.judge.map(judgeInput), `${other.form} judge input`).toEqual(first!.judge.map(judgeInput));
+    expect(other.decision.map(judgeInput), `${other.form} decision input`).toEqual(first!.decision.map(judgeInput));
   }
   return runs;
 }
@@ -384,41 +384,41 @@ describe('the same intent in every form', () => {
     }
   });
 
-  it('a judge with no cap lets the work stand when it says it holds', async () => {
+  it('a decision with no cap lets the work stand when it says it holds', async () => {
     const runs = await sameInEveryForm(['workflow', 'dag'], {
       reviews: [[REVISE]],
       refine: { perFinding: false, replies: [round('continue'), round('holds')] },
     }, { status: 'pass', builds: 2, judged: 2 });
-    for (const { form, judge: prompts, events } of runs) {
+    for (const { form, decision: prompts, events } of runs) {
       expect(judgeInput(prompts[0]!), form).toMatchObject({ when: { round: 1, rounds: [], limit: expect.stringContaining('No round limit') } });
-      // The judge reads what the work is for and the file it reviews.
+      // The decision reads what the work is for and the file it reviews.
       expect(judgeInput(prompts[0]!), form).toMatchObject({ why: { useCase: 'a reader gets a clear, short page.' }, what: { file: 'page.md', draft: 'draft 1' } });
       expect(judgeInput(prompts[1]!), form).toMatchObject({ what: { draft: 'draft 2' }, when: { rounds: [{ round: 1, changedLines: 1 }] } });
       expect(judgeInput(prompts[1]!), form).toMatchObject({ when: { round: 2, rounds: [{ round: 1 }] } });
-      // The record names the target and the round of each judge decision.
-      const judged = events.filter((e): e is Extract<LoopEvent, { kind: 'refine:judge' }> => e.kind === 'refine:judge');
+      // The record names the target and the round of each decision.
+      const judged = events.filter((e): e is Extract<LoopEvent, { kind: 'refine:decision' }> => e.kind === 'refine:decision');
       expect(judged.map((e) => ({ target: e.target, round: e.round })), form).toEqual([{ target: 'write', round: 1 }, { target: 'write', round: 2 }]);
     }
   });
 
-  it('not_converging fails the work with the last findings and the judge\'s reason', async () => {
+  it('not_converging fails the work with the last findings and the decision\'s reason', async () => {
     const runs = await sameInEveryForm(['workflow', 'dag'], {
       reviews: [[REVISE]],
       refine: { perFinding: false, replies: [round('continue'), round('not_converging')] },
     }, { status: 'fail', builds: 2, judged: 2 });
     for (const { form, verdict: outcome } of runs) {
       expect(outcome.status, form).toBe('fail');
-      expect(outcome.summary, form).toContain('the judge chose not_converging');
+      expect(outcome.summary, form).toContain('the decision chose not_converging');
       expect(outcome.revision?.findings?.map((f) => f.evidence), form).toEqual([FINDING.evidence]);
     }
   });
 
-  it('a cap of 1 allows one refinement, and the judge answers the last round', async () => {
+  it('a cap of 1 allows one refinement, and the decision answers the last round', async () => {
     const runs = await sameInEveryForm(['workflow', 'dag'], {
       reviews: [[REVISE]],
       refine: { cap: 1, perFinding: false, replies: [round('continue')] },
     }, { status: 'fail', builds: 2, judged: 2 });
-    for (const { form, judge: prompts, verdict: outcome } of runs) {
+    for (const { form, decision: prompts, verdict: outcome } of runs) {
       expect(judgeInput(prompts[0]!).when, form).not.toHaveProperty('lastRound');
       expect(judgeInput(prompts[1]!), form).toMatchObject({ when: { round: 2, cap: 1, lastRound: true } });
       expect(outcome.summary, form).toContain('the cap of 1');
@@ -426,7 +426,7 @@ describe('the same intent in every form', () => {
     }
   });
 
-  it('a judge that says the last round holds lets the work stand with its findings open', async () => {
+  it('a decision that says the last round holds lets the work stand with its findings open', async () => {
     const runs = await sameInEveryForm(['workflow', 'dag'], {
       reviews: [[REVISE]],
       refine: { cap: 1, perFinding: false, replies: [round('continue'), round('holds')] },
@@ -438,7 +438,7 @@ describe('the same intent in every form', () => {
     }
   });
 
-  it('a block the judge calls impactful goes back to the writer, and what it held back reaches the next reviewers', async () => {
+  it('a block the decision calls impactful goes back to the writer, and what it held back reaches the next reviewers', async () => {
     const runs = await sameInEveryForm(['workflow', 'dag'], {
       reviews: [[{ status: 'revise', summary: 'two findings', findings: [REAL, TASTE] }, PASS]],
       refine: { replies: [perFinding()] },
@@ -451,7 +451,7 @@ describe('the same intent in every form', () => {
     }
   });
 
-  it('a goal check\'s unmet requirement goes back without the reviews or the judge, and counts as a round', async () => {
+  it('a goal check\'s unmet requirement goes back without the reviews or the decision, and counts as a round', async () => {
     const unmet = { requirements: [{ requirement: 'Says who it is for', verdict: 'unmet', evidence: 'no audience' }] };
     const met = { requirements: [{ requirement: 'Says who it is for', verdict: 'met', evidence: 'line 1' }] };
     const runs = await sameInEveryForm(['workflow', 'dag'], {
@@ -459,7 +459,7 @@ describe('the same intent in every form', () => {
       goal: [unmet, met],
       refine: { cap: 2, perFinding: false, replies: [round('continue')] },
     }, { status: 'pass', builds: 3, judged: 1 });
-    for (const { form, judge: prompts, reviewer } of runs) {
+    for (const { form, decision: prompts, reviewer } of runs) {
       expect(reviewer, form).toHaveLength(2);
       expect(judgeInput(prompts[0]!), form).toMatchObject({ when: { round: 2, cap: 2, rounds: [] } });
     }
@@ -470,7 +470,7 @@ describe('the same intent in every form', () => {
     await sameInEveryForm(['workflow', 'dag'], { reviews: [[PASS]], goal: [unmet], refine: 1 }, { status: 'fail', builds: 2 });
   });
 
-  it('a product decision answered before the cap goes to the writer, and the judge sees it next round', async () => {
+  it('a product decision answered before the cap goes to the writer, and the decision sees it next round', async () => {
     const interaction: InteractionBinding = {
       id: 'product-decision',
       responseSchema: { type: 'object' },
@@ -480,7 +480,7 @@ describe('the same intent in every form', () => {
       reviews: [[REVISE]],
       refine: { cap: 3, interaction, perFinding: false, replies: [{ product_decision: { noul: 0.9 }, stop_reason: { choice: 'continue', confidence: 0.95 } }, round('holds')] },
     }, { status: 'pass', builds: 2, judged: 2 });
-    for (const { form, writer, judge: prompts } of runs) {
+    for (const { form, writer, decision: prompts } of runs) {
       expect(writer[1], form).toContain('Write for new users.');
       expect(judgeInput(prompts[1]!), form).toMatchObject({ why: { productFeedback: [{ prompt: 'Write for new users.' }] }, when: { round: 2 } });
     }
@@ -495,11 +495,11 @@ describe('the same intent in every form', () => {
       ]],
       refine: { cap: 1, replies: [perFinding()] },
     }, { status: 'pass', builds: 3, judged: 2 });
-    for (const { form, writer, judge: prompts, events } of runs) {
-      // The granted round carries only the finding the judge acted on.
+    for (const { form, writer, decision: prompts, events } of runs) {
+      // The granted round carries only the finding the decision acted on.
       expect(writer[2], form).toContain(REAL.evidence);
       expect(judgeInput(prompts.filter(isRoundCall)[1]!), form).toMatchObject({ when: { round: 2, cap: 1, lastRound: true } });
-      const judged = events.filter((e): e is Extract<LoopEvent, { kind: 'refine:judge' }> => e.kind === 'refine:judge');
+      const judged = events.filter((e): e is Extract<LoopEvent, { kind: 'refine:decision' }> => e.kind === 'refine:decision');
       expect(judged[1], form).toMatchObject({ route: 'again', reason: expect.stringContaining('one more round is granted') });
     }
   });
@@ -514,7 +514,7 @@ describe('the same intent in every form', () => {
       ]],
       refine: { cap: 1, replies: [perFinding()] },
     }, { status: 'pass', builds: 4, judged: 3 });
-    for (const { form, writer, judge: prompts } of runs) {
+    for (const { form, writer, decision: prompts } of runs) {
       expect(writer[3], form).toContain(REAL.evidence);
       expect(judgeInput(prompts.filter(isRoundCall)[2]!), form).toMatchObject({ when: { round: 3, cap: 1, lastRound: true } });
     }
@@ -542,7 +542,7 @@ describe('the same intent in every form', () => {
       expect(writer[2], form).toContain('Keep the audience fix.');
       expect(writer[2], form).toContain(REAL.evidence);
     }
-    // The pause attaches the open findings and what the judge would do with them.
+    // The pause attaches the open findings and what the decision would do with them.
     for (const material of materials) {
       expect(material).toMatchObject({ capPause: true, latestFindings: [{ evidence: REAL.evidence }], decided: [{ decision: 'act' }] });
     }
@@ -607,13 +607,13 @@ describe('the same intent in every form', () => {
     }
   });
 
-  it('a person reviewer with a judge consults the judge on each refusal', async () => {
+  it('a person reviewer with a decision consults the decision on each refusal', async () => {
     const runs = await sameInEveryForm(['workflow', 'dag'], {
       reviews: [],
       person: ['Say who the page is for.', null],
       refine: { perFinding: false, replies: [round('continue')] },
     }, { status: 'pass', builds: 2, judged: 1 });
-    for (const { form, judge: prompts, writer } of runs) {
+    for (const { form, decision: prompts, writer } of runs) {
       expect(judgeInput(prompts[0]!), form).toMatchObject({ how: { findings: [{ severity: 'block', evidence: 'Say who the page is for.' }] }, when: { round: 1 } });
       expect(writer[1], form).toContain('Say who the page is for.');
     }
@@ -646,13 +646,13 @@ describe('the same intent in every form', () => {
     }, { status: 'fail', builds: 2 });
   });
 
-  it('a later step\'s send-back counts on from the stage\'s own rounds, and the judge reads every round', async () => {
+  it('a later step\'s send-back counts on from the stage\'s own rounds, and the decision reads every round', async () => {
     const runs = await sameInEveryForm(['workflow', 'dag'], {
       reviews: [[{ status: 'revise', summary: 'two findings', findings: [REAL, TASTE] }, PASS]],
       approve: [{ status: 'revise', summary: 'one finding', findings: [REAL] }, PASS],
       refine: { cap: 2, replies: [perFinding()] },
     }, { status: 'pass', builds: 3, judged: 2 });
-    for (const { form, judge: prompts, reviewer, events } of runs) {
+    for (const { form, decision: prompts, reviewer, events } of runs) {
       expect(judgeInput(prompts.filter(isRoundCall)[1]!), form).toMatchObject({ when: {
         round: 2,
         cap: 2,
@@ -660,14 +660,14 @@ describe('the same intent in every form', () => {
         skipped: [{ round: 1, finding: { evidence: TASTE.evidence } }],
       } });
       expect(judgeInput(prompts.filter(isRoundCall)[1]!).when, form).not.toHaveProperty('lastRound');
-      // The stage's own reviewers read, on the third build, what the judge held back.
+      // The stage's own reviewers read, on the third build, what the decision held back.
       expect(reviewer[2], form).toContain(TASTE.evidence);
-      const judged = events.filter((e): e is Extract<LoopEvent, { kind: 'refine:judge' }> => e.kind === 'refine:judge');
+      const judged = events.filter((e): e is Extract<LoopEvent, { kind: 'refine:decision' }> => e.kind === 'refine:decision');
       expect(judged.map((e) => ({ target: e.target, round: e.round })), form).toEqual([{ target: 'write', round: 1 }, { target: 'write', round: 2 }]);
     }
   });
 
-  it('the judge runs inside the time limit of the node that holds the review', async () => {
+  it('the decision runs inside the time limit of the node that holds the review', async () => {
     const runs = await sameInEveryForm(['workflow', 'dag'], {
       reviews: [[REVISE]],
       refine: { perFinding: false, replies: [round('holds')] },
@@ -693,7 +693,7 @@ function editNotes(dir: string, changes: Readonly<Record<number, string>>): void
   writeFileSync(join(dir, 'notes.md'), `${lines.join('\n')}\n`);
 }
 
-describe('what the judge reads, the same in every form', () => {
+describe('what the decision reads, the same in every form', () => {
   it('the why: what the work is for, and the target\'s desc and gate', async () => {
     const runs = await sameInEveryForm(['workflow', 'dag'], {
       reviews: [[REVISE]],
@@ -701,13 +701,13 @@ describe('what the judge reads, the same in every form', () => {
       gate: 'A new reader knows who the page is for.',
       refine: { perFinding: false, replies: [round('holds')] },
     }, { status: 'pass', builds: 1, judged: 1 });
-    for (const { form, judge: prompts } of runs) {
+    for (const { form, decision: prompts } of runs) {
       expect(judgeInput(prompts[0]!).why, form).toEqual({
         useCase: 'a reader gets a clear, short page.',
         desc: 'Write the welcome page.',
         gate: 'A new reader knows who the page is for.',
       });
-      // The brief reaches the judge as the lines a finding touches; this
+      // The brief reaches the decision as the lines a finding touches; this
       // finding shares no content word with it, so it reads the whole
       // brief — a missed match never means no context.
       const [finding] = judgeInput(prompts[0]!).how.findings as { brief?: string }[];
@@ -723,7 +723,7 @@ describe('what the judge reads, the same in every form', () => {
       edit: (dir, build) => editNotes(dir, build === 1 ? { 5: 'line 5 changed', 50: 'line 50 changed' } : { 5: 'line 5 changed', 50: 'line 50 fixed' }),
       refine: { perFinding: false, replies: [round('continue'), round('holds')] },
     }, { status: 'pass', builds: 2, judged: 2 });
-    for (const { form, judge: prompts } of runs) {
+    for (const { form, decision: prompts } of runs) {
       const first = judgeInput(prompts[0]!);
       expect(first.what.changedFiles, form).toEqual([
         { path: 'notes.md', added: 2, removed: 2 },
@@ -750,7 +750,7 @@ describe('what the judge reads, the same in every form', () => {
       edit: (dir) => rmSync(join(dir, 'notes.md'), { force: true }),
       refine: { perFinding: false, replies: [round('holds')] },
     }, { status: 'pass', builds: 1, judged: 1 });
-    for (const { form, judge: prompts } of runs) {
+    for (const { form, decision: prompts } of runs) {
       const { what, how } = judgeInput(prompts[0]!);
       expect(what.changedFiles, form).toContainEqual({ path: 'notes.md', added: 0, removed: 60 });
       const [finding] = how.findings as { diff?: string }[];
@@ -767,7 +767,7 @@ describe('what the judge reads, the same in every form', () => {
       edit: (dir) => editNotes(dir, { 50: 'line 50 changed' }),
       refine: { perFinding: false, replies: [round('holds')] },
     }, { status: 'pass', builds: 1, judged: 1 });
-    for (const { form, judge: prompts } of runs) {
+    for (const { form, decision: prompts } of runs) {
       const { what } = judgeInput(prompts[0]!);
       expect(what.changedFiles, form).toEqual([
         { path: 'docs/notes.md', added: 1, removed: 1 },
@@ -805,7 +805,7 @@ describe('what the judge reads, the same in every form', () => {
       },
       refine: { perFinding: false, replies: [round('holds')] },
     }, { status: 'pass', builds: 1, judged: 1 });
-    for (const { form, judge: prompts } of runs) {
+    for (const { form, decision: prompts } of runs) {
       const findings = judgeInput(prompts[0]!).how.findings as { diff?: string }[];
       expect(findings, form).toHaveLength(4);
       for (const [index, file] of ['Dockerfile', 'Makefile', '.gitignore', 'app/[id]/page.tsx'].entries()) {
@@ -841,7 +841,7 @@ describe('what the judge reads, the same in every form', () => {
       },
       refine: { perFinding: false, replies: [round('holds')] },
     }, { status: 'pass', builds: 1, judged: 1 });
-    for (const { form, judge: prompts } of runs) {
+    for (const { form, decision: prompts } of runs) {
       const findings = judgeInput(prompts[0]!).how.findings as { diff?: string }[];
       expect(findings, form).toHaveLength(2);
       expect(findings[0]!.diff, form).toContain('+src/index.ts changed');
@@ -857,7 +857,7 @@ describe('what the judge reads, the same in every form', () => {
       check: ['node', '-e', 'console.log("FAIL: expected 2, got 3");process.exit(1)'],
       refine: { perFinding: false, replies: [round('holds')] },
     }, { status: 'pass', builds: 1, judged: 1 });
-    for (const { form, judge: prompts } of runs) {
+    for (const { form, decision: prompts } of runs) {
       const checks = judgeInput(prompts[0]!).how.checks as { name: string; command: string; status: string; output: string }[];
       expect(checks, form).toEqual([{
         name: 'check',
@@ -868,14 +868,14 @@ describe('what the judge reads, the same in every form', () => {
     }
   });
 
-  it('the how: a failed check the judge let stand still reads as failed when a later check fails', async () => {
+  it('the how: a failed check the decision let stand still reads as failed when a later check fails', async () => {
     const runs = await sameInEveryForm(['workflow', 'dag'], {
       reviews: [[PASS]],
       check: ['node', '-e', 'console.log("FAIL: first check");process.exit(1)'],
       secondCheck: ['node', '-e', 'console.log("FAIL: second check");process.exit(1)'],
       refine: { perFinding: false, replies: [round('holds')] },
     }, { status: 'pass', builds: 1, judged: 2 });
-    for (const { form, judge: prompts } of runs) {
+    for (const { form, decision: prompts } of runs) {
       const checks = judgeInput(prompts[1]!).how.checks as { name: string; status: string; output?: string }[];
       expect(checks.map(({ name, status }) => ({ name, status })), form).toEqual([
         { name: 'check', status: 'fail' },
@@ -885,24 +885,24 @@ describe('what the judge reads, the same in every form', () => {
     }
   });
 
-  it('the how: a check that ran before the writer reaches the judge of the writer\'s own review', async () => {
+  it('the how: a check that ran before the writer reaches the decision of the writer\'s own review', async () => {
     const runs = await sameInEveryForm(['workflow', 'dag'], {
       reviews: [[REVISE]],
       lint: ['node', '-e', 'process.exit(0)'],
       refine: { perFinding: false, replies: [round('holds')] },
     }, { status: 'pass', builds: 1, judged: 1 });
-    for (const { form, judge: prompts } of runs) {
+    for (const { form, decision: prompts } of runs) {
       expect(judgeInput(prompts[0]!).how.checks, form).toEqual([{ name: 'lint', command: 'node -e process.exit(0)', status: 'pass' }]);
     }
   });
 
-  it('the how: a check after a review that sends the work back has not run, so the judge of that review reads no result for it', async () => {
+  it('the how: a check after a review that sends the work back has not run, so the decision of that review reads no result for it', async () => {
     const runs = await sameInEveryForm(['workflow', 'dag'], {
       reviews: [[REVISE]],
       check: ['node', '-e', 'process.exit(0)'],
       refine: { perFinding: false, replies: [round('holds')] },
     }, { status: 'pass', builds: 1, judged: 1 });
-    for (const { form, judge: prompts } of runs) {
+    for (const { form, decision: prompts } of runs) {
       expect(judgeInput(prompts[0]!).how.checks, form).toBeUndefined();
     }
   });
@@ -914,12 +914,12 @@ describe('what the judge reads, the same in every form', () => {
       goal: [met],
       refine: { perFinding: false, replies: [round('holds')] },
     }, { status: 'pass', builds: 1, judged: 1 });
-    for (const { form, judge: prompts } of runs) {
+    for (const { form, decision: prompts } of runs) {
       expect(judgeInput(prompts[0]!).how.goal, form).toEqual(met.requirements);
     }
   });
 
-  it('the how: with two targets, each judge reads only its own target\'s goal check', async () => {
+  it('the how: with two targets, each decision reads only its own target\'s goal check', async () => {
     const intro = { requirements: [{ requirement: 'Greets the reader', verdict: 'met', evidence: 'intro.md:1 says hello' }] };
     const page = { requirements: [{ requirement: 'Says who it is for', verdict: 'met', evidence: 'page.md:1 names new staff' }] };
     const inputs: Partial<Record<'workflow' | 'dag', string[]>> = {};
@@ -932,7 +932,7 @@ describe('what the judge reads, the same in every form', () => {
       });
       const reviewer = new MockEngine(() => JSON.stringify(REVISE));
       const goalSeat = (reply: unknown) => seat(scripted([reply], []), 'goal-mock', ['Read']);
-      const judgeSeat = seat(scripted([round('holds')], judged), 'judge-mock');
+      const judgeSeat = seat(scripted([round('holds')], judged), 'decision-mock');
       const job = form === 'workflow'
         ? workflow('pages', {
           brief: BRIEF,
@@ -942,8 +942,8 @@ describe('what the judge reads, the same in every form', () => {
             reviewer: [seat(reviewer, 'reviewer-1', ['Read'])],
           },
           stages: [
-            stage('intro', { agent: 'introWriter', writes: 'intro.md', reviewedBy: 'reviewer', refine: judge(judgeSeat, { perFinding: false }), goal: goalSeat(intro) }),
-            stage('page', { agent: 'pageWriter', writes: 'page.md', reviewedBy: 'reviewer', refine: judge(judgeSeat, { perFinding: false }), goal: goalSeat(page) }),
+            stage('intro', { agent: 'introWriter', writes: 'intro.md', reviewedBy: 'reviewer', refine: decision(judgeSeat, { perFinding: false }), goal: goalSeat(intro) }),
+            stage('page', { agent: 'pageWriter', writes: 'page.md', reviewedBy: 'reviewer', refine: decision(judgeSeat, { perFinding: false }), goal: goalSeat(page) }),
           ],
         })
         : (() => {
@@ -958,10 +958,10 @@ describe('what the judge reads, the same in every form', () => {
             brief: BRIEF,
             useCase: 'a reader gets a clear, short page.',
             nodes: {
-              intro: { refine: buildReview({ judge: judge(judgeSeat, { perFinding: false }) }), job: writer('intro.md'), file: 'intro.md' },
+              intro: { refine: buildReview({ decision: decision(judgeSeat, { perFinding: false }) }), job: writer('intro.md'), file: 'intro.md' },
               'intro-goal': { needs: 'intro', job: goalCheck(goalSeat(intro), { target: 'intro', text: BRIEF }), sendsBackTo: ['intro'] },
               'intro-review': { needs: 'intro-goal', job: panel('intro'), sendsBackTo: ['intro'] },
-              page: { needs: 'intro-review', refine: buildReview({ judge: judge(judgeSeat, { perFinding: false }) }), job: writer('page.md'), file: 'page.md' },
+              page: { needs: 'intro-review', refine: buildReview({ decision: decision(judgeSeat, { perFinding: false }) }), job: writer('page.md'), file: 'page.md' },
               'page-goal': { needs: 'page', job: goalCheck(goalSeat(page), { target: 'page', text: BRIEF }), sendsBackTo: ['page'] },
               'page-review': { needs: 'page-goal', job: panel('page'), sendsBackTo: ['page'] },
             },
@@ -981,7 +981,7 @@ describe('what the judge reads, the same in every form', () => {
       reviews: [[REVISE]],
       refine: { perFinding: false, replies: [round('holds')] },
     }, { status: 'pass', builds: 1, judged: 1 });
-    for (const { form, judge: prompts } of runs) {
+    for (const { form, decision: prompts } of runs) {
       // The finding shares no content word with the brief, so it carries
       // the whole brief — a missed match never means no context.
       expect(judgeInput(prompts[0]!).how.findings, form).toEqual([{ id: 'finding-1', reviewer: 'write-1', ...FINDING, brief: BRIEF }]);
@@ -993,12 +993,12 @@ describe('what the judge reads, the same in every form', () => {
       reviews: [[{ status: 'revise', summary: 'two findings', findings: [REAL, TASTE] }, { status: 'revise', summary: 'one finding', findings: [TASTE] }]],
       refine: { replies: [perFinding(), perFinding(round('holds'))] },
     }, { status: 'pass', builds: 2, judged: 2 });
-    for (const { form, judge: prompts } of runs) {
+    for (const { form, decision: prompts } of runs) {
       const when = judgeInput(prompts.filter(isRoundCall)[1]!).when;
       expect(when.rounds, form).toMatchObject([{
         round: 1,
         acted: 1,
-        decision: 'the judge acts on 1 of 2 findings',
+        decision: 'the decision acts on 1 of 2 findings',
       }]);
       // The finding round 1 held back keeps its reason, level and confidence.
       expect(when.skipped, form).toMatchObject([{
@@ -1011,20 +1011,20 @@ describe('what the judge reads, the same in every form', () => {
     }
   });
 
-  it('a change over the size limit is cut, and the judge and the record say what was cut', async () => {
+  it('a change over the size limit is cut, and the decision and the record say what was cut', async () => {
     const runs = await sameInEveryForm(['workflow', 'dag'], {
       reviews: [[REVISE]],
       edit: (dir) => writeFileSync(join(dir, 'page.md'), 'x'.repeat(10_000)),
-      judgeContextLimit: 2_000,
+      decisionContextLimit: 2_000,
       refine: { perFinding: false, replies: [round('holds')] },
     }, { status: 'pass', builds: 1, judged: 1 });
-    for (const { form, judge: prompts, events } of runs) {
+    for (const { form, decision: prompts, events } of runs) {
       const packet = judgeInput(prompts[0]!);
       const kept = (packet.what.draft as string).length;
       expect(kept, form).toBeGreaterThan(0);
       expect(packet.cut, form).toEqual([`the content of page.md: kept the first ${kept} of 10000 characters`]);
       expect(JSON.stringify(packet).length, form).toBeLessThanOrEqual(2_000);
-      const judged = events.filter((e): e is Extract<LoopEvent, { kind: 'refine:judge' }> => e.kind === 'refine:judge');
+      const judged = events.filter((e): e is Extract<LoopEvent, { kind: 'refine:decision' }> => e.kind === 'refine:decision');
       expect(judged[0]!.packet, form).toEqual({ size: JSON.stringify(packet).length, cut: packet.cut });
     }
   });
@@ -1034,10 +1034,10 @@ describe('what the judge reads, the same in every form', () => {
       reviews: [[PASS]],
       check: ['node', '-e', 'console.log("FAIL ".repeat(12000));process.exit(1)'],
       // The check's failure is also this round's finding, which is never cut.
-      judgeContextLimit: 6_000,
+      decisionContextLimit: 6_000,
       refine: { perFinding: false, replies: [round('holds')] },
     }, { status: 'pass', builds: 1, judged: 1 });
-    for (const { form, judge: prompts } of runs) {
+    for (const { form, decision: prompts } of runs) {
       const packet = judgeInput(prompts[0]!);
       expect(JSON.stringify(packet).length, form).toBeLessThanOrEqual(6_000);
       const [check] = packet.how.checks as { output: string }[];
@@ -1054,10 +1054,10 @@ describe('what the judge reads, the same in every form', () => {
     const long = { status: 'revise', summary: 'one finding', findings: [{ severity: 'should-fix', evidence: 'the title is vague '.repeat(60) }] };
     const runs = await sameInEveryForm(['workflow', 'dag'], {
       reviews: [[long]],
-      judgeContextLimit: 1_900,
+      decisionContextLimit: 1_900,
       refine: { perFinding: false, replies: [round('continue'), round('continue'), round('continue'), round('holds')] },
     }, { status: 'pass', builds: 4, judged: 4 });
-    for (const { form, judge: prompts } of runs) {
+    for (const { form, decision: prompts } of runs) {
       const packet = judgeInput(prompts[3]!);
       expect(JSON.stringify(packet).length, form).toBeLessThanOrEqual(1_900);
       const rounds = (packet.when.rounds as { round: number }[]).map(({ round }) => round);
@@ -1076,10 +1076,10 @@ describe('what the judge reads, the same in every form', () => {
   it('a packet still over the size limit once everything else is cut says so', async () => {
     const runs = await sameInEveryForm(['workflow', 'dag'], {
       reviews: [[REVISE]],
-      judgeContextLimit: 10,
+      decisionContextLimit: 10,
       refine: { perFinding: false, replies: [round('holds')] },
     }, { status: 'pass', builds: 1, judged: 1 });
-    for (const { form, judge: prompts } of runs) {
+    for (const { form, decision: prompts } of runs) {
       const packet = judgeInput(prompts[0]!);
       expect(packet.how.findings, form).toEqual([{ id: 'finding-1', reviewer: 'write-1', ...FINDING }]);
       expect(packet.cut?.at(-1), form).toBe('what is left is never cut, so the packet is over the limit: the findings to decide, and the names, numbers and commands around them');
@@ -1088,12 +1088,12 @@ describe('what the judge reads, the same in every form', () => {
 });
 
 describe('what one run keeps to itself', () => {
-  it('a second run of the same workflow starts the judge with no rounds and no skipped findings', async () => {
+  it('a second run of the same workflow starts the decision with no rounds and no skipped findings', async () => {
     const built = build('workflow', {
       reviews: [[{ status: 'revise', summary: 'two findings', findings: [REAL, TASTE] }]],
       refine: { cap: 1, replies: [perFinding()] },
     });
-    // Each run pauses at the spent cap: the judge acts on one finding twice,
+    // Each run pauses at the spent cap: the decision acts on one finding twice,
     // and a count that is not falling asks a person who never answers.
     for (let i = 0; i < 2; i += 1) {
       const result = await run(built.job, { cwd: workDir() });
@@ -1101,21 +1101,21 @@ describe('what one run keeps to itself', () => {
     }
     // Two runs of two consultations each: the finding scores, then the
     // round questions.
-    expect(built.judge).toHaveLength(8);
-    const firstRunRounds = built.judge.slice(0, 4).filter(isRoundCall);
+    expect(built.decision).toHaveLength(8);
+    const firstRunRounds = built.decision.slice(0, 4).filter(isRoundCall);
     expect(judgeInput(firstRunRounds[1]!)).toMatchObject({ when: { round: 2, rounds: [{ round: 1 }], skipped: [{ finding: { evidence: TASTE.evidence } }] } });
-    const second = judgeInput(built.judge[4]!).when;
+    const second = judgeInput(built.decision[4]!).when;
     expect(second).toMatchObject({ round: 1, rounds: [] });
     expect(second).not.toHaveProperty('skipped');
   });
 
-  it('what the judge held back reaches every node that sends work back to the target', async () => {
+  it('what the decision held back reaches every node that sends work back to the target', async () => {
     const seen: Record<string, unknown[]> = { a: [], b: [] };
     let builds = 0;
     const result = await run(dag({
       name: 'page',
       nodes: {
-        write: { refine: buildReview({ judge: judge(seat(new MockEngine((req) => JSON.stringify(perFinding()(req.prompt))), 'judge-mock')) }), job: fnJob('write', () => { builds += 1; return `draft ${builds}`; }) },
+        write: { refine: buildReview({ decision: decision(seat(new MockEngine((req) => JSON.stringify(perFinding()(req.prompt))), 'decision-mock')) }), job: fnJob('write', () => { builds += 1; return `draft ${builds}`; }) },
         a: {
           needs: 'write',
           sendsBackTo: ['write'],
@@ -1138,13 +1138,13 @@ describe('what one run keeps to itself', () => {
     expect(seen.b).toEqual([undefined, skipped]);
   });
 
-  it('two reviewers of the same build are one round: a request the judge lets stand does not use up the cap', async () => {
+  it('two reviewers of the same build are one round: a request the decision lets stand does not use up the cap', async () => {
     const judged: string[] = [];
     let builds = 0;
     const result = await run(dag({
       name: 'page',
       nodes: {
-        write: { refine: buildReview({ judge: judge(seat(scripted([round('holds'), round('continue')], judged), 'judge-mock'), { cap: 1, perFinding: false }) }), job: fnJob('write', () => { builds += 1; return `draft ${builds}`; }) },
+        write: { refine: buildReview({ decision: decision(seat(scripted([round('holds'), round('continue')], judged), 'decision-mock'), { cap: 1, perFinding: false }) }), job: fnJob('write', () => { builds += 1; return `draft ${builds}`; }) },
         style: {
           needs: 'write',
           sendsBackTo: ['write'],
@@ -1170,7 +1170,7 @@ describe('what one run keeps to itself', () => {
     const result = await run(dag({
       name: 'page',
       nodes: {
-        write: { refine: buildReview({ judge: judge(seat(scripted([perFinding()], judged), 'judge-mock'), { cap: 1 }) }), job: fnJob('write', () => { builds += 1; return `draft ${builds}`; }) },
+        write: { refine: buildReview({ decision: decision(seat(scripted([perFinding()], judged), 'decision-mock'), { cap: 1 }) }), job: fnJob('write', () => { builds += 1; return `draft ${builds}`; }) },
         style: {
           needs: 'write',
           sendsBackTo: ['write'],
@@ -1250,7 +1250,7 @@ describe('what one run keeps to itself', () => {
   });
 });
 
-describe.each(['workflow', 'dag'] as const)('a person reviewer with a judge across a resume (%s)', (form) => {
+describe.each(['workflow', 'dag'] as const)('a person reviewer with a decision across a resume (%s)', (form) => {
   /** A person who answers only through the callback store, so each review pauses the run. */
   async function waitingForPerson(cap?: number, refinements?: number) {
     const cwd = workDir();
@@ -1265,13 +1265,13 @@ describe.each(['workflow', 'dag'] as const)('a person reviewer with a judge acro
       return JSON.stringify({ status: 'pass', summary: `wrote draft ${writer.length}` });
     });
     const judgeEngine = scripted([round('continue')], judgeCalls);
-    const refine = refinements ?? judge(seat(judgeEngine, 'judge-mock'), cap === undefined ? { perFinding: false } : { cap, perFinding: false });
+    const refine = refinements ?? decision(seat(judgeEngine, 'decision-mock'), cap === undefined ? { perFinding: false } : { cap, perFinding: false });
     // A resume builds the job again, as a fresh worker would.
     const job = (): Job => form === 'dag' ? dag({
       name: 'page',
       nodes: {
         write: {
-          refine: buildReview(typeof refine === 'number' ? { rounds: refine } : { judge: refine }),
+          refine: buildReview(typeof refine === 'number' ? { rounds: refine } : { decision: refine }),
           job: agentJob({
             label: 'write',
             engine: writerEngine,
@@ -1295,7 +1295,7 @@ describe.each(['workflow', 'dag'] as const)('a person reviewer with a judge acro
     const recordTo = join(cwd, 'record.jsonl');
     const start = async () => (await run(job(), { cwd, recordTo, callbacks })).outcome;
     const resume = async () => (await run(job(), { cwd, recordTo, callbacks, resume: true })).outcome;
-    return { cwd, callbacks, writer, judge: judgeCalls, start, resume };
+    return { cwd, callbacks, writer, decision: judgeCalls, start, resume };
   }
 
   type Refusal = InteractionResponse | { approved: boolean; note: string };
@@ -1310,40 +1310,40 @@ describe.each(['workflow', 'dag'] as const)('a person reviewer with a judge acro
     ? { approved: false, note }
     : { feedback: {}, decision: 'changes-requested', prompt: note };
 
-  it('waits for the person before the judge, and the judge reads the answer that arrives on a resume', async () => {
+  it('waits for the person before the decision, and the decision reads the answer that arrives on a resume', async () => {
     const page = await waitingForPerson();
     expect((await page.start()).status).toBe('paused');
-    expect(page.judge).toHaveLength(0);
+    expect(page.decision).toHaveLength(0);
     await answer(page.callbacks, refuse('Say who the page is for.'));
     expect((await page.resume()).status).toBe('paused');
-    expect(page.judge).toHaveLength(1);
-    expect(judgeInput(page.judge[0]!)).toMatchObject({ how: { findings: [{ severity: 'block', evidence: 'Say who the page is for.' }] }, when: { round: 1 } });
+    expect(page.decision).toHaveLength(1);
+    expect(judgeInput(page.decision[0]!)).toMatchObject({ how: { findings: [{ severity: 'block', evidence: 'Say who the page is for.' }] }, when: { round: 1 } });
     expect(page.writer).toHaveLength(2);
     expect(page.writer[1]).toContain('Say who the page is for.');
   });
 
-  it('compares the work with the workspace from before the writer ran, after a pause before the judge\'s first round', async () => {
+  it('compares the work with the workspace from before the writer ran, after a pause before the decision\'s first round', async () => {
     const page = await waitingForPerson();
     await notesRepo(page.cwd);
     expect((await page.start()).status).toBe('paused');
-    expect(page.judge).toHaveLength(0);
+    expect(page.decision).toHaveLength(0);
     await answer(page.callbacks, refuse('Say who the page is for.'));
     expect((await page.resume()).status).toBe('paused');
-    expect(page.judge).toHaveLength(1);
-    expect(judgeInput(page.judge[0]!).what.changedFiles).toEqual([{ path: 'page.md', added: 1, removed: 0 }]);
+    expect(page.decision).toHaveLength(1);
+    expect(judgeInput(page.decision[0]!).what.changedFiles).toEqual([{ path: 'page.md', added: 1, removed: 0 }]);
   });
 
-  it('keeps the judge\'s earlier rounds when the run pauses for the person\'s next review', async () => {
+  it('keeps the decision\'s earlier rounds when the run pauses for the person\'s next review', async () => {
     const page = await waitingForPerson();
     await page.start();
     await answer(page.callbacks, refuse('Say who the page is for.'));
     await page.resume();
     await answer(page.callbacks, refuse('Name the reader in the title.'));
     expect((await page.resume()).status).toBe('paused');
-    expect(page.judge).toHaveLength(2);
-    expect(judgeInput(page.judge[1]!)).toMatchObject({
+    expect(page.decision).toHaveLength(2);
+    expect(judgeInput(page.decision[1]!)).toMatchObject({
       how: { findings: [{ evidence: 'Name the reader in the title.' }] },
-      when: { round: 2, rounds: [{ round: 1, decision: 'the judge chose continue' }] },
+      when: { round: 2, rounds: [{ round: 1, decision: 'the decision chose continue' }] },
     });
   });
 
@@ -1355,11 +1355,11 @@ describe.each(['workflow', 'dag'] as const)('a person reviewer with a judge acro
     await answer(page.callbacks, refuse('Name the reader in the title.'));
     expect((await page.resume()).status).toBe('fail');
     expect(page.writer).toHaveLength(2);
-    expect(page.judge).toHaveLength(2);
-    expect(judgeInput(page.judge[1]!)).toMatchObject({ when: { round: 2, cap: 1, lastRound: true } });
+    expect(page.decision).toHaveLength(2);
+    expect(judgeInput(page.decision[1]!)).toMatchObject({ when: { round: 2, cap: 1, lastRound: true } });
   });
 
-  it('with no judge, stops after the refinements when the refusals arrive on resumes', async () => {
+  it('with no decision, stops after the refinements when the refusals arrive on resumes', async () => {
     const page = await waitingForPerson(undefined, 2);
     await page.start();
     await answer(page.callbacks, refuse('Say who the page is for.'));
@@ -1374,7 +1374,7 @@ describe.each(['workflow', 'dag'] as const)('a person reviewer with a judge acro
 });
 
 describe('the goal check\'s verdicts across a resume', () => {
-  it('a later step that sends the work back after a resume gives the judge the verdicts on the reused work, the same in both forms', async () => {
+  it('a later step that sends the work back after a resume gives the decision the verdicts on the reused work, the same in both forms', async () => {
     const met = { requirements: [{ requirement: 'Says who it is for', verdict: 'met', evidence: 'page.md:1 names new staff' }] };
     const inputs: Partial<Record<'workflow' | 'dag', string[]>> = {};
     for (const form of ['workflow', 'dag'] as const) {
@@ -1392,8 +1392,8 @@ describe('the goal check\'s verdicts across a resume', () => {
       });
       const reviewerEngine = new MockEngine(() => JSON.stringify(PASS));
       // The person's question is about the review's summary, which stays the
-      // same, so the rebuilt work meets the same refusal; the judge lets it stand.
-      const judgeSeat = seat(scripted([round('continue'), round('holds')], judged), 'judge-mock');
+      // same, so the rebuilt work meets the same refusal; the decision lets it stand.
+      const judgeSeat = seat(scripted([round('continue'), round('holds')], judged), 'decision-mock');
       const goalSeat = seat(scripted([met], []), 'goal-mock', ['Read']);
       // A resume builds the job again, as a fresh worker would.
       const job = (): Job => form === 'workflow' ? workflow('page', {
@@ -1404,7 +1404,7 @@ describe('the goal check\'s verdicts across a resume', () => {
           approver: person('Is the page ready?'),
         },
         stages: [
-          stage('write', { agent: 'writer', writes: 'page.md', reviewedBy: 'reviewer', refine: judge(judgeSeat, { perFinding: false }), goal: goalSeat }),
+          stage('write', { agent: 'writer', writes: 'page.md', reviewedBy: 'reviewer', refine: decision(judgeSeat, { perFinding: false }), goal: goalSeat }),
           stage('approve', { input: 'approver', sendsBackTo: 'write' }),
         ],
       }) : dag({
@@ -1413,7 +1413,7 @@ describe('the goal check\'s verdicts across a resume', () => {
         useCase: 'a reader gets a clear, short page.',
         nodes: {
           write: {
-            refine: buildReview({ judge: judge(judgeSeat, { perFinding: false }) }),
+            refine: buildReview({ decision: decision(judgeSeat, { perFinding: false }) }),
             job: agentJob({ label: 'write', engine: writerEngine, model: 'writer-mock', workspaceMode: 'write', consumeFeedback: true, prompt: 'Write page.md.', outcome: (text) => outcomeFromAgentText(text) }),
             file: 'page.md',
           },
@@ -1464,7 +1464,7 @@ describe.each([
   const cases = [
     { name: 'an unmet requirement', refine: 1, goal: [UNMET], reviews: [PASS], feedback: 'no audience named' },
     { name: 'a numeric review', refine: 1, reviews: [REFUSE], feedback: 'the title is vague' },
-    { name: 'an unmet requirement under a judge', refine: { cap: 1 }, goal: [UNMET], reviews: [PASS], feedback: 'no audience named' },
+    { name: 'an unmet requirement under a decision', refine: { cap: 1 }, goal: [UNMET], reviews: [PASS], feedback: 'no audience named' },
   ] as const;
 
   it.each(cases)('$name: the resume builds the next round with its feedback, and no refinement comes back', async (intent) => {
@@ -1486,7 +1486,7 @@ describe.each([
     const reviewEngine = scripted(intent.reviews, []);
     const goalSeat = 'goal' in intent ? seat(scripted(intent.goal, []), 'goal-mock', ['Read']) : undefined;
     const judgeEngine = scripted([round('continue')], judgeCalls);
-    const refine = typeof intent.refine === 'number' ? intent.refine : judge(seat(judgeEngine, 'judge-mock'), { ...intent.refine, perFinding: false });
+    const refine = typeof intent.refine === 'number' ? intent.refine : decision(seat(judgeEngine, 'decision-mock'), { ...intent.refine, perFinding: false });
     // A resume builds the job again, as a fresh worker would.
     const job = (): Job => form === 'workflow' ? workflow('page', {
       brief: BRIEF,
@@ -1496,7 +1496,7 @@ describe.each([
       name: 'page',
       nodes: {
         write: {
-          refine: buildReview(typeof refine === 'number' ? { rounds: refine } : { judge: refine }),
+          refine: buildReview(typeof refine === 'number' ? { rounds: refine } : { decision: refine }),
           job: agentJob({
             label: 'write',
             engine: writerEngine,
@@ -1590,7 +1590,7 @@ describe('a resume that reuses the saved rounds', () => {
     expect(reviewer).toHaveLength(0);
   });
 
-  it('a failed check the judge let stand still reads as failed after a pause for a person, the same in both forms', async () => {
+  it('a failed check the decision let stand still reads as failed after a pause for a person, the same in both forms', async () => {
     const inputs: Partial<Record<'workflow' | 'dag', string[]>> = {};
     for (const form of ['workflow', 'dag'] as const) {
       const cwd = workDir();
@@ -1606,7 +1606,7 @@ describe('a resume that reuses the saved rounds', () => {
       const reviewerEngine = new MockEngine(() => JSON.stringify(PASS));
       const judged: string[] = [];
       inputs[form] = judged;
-      const judgeSeat = seat(scripted([round('holds')], judged), 'judge-mock');
+      const judgeSeat = seat(scripted([round('holds')], judged), 'decision-mock');
       const check = ['node', '-e', 'console.log("FAIL: first check");process.exit(1)'];
       const secondCheck = ['node', '-e', 'console.log("FAIL: second check");process.exit(1)'];
       // A resume builds the job again, as a fresh worker would.
@@ -1618,7 +1618,7 @@ describe('a resume that reuses the saved rounds', () => {
           approver: person('Is the page ready?'),
         },
         stages: [
-          stage('write', { agent: 'writer', writes: 'page.md', reviewedBy: 'reviewer', refine: judge(judgeSeat, { perFinding: false }) }),
+          stage('write', { agent: 'writer', writes: 'page.md', reviewedBy: 'reviewer', refine: decision(judgeSeat, { perFinding: false }) }),
           stage('check', { run: check, sendsBackTo: 'write' }),
           stage('approve', { input: 'approver' }),
           stage('second-check', { run: secondCheck, sendsBackTo: 'write' }),
@@ -1629,7 +1629,7 @@ describe('a resume that reuses the saved rounds', () => {
         useCase: 'a reader gets a clear, short page.',
         nodes: {
           write: {
-            refine: buildReview({ judge: judge(judgeSeat, { perFinding: false }) }),
+            refine: buildReview({ decision: decision(judgeSeat, { perFinding: false }) }),
             job: agentJob({ label: 'write', engine: writerEngine, model: 'writer-mock', workspaceMode: 'write', consumeFeedback: true, prompt: 'Write page.md.', outcome: (text) => outcomeFromAgentText(text) }),
             file: 'page.md',
           },
@@ -1750,7 +1750,7 @@ describe('the check for unchanged work in a git workspace', () => {
     const built = build(form, { reviews: [[REVISE, REVISE, REVISE, PASS]], refine });
     const result = await run(built.job, { cwd });
     expect(built.writer).toHaveLength(4);
-    expect(built.judge).toHaveLength(judged);
+    expect(built.decision).toHaveLength(judged);
     expect(result.outcome.status).toBe('pass');
   });
 });

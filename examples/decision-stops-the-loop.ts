@@ -10,7 +10,7 @@ import {
   approval,
   briefFromFile,
   formatEvent,
-  judge,
+  decision,
   run,
   stage,
   workflow,
@@ -18,10 +18,10 @@ import {
   type Job,
   type Outcome,
 } from '@obversa/runtime';
-import { recordedJudge } from '@obversa/runtime/testing';
+import { recordedDecision } from '@obversa/runtime/testing';
 
 /**
- * A loop whose stopping rule is a judge, not a count. Claude rewrites the
+ * A loop whose stopping rule is a decision, not a count. Claude rewrites the
  * page the brief names; Codex, from another model family, reads every
  * sentence as a person would and reports what fails, each finding tagged
  * block, should-fix or nice-to-have. Jev scores each finding cosmetic
@@ -39,15 +39,15 @@ import { recordedJudge } from '@obversa/runtime/testing';
 const writer = claude('claude-sonnet-4-5');
 const reader = codex('gpt-5.6-luna');
 
-// Offline, the judge replays the answers recorded in judge.json, one answer
+// Offline, the decision replays the answers recorded in decision.json, one answer
 // object for each round it is asked, repeating the last, so the example runs
-// with no key. `JUDGE=jev` asks Jev instead.
-const judgeSeat = process.env.JUDGE === 'jev' ? jev() : recordedJudge('judge.json');
+// with no key. `DECISION=jev` asks Jev instead.
+const decisionSeat = process.env.DECISION === 'jev' ? jev() : recordedDecision('decision.json');
 
 // ── The team ────────────────────────────────────────────────────────────────
 
 // The brief names the page, and both seats read it: its first paragraph is
-// the use case the judge weighs, and it tells the reader how to tag findings.
+// the use case the decision weighs, and it tells the reader how to tag findings.
 const brief = briefFromFile('briefs/page.md');
 const file = brief.files?.[0];
 if (file === undefined) throw new Error('briefs/page.md names no file in its front matter');
@@ -69,7 +69,7 @@ const approve: Job = async (ctx) => {
   })(ctx);
 };
 
-const team = workflow('judge-stops-the-loop', {
+const team = workflow('decision-stops-the-loop', {
   brief,
   roles: { write: writer, read: [reader] },
   stages: [
@@ -77,9 +77,9 @@ const team = workflow('judge-stops-the-loop', {
       agent: 'write',
       writes: file,
       reviewedBy: 'read',
-      refine: judge(judgeSeat),
+      refine: decision(decisionSeat),
       desc: 'Rewrite the page so a person reads it once and knows what to do. On a later round, change only the sentences the findings name.',
-      gate: 'The reader finds nothing that fails, or the judge says the page holds for this use case.',
+      gate: 'The reader finds nothing that fails, or the decision says the page holds for this use case.',
     }),
     stage('approve', {
       fn: approve,
@@ -91,8 +91,8 @@ const team = workflow('judge-stops-the-loop', {
 });
 
 const result = await run(team, {
-  recordTo: 'records/judge-stops-the-loop.jsonl',
-  runId: 'judge-stops-the-loop',
+  recordTo: 'records/decision-stops-the-loop.jsonl',
+  runId: 'decision-stops-the-loop',
   onEvent: (event) => console.log(formatEvent(event)),
 });
 

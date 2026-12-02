@@ -36,3 +36,22 @@ export function verificationReply(
     reason,
   });
 }
+
+export function proofDecisionSeat(model: string, inspect?: (state: Record<string, unknown>, fields: string[]) => void | Promise<void>) {
+  return proofSeat(model, async request => {
+    const { state, questions } = JSON.parse(request.prompt);
+    await inspect?.(state, Object.keys(questions));
+    // Deliberately disagree with the rules. Observe mode still uses the rule.
+    return JSON.stringify(Object.fromEntries(Object.keys(questions).map(field => {
+      const answer = {
+        readiness: { type: 'choice', choice: 'wait', confidence: 0.99, probabilities: { start: 0.01, wait: 0.99 } },
+        nextStep: { type: 'choice', choice: 'seek_approval', confidence: 0.99, probabilities: { send_back: 0.01, seek_approval: 0.99 } },
+        hasContradictions: { type: 'noul', noul: 0.99 },
+        improving: { type: 'noul', noul: 0.01 },
+        trend: { type: 'score', score: 0, confidence: 0.99, probabilities: { 0: 0.99, 1: 0.01, 2: 0 } },
+      }[field];
+      if (!answer) throw new Error('Unknown fixture decision property ' + field);
+      return [field, answer];
+    })));
+  });
+}

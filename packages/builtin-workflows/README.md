@@ -42,14 +42,14 @@ family from the writer it reads.
 Run from a Git checkout with Node.js 22.20 or later, the Claude and Codex CLIs signed in and a Git author name and email configured. Install the runner and its engine adapters, prepare Curate, and copy the workflow.
 
 ```bash
-pnpm add -D @obversa/builtin-workflows @obversa/runtime @obversa/engine-claude-cli @obversa/engine-codex-cli tsx
+pnpm add -D @obversa/builtin-workflows @obversa/runtime @obversa/engine-claude-cli @obversa/engine-codex-cli @obversa/engine-jev-api tsx
 npm install -g @curatejs/cli
 curate setup
 cp -R node_modules/@obversa/builtin-workflows/assets/ticket ./ticket-workflow
 ```
 
 1. **Set the project and its checks.** Replace `PROJECT-ID` in `workflow.ts` with the Linear project UUID and name the ready state, base branch and commands. Replace the example 42 assertion in `acceptance.cjs` with your own check and keep it outside the builder's worktree. The three starter checks are `pnpm typecheck`, `pnpm test` and the saved acceptance script.
-2. **Set project rules.** In `obversa.config.ts`, set `projectRules` and `openItems` when prompts use them. An empty `openItems` is valid. Use `intake.excludeBlocked` for the Linear blocker rule. The included connection file uses Curate to read the Git checkout containing the workflow. Set `TYPESAFE_API_KEY` for Curate recall.
+2. **Set project rules.** In `obversa.config.ts`, set `projectRules` and `openItems` when prompts use them. An empty `openItems` is valid. With `intake.excludeBlocked` enabled, readiness records Linear blocker states and skips starting blocked tickets. The included connection file uses Curate to read the Git checkout containing the workflow. Set `TYPESAFE_API_KEY` for Curate recall and Jev decisions.
 3. **Configure Linear and GitHub.** Set `LINEAR_API_KEY`, `OBVERSA_LINEAR_DELIVERED_STATE_ID`, `OBVERSA_GITHUB_REPO` and `GITHUB_TOKEN` in the operator's environment. The GitHub token also authenticates Git fetch and push. Replace `REQUIRED-CHECK-NAME` with the required check and replace sample App ID `0` with the ID of its publisher. The destination must be protected and allow merge commits.
 4. **Validate, then start.** `await validateProject(workflowUrl, settings, workflow)` checks the declaration and related files and calls the binding function. It leaves ticket polling, worktrees and model calls to the run. With `tsx` installed, start or resume with the same command.
 
@@ -58,6 +58,8 @@ pnpm exec tsx ticket-workflow/run.ts
 ```
 
 Spec, Standards and Simplify review the checked build. The starter combines findings that ask for the same change. Each combined item keeps the IDs of its source findings in the run record. The verifier checks each item against the code. The reviewers and the person approving the landing see the builder’s report and the matching commit message when available. The approval shows reviewer contradictions and lists notes and rejected findings with reasons and cited lines.
+
+Run `pnpm exec tsx ticket-workflow/run.ts diagram` to see the decisions and their branches. The starter records Jev's proposals for eligibility, review routing and repair progress in observe mode. The rules shown on the chart still run the ticket. In `enforce` mode, a result below its bar waits for a typed answer.
 
 The optional build `max` caps attempts. Without it, the hard token guard plus the workflow's progress rules can pause a ticket. A provider call already under way can cross the token limit.
 

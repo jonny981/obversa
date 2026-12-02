@@ -20,9 +20,9 @@ afterEach(async () => {
   for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true });
 });
 async function setup() {
-  const cwd = await mkdtemp(join(tmpdir(), 'judge-product-decision-'));
+  const cwd = await mkdtemp(join(tmpdir(), 'decision-product-decision-'));
   dirs.push(cwd);
-  const store = await createStoredRunFixture('judge-product-decision');
+  const store = await createStoredRunFixture('decision-product-decision');
   stores.push(store);
   const callbacks = await createStoredCallbackClient(store.storage, store.runId);
   return { cwd, store, callbacks, recordTo: join(cwd, 'record.jsonl') };
@@ -63,13 +63,13 @@ async function worker(kind: ProductCaller, fixture: Awaited<ReturnType<typeof se
 function choices(cwd: string) { return productCalls(cwd).map((call) => call.kind); }
 function judgeStates(cwd: string) {
   // Where the rounds stand, with a person's product answers from the why.
-  return productCalls(cwd).filter((call) => call.kind === 'judge').map((call) => {
+  return productCalls(cwd).filter((call) => call.kind === 'decision').map((call) => {
     const { why, when } = JSON.parse(call.prompt!).state;
     return { ...when, productFeedback: why.productFeedback };
   });
 }
 
-describe('the judge can request a product decision', () => {
+describe('the decision can request a product decision', () => {
   it('asks it as its own noul and recognises it before ordinary stop rules', () => {
     expect(stopQuestions().product_decision).toMatchObject({ type: 'noul' });
     expect(judgeDecision({ product_decision: { noul: 0.99 }, stop_reason: { choice: 'holds', confidence: 0.9 } }))
@@ -77,7 +77,7 @@ describe('the judge can request a product decision', () => {
   });
 
   describe.each(['workflow', 'dag'] as const)('%s caller', (kind) => {
-    it('sends one answer to the builder before the judge is asked again, even when the judge always asks', async () => {
+    it('sends one answer to the builder before the decision is asked again, even when the decision always asks', async () => {
       const fixture = await setup();
       // A cap of 2 allows two refinements: the first build and two more.
       const scenario = { choices: ['product_decision'], cap: 2 };
@@ -85,7 +85,7 @@ describe('the judge can request a product decision', () => {
       const [first] = await fixture.callbacks.listPending();
       await answer(fixture.callbacks, first!, 'Write for new users.');
       expect(await worker(kind, fixture, scenario, true)).toMatchObject({ status: 'paused' });
-      expect(choices(fixture.cwd)).toEqual(['writer', 'reviewer', 'judge', 'writer', 'reviewer', 'judge']);
+      expect(choices(fixture.cwd)).toEqual(['writer', 'reviewer', 'decision', 'writer', 'reviewer', 'decision']);
       const builder = productCalls(fixture.cwd)[3]!.prompt!;
       expect(builder).toContain("A person made a product decision");
       expect(builder).toContain('"Write for new users."');
@@ -98,25 +98,25 @@ describe('the judge can request a product decision', () => {
       expect(states[1].productFeedback).toMatchObject([{ feedback: { audience: 'Write for new users.' }, prompt: 'Write for new users.' }]);
       await answer(fixture.callbacks, second!, 'Assume they have no account yet.');
       // The answer reaches the writer in the last round the cap allows. The
-      // judge is asked about that round's review too, and asks a person again.
+      // decision is asked about that round's review too, and asks a person again.
       expect(await worker(kind, fixture, scenario, true)).toMatchObject({ status: 'paused' });
-      expect(choices(fixture.cwd)).toEqual(['writer', 'reviewer', 'judge', 'writer', 'reviewer', 'judge', 'writer', 'reviewer', 'judge']);
+      expect(choices(fixture.cwd)).toEqual(['writer', 'reviewer', 'decision', 'writer', 'reviewer', 'decision', 'writer', 'reviewer', 'decision']);
       expect(productCalls(fixture.cwd)[6]!.prompt).toContain('"Assume they have no account yet."');
       expect(judgeStates(fixture.cwd)[2]).toMatchObject({ lastRound: true });
       const [third] = await fixture.callbacks.listPending();
       expect(third!.requestId).not.toBe(second!.requestId);
       await answer(fixture.callbacks, third!, 'Keep it for new users.');
       // The answer buys exactly one more round past the cap: the writer runs
-      // it, and the judge is asked about that round's review too.
+      // it, and the decision is asked about that round's review too.
       expect(await worker(kind, fixture, scenario, true)).toMatchObject({ status: 'paused' });
-      expect(choices(fixture.cwd)).toEqual(['writer', 'reviewer', 'judge', 'writer', 'reviewer', 'judge', 'writer', 'reviewer', 'judge', 'writer', 'reviewer', 'judge']);
+      expect(choices(fixture.cwd)).toEqual(['writer', 'reviewer', 'decision', 'writer', 'reviewer', 'decision', 'writer', 'reviewer', 'decision', 'writer', 'reviewer', 'decision']);
       expect(productCalls(fixture.cwd)[9]!.prompt).toContain('"Keep it for new users."');
       expect(judgeStates(fixture.cwd)[3]).toMatchObject({ lastRound: true });
       const [fourth] = await fixture.callbacks.listPending();
       expect(fourth!.requestId).not.toBe(third!.requestId);
       await answer(fixture.callbacks, fourth!, 'Ship it as is.');
       // Every answered product decision buys its round: this one buys a
-      // round past the cap the same way, and the judge asks a person again.
+      // round past the cap the same way, and the decision asks a person again.
       expect(await worker(kind, fixture, scenario, true)).toMatchObject({ status: 'paused' });
       expect(choices(fixture.cwd)).toHaveLength(15);
       expect(productCalls(fixture.cwd)[12]!.prompt).toContain('"Ship it as is."');
@@ -145,16 +145,16 @@ describe('the judge can request a product decision', () => {
       expect(await worker(kind, fixture, scenario, false)).toMatchObject({ status: 'paused' });
       const [request] = await fixture.callbacks.listPending();
       expect(request!.decisionText).toBe('What product decision should guide this review?');
-      expect(choices(fixture.cwd)).toEqual(['writer', 'reviewer', 'judge']);
+      expect(choices(fixture.cwd)).toEqual(['writer', 'reviewer', 'decision']);
       for (let i = 0; i < 2; i += 1) {
         expect(await worker(kind, fixture, scenario, true)).toMatchObject({ status: 'paused' });
-        expect(choices(fixture.cwd)).toEqual(['writer', 'reviewer', 'judge']);
+        expect(choices(fixture.cwd)).toEqual(['writer', 'reviewer', 'decision']);
         expect((await fixture.callbacks.listPending()).map((item) => item.requestId)).toEqual([request!.requestId]);
       }
       await answer(fixture.callbacks, request!, 'Write for new users.');
       const outcome = await worker(kind, fixture, scenario, true);
       expect(outcome).toMatchObject({ status: ruling === 'not_converging' ? 'fail' : 'pass' });
-      expect(choices(fixture.cwd).slice(0, 6)).toEqual(['writer', 'reviewer', 'judge', 'writer', 'reviewer', 'judge']);
+      expect(choices(fixture.cwd).slice(0, 6)).toEqual(['writer', 'reviewer', 'decision', 'writer', 'reviewer', 'decision']);
       expect(productCalls(fixture.cwd)[3]!.prompt).toContain('"Write for new users."');
       const states = judgeStates(fixture.cwd);
       expect(states[1].round).toBe(states[0].round + 1);
@@ -168,17 +168,17 @@ describe('the judge can request a product decision', () => {
       const fixture = await setup();
       const scenario = { choices: ['continue', 'product_decision', 'continue'], cap: 4, perFinding: true };
       expect(await worker(kind, fixture, scenario, false)).toMatchObject({ status: 'paused' });
-      expect(choices(fixture.cwd)).toEqual(['writer', 'reviewer', 'judge', 'writer', 'reviewer', 'judge']);
+      expect(choices(fixture.cwd)).toEqual(['writer', 'reviewer', 'decision', 'writer', 'reviewer', 'decision']);
       const [request] = await fixture.callbacks.listPending();
       await answer(fixture.callbacks, request!, 'Write for new users.');
       expect(await worker(kind, fixture, scenario, true)).toMatchObject({ status: 'pass' });
       expect(choices(fixture.cwd)).toEqual([
-        // The person's answer goes straight to the builder; the judge is not asked again first.
-        'writer', 'reviewer', 'judge', 'writer', 'reviewer', 'judge', 'writer', 'reviewer',
+        // The person's answer goes straight to the builder; the decision is not asked again first.
+        'writer', 'reviewer', 'decision', 'writer', 'reviewer', 'decision', 'writer', 'reviewer',
         ...(kind === 'dag' ? ['downstream'] : []),
       ]);
       const writers = productCalls(fixture.cwd).filter((call) => call.kind === 'writer').map((call) => call.prompt!);
-      // Round 1 sends back only the finding the judge called impactful: the
+      // Round 1 sends back only the finding the decision called impactful: the
       // one it called minor stays held back, and so does round 2's.
       expect(writers[1]).toContain('REAL: the page must choose one audience (round 1)');
       expect(writers[1]).not.toContain('taste: a warmer tone');
@@ -187,9 +187,9 @@ describe('the judge can request a product decision', () => {
       const states = judgeStates(fixture.cwd);
       expect(states[0].skipped).toBeUndefined();
       expect(states[1].skipped).toMatchObject([{ finding: { evidence: 'taste: a warmer tone (round 1)' }, reason: 'judged' }]);
-      // After the person's answer the builder runs and the review passes, so the judge was asked twice.
+      // After the person's answer the builder runs and the review passes, so the decision was asked twice.
       expect(states).toHaveLength(2);
-      // The review after the resumed answer hears every finding the judge held back.
+      // The review after the resumed answer hears every finding the decision held back.
       const lastReview = productCalls(fixture.cwd).filter((call) => call.kind === 'reviewer').at(-1)!.prompt!;
       expect(lastReview).toContain('taste: a warmer tone (round 1)');
       expect(lastReview).toContain('taste: a warmer tone (round 2)');
@@ -199,14 +199,14 @@ describe('the judge can request a product decision', () => {
       const fixture = await setup();
       const scenario = { choices: ['continue', 'product_decision', 'continue'], cap: 2 };
       expect(await worker(kind, fixture, scenario, false)).toMatchObject({ status: 'paused' });
-      expect(choices(fixture.cwd)).toEqual(['writer', 'reviewer', 'judge', 'writer', 'reviewer', 'judge']);
+      expect(choices(fixture.cwd)).toEqual(['writer', 'reviewer', 'decision', 'writer', 'reviewer', 'decision']);
       const [request] = await fixture.callbacks.listPending();
       await answer(fixture.callbacks, request!, 'Keep the audience fixed.');
       const outcome = await worker(kind, fixture, scenario, true) as Outcome;
       expect(outcome.status).toBe('fail');
       // The answered round is the last one the cap allows: it runs the writer
-      // with the answer, and the judge's continue on its review fails the run.
-      expect(choices(fixture.cwd).slice(6)).toEqual(['writer', 'reviewer', 'judge']);
+      // with the answer, and the decision's continue on its review fails the run.
+      expect(choices(fixture.cwd).slice(6)).toEqual(['writer', 'reviewer', 'decision']);
       expect(productCalls(fixture.cwd)[6]!.prompt).toContain('"Keep the audience fixed."');
       const states = judgeStates(fixture.cwd);
       expect(states[1].round).toBe(2);
@@ -221,20 +221,20 @@ describe('the judge can request a product decision', () => {
       // answer buys exactly one more.
       const scenario = { choices: ['continue', 'product_decision'], cap: 1 };
       expect(await worker(kind, fixture, scenario, false)).toMatchObject({ status: 'paused' });
-      expect(choices(fixture.cwd)).toEqual(['writer', 'reviewer', 'judge', 'writer', 'reviewer', 'judge']);
+      expect(choices(fixture.cwd)).toEqual(['writer', 'reviewer', 'decision', 'writer', 'reviewer', 'decision']);
       expect(judgeStates(fixture.cwd)[1]).toMatchObject({ cap: scenario.cap, lastRound: true });
       const [request] = await fixture.callbacks.listPending();
       await answer(fixture.callbacks, request!, 'Write for new users.');
-      // The granted round carries the answer to the writer, and the judge is
+      // The granted round carries the answer to the writer, and the decision is
       // asked about its review: it asks a person again.
       expect(await worker(kind, fixture, scenario, true)).toMatchObject({ status: 'paused' });
-      expect(choices(fixture.cwd)).toEqual(['writer', 'reviewer', 'judge', 'writer', 'reviewer', 'judge', 'writer', 'reviewer', 'judge']);
+      expect(choices(fixture.cwd)).toEqual(['writer', 'reviewer', 'decision', 'writer', 'reviewer', 'decision', 'writer', 'reviewer', 'decision']);
       expect(productCalls(fixture.cwd)[6]!.prompt).toContain('"Write for new users."');
       expect(productCalls(fixture.cwd)[6]!.prompt).toContain('granted for a product answer');
       const [next] = await fixture.callbacks.listPending();
       await answer(fixture.callbacks, next!, 'Keep it for new users.');
       // The second answer buys its own round the same way: the writer runs
-      // it, and the judge asks a person again.
+      // it, and the decision asks a person again.
       const outcome = await worker(kind, fixture, scenario, true);
       expect(outcome).toMatchObject({ status: 'paused' });
       expect(choices(fixture.cwd)).toHaveLength(12);
@@ -254,7 +254,7 @@ describe('the judge can request a product decision', () => {
       const scenario = { choices: ['continue', 'continue', 'product_decision', 'product_decision'], cap: 1, perFinding: true, falling: true };
       expect(await worker(kind, fixture, scenario, false)).toMatchObject({ status: 'paused' });
       expect(choices(fixture.cwd)).toEqual([
-        'writer', 'reviewer', 'judge', 'writer', 'reviewer', 'judge', 'writer', 'reviewer', 'judge',
+        'writer', 'reviewer', 'decision', 'writer', 'reviewer', 'decision', 'writer', 'reviewer', 'decision',
       ]);
       expect(judgeStates(fixture.cwd)[2]).toMatchObject({ round: 3, cap: scenario.cap, lastRound: true });
       // Convergence bought round 3, not a product answer, so the packet
@@ -281,7 +281,7 @@ describe('the judge can request a product decision', () => {
       expect((await fixture.callbacks.listPending())).toHaveLength(1);
     }, 30_000);
 
-    it('grants a product answer one round past the cap, which the judge can then let stand', async () => {
+    it('grants a product answer one round past the cap, which the decision can then let stand', async () => {
       const fixture = await setup();
       // A cap of 1 allows one refinement: two writer rounds, plus the round
       // the product answer buys.
@@ -291,7 +291,7 @@ describe('the judge can request a product decision', () => {
       await answer(fixture.callbacks, request!, 'Write for new users.');
       const outcome = await worker(kind, fixture, scenario, true);
       expect(outcome).toMatchObject({ status: 'pass' });
-      expect(choices(fixture.cwd)).toEqual(['writer', 'reviewer', 'judge', 'writer', 'reviewer', 'judge', 'writer', 'reviewer', 'judge', ...(kind === 'dag' ? ['downstream'] : [])]);
+      expect(choices(fixture.cwd)).toEqual(['writer', 'reviewer', 'decision', 'writer', 'reviewer', 'decision', 'writer', 'reviewer', 'decision', ...(kind === 'dag' ? ['downstream'] : [])]);
       expect(productCalls(fixture.cwd)[6]!.prompt).toContain('"Write for new users."');
       expect(judgeStates(fixture.cwd)[2]).toMatchObject({ round: 3, cap: scenario.cap, lastRound: true });
       expect(readFileSync(fixture.recordTo, 'utf8')).toContain('"productDecision":true');
@@ -302,11 +302,11 @@ describe('the judge can request a product decision', () => {
       const scenario = { choices: ['product_decision', 'holds'], cap: 2 };
       const request = await worker(kind, fixture, scenario, false, true) as CallbackRequest;
       expect(await worker(kind, fixture, scenario, true)).toMatchObject({ status: 'paused' });
-      expect(choices(fixture.cwd)).toEqual(['writer', 'reviewer', 'judge']);
+      expect(choices(fixture.cwd)).toEqual(['writer', 'reviewer', 'decision']);
       expect((await fixture.callbacks.listPending()).map((item) => item.requestId)).toEqual([request.requestId]);
       await answer(fixture.callbacks, request, 'Use the beginner audience.');
       expect(await worker(kind, fixture, scenario, true)).toMatchObject({ status: 'pass' });
-      expect(choices(fixture.cwd)).toEqual(['writer', 'reviewer', 'judge', 'writer', 'reviewer', 'judge', ...(kind === 'dag' ? ['downstream'] : [])]);
+      expect(choices(fixture.cwd)).toEqual(['writer', 'reviewer', 'decision', 'writer', 'reviewer', 'decision', ...(kind === 'dag' ? ['downstream'] : [])]);
       expect(productCalls(fixture.cwd)[3]!.prompt).toContain('"Use the beginner audience."');
     }, 30_000);
 
@@ -324,12 +324,12 @@ describe('the judge can request a product decision', () => {
       expect(choices(fixture.cwd).filter((call) => call === 'writer')).toHaveLength(2);
     }, 30_000);
 
-    it('asks the judge about a block, and the judge can ask for a product decision on it', async () => {
+    it('asks the decision about a block, and the decision can ask for a product decision on it', async () => {
       const fixture = await setup();
       const scenario = { choices: ['product_decision'], cap: 3, blockFirst: true };
       const result = await run(productDecisionJob(kind, fixture.cwd, scenario), { cwd: fixture.cwd, recordTo: fixture.recordTo, callbacks: fixture.callbacks });
       expect(result.outcome.status).toBe('paused');
-      expect(choices(fixture.cwd)).toEqual(['writer', 'reviewer', 'judge']);
+      expect(choices(fixture.cwd)).toEqual(['writer', 'reviewer', 'decision']);
     });
   });
 });

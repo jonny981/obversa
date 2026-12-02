@@ -65,7 +65,7 @@ evidence:
 - **Each check**, with its command and its exit code.
 - **Each round**, with the files and lines it changed and the findings it
   answered.
-- **Each judge decision**, with its reason, and the goal check's verdicts.
+- **Each decision**, with its reason, and the goal check's verdicts.
 
 ## What it may change
 
@@ -75,7 +75,7 @@ cost. The proposing seat looks for these:
 
 - **A step that fails its first round on the same kind of finding.** The
   change is to its prompt or its brief.
-- **A reviewer whose findings the judge always skips.** The change is to
+- **A reviewer whose findings the decision always skips.** The change is to
   its instructions.
 - **A cap or an effort that costs more than it returns.**
 - **A check that runs late** and sends work back after an expensive step.
@@ -89,7 +89,7 @@ fails the run.
 ## What it may not change
 
 The change must not remove or weaken a review, a check, a goal check, a
-judge, an approval or a guard. The reviewing seat reads the diff, the
+decision, an approval or a guard. The reviewing seat reads the diff, the
 reason, each cited line of the record and the whole record. It checks the
 change against that rule and checks that the record supports the reason.
 When it sends the proposal back, the run fails and nobody is asked.

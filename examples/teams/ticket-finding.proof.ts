@@ -33,26 +33,24 @@ try {
   const reviewer = proofSeat('reader', (_, call) => JSON.stringify({
     findings: call === 1 ? findings : [], highConfidenceLines: 0, wins: [], defer: [], keep: ['Keep the named export.'],
   }));
-  const decisionModel = proofSeat('unused', () => { throw new Error('Ticket routing must not invoke a decision model'); });
   let approval = '';
   const result = await run(ticketDelivery({
     ticket: 'DEMO-REVIEW', destination: 'demo intake', brief: requirement, memory: async () => '',
     loop: { body: writer, until: [{ kind: 'predicate', reason: 'header export exists', test: async ctx =>
       (await readFile(join(ctx.workspace.dir, 'header.ts'), 'utf8')).startsWith('export const header') }],
-      review: reviewer, judge: decisionModel, max: 2 },
+      review: reviewer, max: 2 },
     signoff: async (_, question) => { approval = question; return { status: 'paused' }; },
     land: async () => { throw new Error('Approval is pending'); },
   }), { cwd });
   assert.equal(result.outcome.status, 'paused', JSON.stringify(result.outcome));
   assert.equal(writer.calls.length, 2);
   assert.equal(reviewer.calls.length, 2);
-  assert.equal(decisionModel.calls.length, 0);
   const feedback = writer.calls[1]!.prompt;
   assert.match(feedback, /Header has the wrong value[\s\S]*The header keeps extra spaces[\s\S]*Use the literal in the export/);
   assert.doesNotMatch(feedback, /Consider naming other outputs consistently/);
   assert.match(approval, /Consider naming other outputs consistently/);
   assert.equal(await readFile(join(cwd, 'header.ts'), 'utf8'), 'export const header = "Day";\n');
-  console.log(JSON.stringify({ status: 'pass', routedFindings: 3, builds: 2, decisionModelCalls: 0 }));
+  console.log(JSON.stringify({ status: 'pass', routedFindings: 3, builds: 2 }));
 } finally {
   await rm(directory, { recursive: true, force: true });
 }

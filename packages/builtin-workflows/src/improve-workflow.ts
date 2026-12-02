@@ -18,11 +18,11 @@ import { assertDistinctSeats, seatIdentity } from './team-utils.js';
 import type { ImproveWorkflowConfig, TeamSeat } from './types.js';
 
 /** The rule both seats read, and the reviewing seat holds the proposal to. */
-const OFF_LIMITS = 'The change must not remove or weaken a review, a check, a goal check, a judge, an approval or a guard.';
+const OFF_LIMITS = 'The change must not remove or weaken a review, a check, a goal check, a decision, an approval or a guard.';
 
 const TARGETS = [
   'a step that fails its first round on the same kind of finding: change its prompt or brief',
-  'a reviewer whose findings the judge always skips: change its instructions',
+  'a reviewer whose findings the decision always skips: change its instructions',
   'a cap or an effort that costs more than it returns',
   'a check that runs late and sends work back after an expensive step: run it earlier',
 ];
@@ -371,7 +371,7 @@ export function improveWorkflow(config: ImproveWorkflowConfig) {
       review: {
         job: review,
         desc: 'A seat from another model family checks the change against the rule and the evidence.',
-        gate: 'The change removes and weakens no review, check, goal check, judge, approval or guard, and the record supports the reason.',
+        gate: 'The change removes and weakens no review, check, goal check, decision, approval or guard, and the record supports the reason.',
         needs: ['read', 'propose'],
       },
       approve: {

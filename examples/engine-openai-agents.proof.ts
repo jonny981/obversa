@@ -51,11 +51,11 @@ try {
     { save: { path: 'docs/getting-started.md', text: draft2 } },
     { text: reply('Changed the two sentences the findings named.') },
   ], null, 2)}\n`);
-  // The judge is asked every round. Each finding gets a score from
+  // The decision is asked every round. Each finding gets a score from
   // cosmetic to blocking: it scores both blocks impactful in round 1.
-  // Round 2: the one finding left is taste, and the judge scores it
+  // Round 2: the one finding left is taste, and the decision scores it
   // minor.
-  await writeFile(join(workspace, 'judge.json'), `${JSON.stringify([
+  await writeFile(join(workspace, 'decision.json'), `${JSON.stringify([
     {
       product_decision: { type: 'noul', noul: 0.05 },
       stop_reason: { type: 'choice', choice: 'continue', confidence: 0.9 },
@@ -126,7 +126,7 @@ try {
   stderr: ${run.stderr}`);
   const printed = JSON.parse(run.stdout.slice(run.stdout.lastIndexOf('\n{') + 1));
   assert.equal(printed.status, 'pass');
-  assert.equal(printed.stop, 'the judge chose holds');
+  assert.equal(printed.stop, 'the decision chose holds');
 
   const calls = (await readFile(callsLog, 'utf8')).trim().split('\n').map((line) => JSON.parse(line) as { role: string });
   const readerRuns = calls.filter((call) => call.role === 'codex').length;
@@ -157,8 +157,8 @@ try {
   const kickbacks = record.filter((event) => event.kind === 'loop:review' && event.accepted === true);
   assert.equal(kickbacks.length, 1, 'the one round with blocks goes back once');
   assert.deepEqual(kickbacks[0]!.outcome!.revision?.findings?.map((finding) => finding.severity), ['block', 'block'], 'the round that went back carried the two block findings');
-  const judged = record.filter((event) => event.kind === 'refine:judge');
-  assert.deepEqual(judged.map((event) => event.answers?.stop_reason?.choice), ['continue', 'holds'], 'the judge is asked on both rounds: it acts on the blocks, then chooses holds');
+  const judged = record.filter((event) => event.kind === 'refine:decision');
+  assert.deepEqual(judged.map((event) => event.answers?.stop_reason?.choice), ['continue', 'holds'], 'the decision is asked on both rounds: it acts on the blocks, then chooses holds');
 
   assert.equal(await readFile(join(workspace, 'docs/getting-started.md'), 'utf8'), draft2, 'the page is the one the agent saved with its own tool');
 
@@ -167,7 +167,7 @@ try {
     writerRuns: writerRuns.length,
     readerRuns,
     kickbacks: kickbacks.length,
-    judgeReasons: judged.map((event) => event.reason),
+    decisionReasons: judged.map((event) => event.reason),
     stop: printed.stop,
     mode,
   }, null, 2));

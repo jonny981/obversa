@@ -50,10 +50,10 @@ function canonicalForDigest(value: unknown): unknown {
  * send-back routes, `desc`, `gate`, `when`, `optional`, `writes`, `file`,
  * `agent` seat (its model and family; the engine instance is excluded for
  * the same reason engine instances are excluded in `workflow()`: it carries
- * state a digest cannot match), `refine` (a judge digests as its cap and
+ * state a digest cannot match), `refine` (a decision digests as its cap and
  * questions; the seats as their models and families) and effective isolation
  * (the node's `isolate`, else the dag's `isolation`). The brief, `desc`,
- * `gate` and use case are the task an agent node and its judge are given:
+ * `gate` and use case are the task an agent node and its decision are given:
  * a finished node whose task changed since its record stands for nothing.
  * Node `job` functions are excluded for the same reason. */
 export function dagResumeIdentity(config: DagConfig): string {
@@ -80,9 +80,9 @@ export function dagResumeIdentity(config: DagConfig): string {
     })) ?? null,
     pass: value.pass,
     synthesise: seat(value.synthesise),
-    judge: value.judge === undefined ? null : {
-      cap: value.judge.cap ?? null,
-      questions: canonicalForDigest(value.judge.questions),
+    decision: value.decision === undefined ? null : {
+      cap: value.decision.cap ?? null,
+      questions: canonicalForDigest(value.decision.questions),
     },
     rounds: value.rounds ?? null,
     checkRounds: value.checkRounds,

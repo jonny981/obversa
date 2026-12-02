@@ -18,7 +18,7 @@
 </p>
 
 Obversa lets you describe how a team works and run it with agents, code
-and people. One agent writes, another reviews, and a judge decides whether
+and people. One agent writes, another reviews, and a decision decides whether
 another revision is worth doing. The workflow carries the feedback back
 to the writer. A person makes the calls you leave to them.
 
@@ -82,11 +82,11 @@ for revisions:
         desc: 'Write the post from the brief, in the house style.',
         gate: 'The draft holds against every rule in style/house.md, as read by a grader from another model family.',
         reviewedBy: 'grade',
-        // The judge. After a round the grader did not pass, Jev reads the
+        // The decision. After a round the grader did not pass, Jev reads the
         // findings and the rounds so far and says whether another round is
         // worth it, for a finding tagged block too. The
         // rounds end when Jev stops them or the grader passes the draft.
-        refine: judge(judgeSeat),
+        refine: decision(decisionSeat),
       }),
 ```
 
@@ -98,11 +98,11 @@ explains the review loop.
 
 A review can suggest changes that make little difference to the result.
 Give a decision model the job of weighing those notes against the
-purpose of the work and the revisions so far. `judge()` from
+purpose of the work and the revisions so far. `decision()` from
 `@obversa/runtime` sets that stopping rule inside a `dag()` workflow:
 
 ```ts examples/teams/feature-delivery.ts (excerpt)
-            judge: judge(judgeSeat),
+            decision: decision(decisionSeat),
 ```
 
 Here Jev makes the judgement, and the returns to the builder end when Jev
@@ -119,7 +119,7 @@ person. A finding answer under that bar settles nothing on its own: it
 goes back with findings that are going back anyway, marked unsure, and
 is held back onto `minorFindings` when none are. To
 bound the returns as well, pass
-`judge(judgeSeat, { cap: 4 })`: it allows four returns to the writer, and
+`decision(decisionSeat, { cap: 4 })`: it allows four returns to the writer, and
 Jev reads the review of the last one too. A `product_decision` Jev asks
 for at the cap asks a person, and a change they ask for buys exactly one
 more round.
@@ -134,7 +134,7 @@ findings Jev called impactful are still open. A finding Jev holds back, scored c
 minor or under its confidence bar, does not cost a round, whatever the
 reviewer tagged it: Jev collects it on `minorFindings`, with its reviewer,
 its level and its confidence, for a person to read before the work lands.
-[Know when to stop](https://obversa.ai/docs/patterns/judge-stops-the-loop)
+[Know when to stop](https://obversa.ai/docs/patterns/decision-stops-the-loop)
 shows the questions and a complete writing example.
 
 ### Ask a panel
@@ -251,7 +251,7 @@ The feature team takes a ticket through seven steps:
 4. **Review battery.** Three reviewers from three model families review
    the change at the same time.
 5. **Synthesis.** Their reviews become one list.
-6. **Judge.** Jev scores each finding cosmetic, minor, impactful or
+6. **Decision.** Jev scores each finding cosmetic, minor, impactful or
    blocking, each with a confidence it reports. An impactful or blocking
    finding at or over its confidence bar goes back to the builder; every
    other finding is held back for a person to read.
@@ -281,7 +281,7 @@ The feature team takes a ticket through seven steps:
             ],
             // The merge asks for no tools, a call Codex refuses; Grok takes it.
             synthesise: reviewers.grok,
-            judge: judge(judgeSeat),
+            decision: decision(decisionSeat),
           }),
         },
         ...(attended ? { approve: { needs: 'build', job: approve(start!) } } : {}),

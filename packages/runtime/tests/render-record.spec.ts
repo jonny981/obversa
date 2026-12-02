@@ -26,7 +26,7 @@ describe('summarizeRecord with saved rounds', () => {
       { kind: 'dag:start', ts: 1, path: ['rounds'], depth: 1, nodes: ['write'] },
       { kind: 'dag:node', ts: 2, path: ['rounds'], node: 'write', phase: 'start', attempt: 1 },
       { kind: 'dag:node', ts: 3, path: ['rounds'], node: 'write', phase: 'done', attempt: 1, outcome: { status: 'pass' } },
-      { kind: 'interaction:checkpoint', ts: 4, path: ['rounds', '@judge-kickback'], identity: 'x', workspace: '/w', data: { used: 1 } },
+      { kind: 'interaction:checkpoint', ts: 4, path: ['rounds', '@decision-kickback'], identity: 'x', workspace: '/w', data: { used: 1 } },
     ];
     const summary = summarizeRecord(events);
     expect(summary.nodes.map((n) => n.node)).toEqual(['write']);
@@ -55,7 +55,7 @@ describe('summarizeRecord on a real record', () => {
     expect(summary.nodes.map((n) => n.node)).toEqual([
       'write',
       'read',
-      'judge',
+      'decision',
       'route',
       'approve',
     ]);
@@ -82,7 +82,7 @@ describe('summarizeRecord on a real record', () => {
       count: 1,
       limit: 6,
       accepted: true,
-      reason: 'round 1: the judge says another round is worth it (0.63); 6 block, 4 should, 0 nit',
+      reason: 'round 1: the decision says another round is worth it (0.63); 6 block, 4 should, 0 nit',
     });
     expect(write.runs[2]!.kickback?.count).toBe(2);
   });
@@ -135,10 +135,10 @@ describe('renderRecord on a real record', () => {
 
   it('prints the kickback before the run it caused', () => {
     expect(markdown).toContain(
-      '\nKickback from route, 1 of 6: round 1: the judge says another round is worth it (0.63); 6 block, 4 should, 0 nit\n',
+      '\nKickback from route, 1 of 6: round 1: the decision says another round is worth it (0.63); 6 block, 4 should, 0 nit\n',
     );
     expect(markdown).toContain(
-      'Kickback from route, 2 of 6: round 2: the judge says another round is worth it (0.63); 3 block, 7 should, 0 nit',
+      'Kickback from route, 2 of 6: round 2: the decision says another round is worth it (0.63); 3 block, 7 should, 0 nit',
     );
     const writeSection = markdown.slice(markdown.indexOf('## write'));
     const run1 = writeSection.indexOf('### Run 1');

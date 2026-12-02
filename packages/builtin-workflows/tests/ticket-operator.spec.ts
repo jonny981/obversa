@@ -21,6 +21,7 @@ if (task !== '--check') console.log(JSON.stringify({ config, task, cwd:process.c
 `, { mode: 0o700 });
   vi.stubEnv('PATH', bins + ':' + process.env.PATH);
   vi.stubEnv('TYPESAFE_API_KEY', 'fixture');
+  vi.stubEnv('TYPESAFE_ENDPOINT', undefined);
   vi.stubEnv('GITHUB_TOKEN', 'github-fixture');
   vi.stubEnv('LINEAR_API_KEY', 'linear-fixture');
   execFileSync('git', ['init', '-q', '-b', 'main', folder]);
@@ -35,6 +36,7 @@ it('connects the shipped adapters and asks Curate about the local project only',
     'https://github.com/org/project/tree/main', folder);
   expect((await bindings.engines['claude-cli']!('chosen-claude')).identity.modelFamily).toBe('claude');
   expect((await bindings.engines['codex-cli']!('chosen-codex')).identity.modelFamily).toBe('gpt');
+  expect((await bindings.engines['jev-api']!('jev-1.14.0')).identity.model).toBe('jev-1.14.0');
   const { log } = await bindings.curate.recall('Review cache misses', { signal: new AbortController().signal });
   const reply = JSON.parse(log);
   expect(reply.config.sources).toEqual([{ type: 'git', path: reply.cwd }]);

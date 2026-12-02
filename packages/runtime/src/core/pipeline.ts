@@ -28,7 +28,7 @@ export interface PipelineStage {
   agent?: SeatChoice;
   /** What the agent may write (dag's per-node `writes`). */
   writes?: 'workspace' | string | readonly string[];
-  /** The file the stage's judge reads and a resume recovers (dag's per-node `file`). */
+  /** The file the stage's decision reads and a resume recovers (dag's per-node `file`). */
   file?: string;
   /** The refinement the stage owns (dag's per-node `refine`, from `review()`). */
   refine?: DagNode['refine'];

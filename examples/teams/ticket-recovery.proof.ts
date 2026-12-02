@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { EngineError } from '@obversa/api';
 import type { ProjectBindings, ProjectSettings } from '@obversa/builtin-workflows';
 import { projectHost } from './ticket-project-host.js';
-import { proofSeat, verificationReply } from './ticket-proof-seat.js';
+import { proofDecisionSeat, proofSeat, verificationReply } from './ticket-proof-seat.js';
 
 const ticket = { id: 'DEMO-1', brief: 'Write a program that returns 42.' };
 const file = fileURLToPath(import.meta.url);
@@ -23,6 +23,7 @@ export default function bind(settings: ProjectSettings): ProjectBindings {
   const host = projectHost(join(root, 'intake.git'), 'main', settings.records, settings.worktrees, settings);
   return {
     engines: {
+      'jev-api': model => proofDecisionSeat(model),
       'claude-cli': model => proofSeat(model, async (request, call) => {
         if (request.workspaceMode === 'read') {
           assert.doesNotMatch(request.prompt, /Output written/);

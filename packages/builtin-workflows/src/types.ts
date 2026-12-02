@@ -1,4 +1,4 @@
-import type { Judge } from '@obversa/runtime';
+import type { Decision } from '@obversa/runtime';
 import type { ReviewerSeat, TeamInput } from '@obversa/runtime/workflow-support';
 export type { TeamSeat } from '@obversa/api';
 import type { SeatChoice, TeamSeat } from '@obversa/api';
@@ -6,11 +6,11 @@ export type { ReviewerSeat, TeamInput, TestCommand } from '@obversa/runtime/work
 
 /**
  * The rounds a node may be sent back for rework: one number for every
- * send-back target, or a map from target name to its own rounds or judge.
+ * send-back target, or a map from target name to its own rounds or decision.
  * A map key naming a node that takes no send-backs is refused, and a
  * target absent from a map refuses send-backs.
  */
-export type RefineBudget = number | Record<string, number | Judge>;
+export type RefineBudget = number | Record<string, number | Decision>;
 
 export interface PairConfig extends TeamInput {
   readonly writer: TeamSeat;
@@ -40,11 +40,11 @@ export interface FeatureDeliveryConfig {
   readonly reviewThreshold?: number;
   /** The seat that checks the report's proof. Default: the first reviewer. */
   readonly reader?: SeatChoice;
-  /** The judge between each review's verdict and the send-back. Without one, `rounds` bounds the send-backs. */
-  readonly judge?: TeamSeat;
-  /** The judge's cap on rounds; without one the judge alone ends them. */
+  /** The decision between each review's verdict and the send-back. Without one, `rounds` bounds the send-backs. */
+  readonly decision?: TeamSeat;
+  /** The decision's cap on rounds; without one the decision alone ends them. */
   readonly cap?: number;
-  /** The send-backs the build takes when there is no judge. Default 3. */
+  /** The send-backs the build takes when there is no decision. Default 3. */
   readonly rounds?: number;
   /** The checks the change must pass, one command per entry: a string with no shell syntax, or an argv array. */
   readonly checks: readonly (string | readonly string[])[];

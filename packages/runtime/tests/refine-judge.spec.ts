@@ -4,8 +4,8 @@ import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { agentJob, createCallbackClient, dag, EngineError, fnJob, judge, review, revisionRequest, run, stage, stopQuestions, withEnv, workflow } from '../src/api.ts';
-import type { AgentRequest, JudgeQuestions, JsonObject, LoopEvent, Outcome, TeamSeat } from '../src/api.ts';
+import { agentJob, createCallbackClient, dag, EngineError, fnJob, decision, review, revisionRequest, run, stage, stopQuestions, withEnv, workflow } from '../src/api.ts';
+import type { AgentRequest, DecisionQuestions, JsonObject, LoopEvent, Outcome, TeamSeat } from '../src/api.ts';
 import { MockEngine } from '../src/testing.ts';
 
 function seat(engine: MockEngine, model: string, tools: readonly string[] = []): TeamSeat {
@@ -18,7 +18,7 @@ afterEach(() => {
 });
 
 function workDir(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'refine-judge-'));
+  const dir = mkdtempSync(join(tmpdir(), 'refine-decision-'));
   dirs.push(dir);
   return dir;
 }
@@ -26,18 +26,18 @@ function workDir(): string {
 /**
  * A one-stage team: a writer that writes `page.md` and always passes, a
  * reviewer scripted one reply per round (the last reply repeats if the loop
- * runs longer), and a judge scripted the same way. `reviewCalls`/`judgeCalls`
+ * runs longer), and a decision scripted the same way. `reviewCalls`/`judgeCalls`
  * are every request each of them actually received, in order, so a test can
  * assert both on outcomes and on what was and was not asked. With per-finding
- * judging on, a round asks the judge twice: the finding scores first, then
- * the round questions. A scripted judge reply is still one per round — the
+ * judging on, a round asks the decision twice: the finding scores first, then
+ * the round questions. A scripted decision reply is still one per round — the
  * per-finding call and the round call both read it.
  */
 function scriptedTeam(opts: {
   readonly reviewerReplies: readonly unknown[];
   readonly judgeReplies: readonly unknown[];
   readonly cap?: number;
-  readonly questions?: JudgeQuestions;
+  readonly questions?: DecisionQuestions;
   readonly perFinding?: boolean;
   readonly brief?: string;
   readonly draftText?: string;
@@ -69,7 +69,7 @@ function scriptedTeam(opts: {
         agent: 'writer',
         writes: 'page.md',
         reviewedBy: 'reviewer',
-        refine: judge(seat(judgeEngine, 'judge-mock'), {
+        refine: decision(seat(judgeEngine, 'decision-mock'), {
           ...(opts.cap !== undefined ? { cap: opts.cap } : {}),
           questions: opts.questions,
           ...(opts.perFinding !== undefined ? { perFinding: opts.perFinding } : {}),
@@ -113,7 +113,7 @@ function findingAnswer(question: { type: string; instructions: string }) {
 }
 
 /**
- * A judge that answers every question it is sent. `round` overrides the
+ * A decision that answers every question it is sent. `round` overrides the
  * round answers (`roundAnswers('continue')` when not given).
  */
 function perFinding(round: Record<string, unknown> = {}) {
@@ -140,7 +140,7 @@ function perFinding(round: Record<string, unknown> = {}) {
 }
 
 /**
- * A judge that sends every finding it is asked about back: each `score`
+ * A decision that sends every finding it is asked about back: each `score`
  * lands on impactful at high confidence. `round` overrides the round
  * answers.
  */
@@ -163,7 +163,7 @@ function findingQuestions(request: AgentRequest): string[] {
 }
 
 /**
- * The judge calls that asked the round questions — one per round. The
+ * The decision calls that asked the round questions — one per round. The
  * per-finding calls before them ask only `finding-*` questions.
  */
 function roundCalls(calls: readonly AgentRequest[]): AgentRequest[] {
@@ -174,44 +174,44 @@ function roundCalls(calls: readonly AgentRequest[]): AgentRequest[] {
 }
 
 function judgeEventsOf(events: readonly LoopEvent[]) {
-  return events.filter((e): e is Extract<LoopEvent, { kind: 'refine:judge' }> => e.kind === 'refine:judge');
+  return events.filter((e): e is Extract<LoopEvent, { kind: 'refine:decision' }> => e.kind === 'refine:decision');
 }
 
 /**
- * The request the judge was sent, recorded before its own job started —
+ * The request the decision was sent, recorded before its own job started —
  * a failed call still leaves what was asked.
  */
 function judgeRequestBeforeCall(events: readonly LoopEvent[]) {
-  const requestAt = events.findIndex((e) => e.kind === 'refine:judge-request');
-  const callAt = events.findIndex((e) => e.kind === 'job:start' && e.label === 'refine:judge');
+  const requestAt = events.findIndex((e) => e.kind === 'refine:decision-request');
+  const callAt = events.findIndex((e) => e.kind === 'job:start' && e.label === 'refine:decision');
   expect(requestAt).toBeGreaterThanOrEqual(0);
   expect(callAt).toBeGreaterThanOrEqual(0);
   expect(requestAt).toBeLessThan(callAt);
-  return events[requestAt] as Extract<LoopEvent, { kind: 'refine:judge-request' }>;
+  return events[requestAt] as Extract<LoopEvent, { kind: 'refine:decision-request' }>;
 }
 
-describe('refine: judge()', () => {
-  it('names each node a judge decides about at the start of the graph, though no review fails and no judge is asked', async () => {
+describe('refine: decision()', () => {
+  it('names each node a decision decides about at the start of the graph, though no review fails and no decision is asked', async () => {
     const events: LoopEvent[] = [];
     const { job, judgeCalls } = scriptedTeam({ reviewerReplies: [PASS], judgeReplies: [roundAnswers('holds')] });
     expect((await runTeam(job, events)).outcome.status).toBe('pass');
     expect(judgeCalls).toHaveLength(0);
     expect(judgeEventsOf(events)).toHaveLength(0);
-    expect(events.find((e) => e.kind === 'dag:start')).toMatchObject({ path: ['refine-test'], judged: ['write'] });
+    expect(events.find((e) => e.kind === 'dag:start')).toMatchObject({ path: ['refine-test'], decisionNodes: ['write'] });
 
     const graph: LoopEvent[] = [];
     const sendsBack = dag({
       name: 'judged-send-back',
       nodes: {
         draft: {
-          refine: review({ judge: judge(seat(new MockEngine(() => JSON.stringify(roundAnswers('holds'))), 'judge-mock'), { perFinding: false }) }),
+          refine: review({ decision: decision(seat(new MockEngine(() => JSON.stringify(roundAnswers('holds'))), 'decision-mock'), { perFinding: false }) }),
           job: fnJob('draft', () => 'drafted'),
         },
         check: { needs: 'draft', sendsBackTo: ['draft'], job: fnJob('check', () => 'checked') },
       },
     });
     expect((await run(sendsBack, { cwd: workDir(), onEvent: (event) => graph.push(event) })).outcome.status).toBe('pass');
-    expect(graph.find((e) => e.kind === 'dag:start')).toMatchObject({ judged: ['draft'] });
+    expect(graph.find((e) => e.kind === 'dag:start')).toMatchObject({ decisionNodes: ['draft'] });
   });
 
   it('stops on holds at round two', async () => {
@@ -225,13 +225,13 @@ describe('refine: judge()', () => {
     const result = await runTeam(job, events);
     expect(result.outcome.status).toBe('pass');
     expect(judgeCalls).toHaveLength(2);
-    const judgeEvents = events.filter((e): e is Extract<LoopEvent, { kind: 'refine:judge' }> => e.kind === 'refine:judge');
+    const judgeEvents = events.filter((e): e is Extract<LoopEvent, { kind: 'refine:decision' }> => e.kind === 'refine:decision');
     expect(judgeEvents).toHaveLength(2);
-    expect(judgeEvents[0]!.reason).toBe('the judge chose continue');
-    expect(judgeEvents[1]!.reason).toBe('the judge chose holds');
+    expect(judgeEvents[0]!.reason).toBe('the decision chose continue');
+    expect(judgeEvents[1]!.reason).toBe('the decision chose holds');
   });
 
-  it('fails at the cap with the judge still saying continue', async () => {
+  it('fails at the cap with the decision still saying continue', async () => {
     const events: LoopEvent[] = [];
     const { job, judgeCalls } = scriptedTeam({
       reviewerReplies: [REVISE()],
@@ -272,13 +272,13 @@ describe('refine: judge()', () => {
     // in all. A stray noul answer does not outrank the chosen continue.
     expect(reviewCalls).toHaveLength(4);
     expect(judgeCalls).toHaveLength(4);
-    const judgeEvents = events.filter((e): e is Extract<LoopEvent, { kind: 'refine:judge' }> => e.kind === 'refine:judge');
+    const judgeEvents = events.filter((e): e is Extract<LoopEvent, { kind: 'refine:decision' }> => e.kind === 'refine:decision');
     expect(judgeEvents.map((e) => e.route)).toEqual(['again', 'again', 'again', 'stop']);
-    expect(judgeEvents[0]).toMatchObject({ reason: 'the judge chose continue', rule: 'stop_reason: continue' });
+    expect(judgeEvents[0]).toMatchObject({ reason: 'the decision chose continue', rule: 'stop_reason: continue' });
     expect(judgeEvents[0]!.status).toBeUndefined();
   });
 
-  it('the judge event says the route, the rule and the status a stop gives the node', async () => {
+  it('the decision event says the route, the rule and the status a stop gives the node', async () => {
     for (const [reply, rule, status] of [
       [roundAnswers('holds'), 'stop_reason: holds', 'pass'],
       [roundAnswers('not_converging'), 'stop_reason: not_converging', 'fail'],
@@ -286,12 +286,12 @@ describe('refine: judge()', () => {
       const events: LoopEvent[] = [];
       const { job } = scriptedTeam({ reviewerReplies: [REVISE()], judgeReplies: [reply], perFinding: false, cap: 3 });
       await runTeam(job, events);
-      const judgeEvents = events.filter((e): e is Extract<LoopEvent, { kind: 'refine:judge' }> => e.kind === 'refine:judge');
+      const judgeEvents = events.filter((e): e is Extract<LoopEvent, { kind: 'refine:decision' }> => e.kind === 'refine:decision');
       expect(judgeEvents).toHaveLength(1);
       expect(judgeEvents[0], rule).toMatchObject({ route: 'stop', rule, status });
     }
     // A question set without `stop_reason` decides on the noul answers alone.
-    const nouls: JudgeQuestions = {
+    const nouls: DecisionQuestions = {
       holds: { type: 'noul', instructions: 'Does it hold?', criteria: { true: 'It holds.', false: 'It does not.' } },
       worth_another_round: { type: 'noul', instructions: 'Is another round worth it?', criteria: { true: 'Yes.', false: 'No.' } },
     };
@@ -303,17 +303,17 @@ describe('refine: judge()', () => {
       cap: 3,
     });
     await runTeam(noulsJob, noulsEvents);
-    const noulsJudged = noulsEvents.filter((e): e is Extract<LoopEvent, { kind: 'refine:judge' }> => e.kind === 'refine:judge');
+    const noulsJudged = noulsEvents.filter((e): e is Extract<LoopEvent, { kind: 'refine:decision' }> => e.kind === 'refine:decision');
     expect(noulsJudged).toHaveLength(1);
     expect(noulsJudged[0]).toMatchObject({ route: 'stop', rule: 'worth_another_round: 0.15', status: 'fail' });
   });
 
-  it('the custom question set reaches the judge verbatim', async () => {
+  it('the custom question set reaches the decision verbatim', async () => {
     // Not just for reviewing code: a caller for a different use case (a
     // trading digest) writes its own wording, but keeps the `stop_reason`
     // convention so the runtime's routing still understands it.
     const events: LoopEvent[] = [];
-    const customQuestions: JudgeQuestions = {
+    const customQuestions: DecisionQuestions = {
       stop_reason: {
         type: 'choice',
         instructions: 'Has the digest converged on the day\'s read? If not, continue.',
@@ -332,7 +332,7 @@ describe('refine: judge()', () => {
     expect(sent.questions).toEqual(customQuestions);
   });
 
-  it('records each judge answer as an event a person can read', async () => {
+  it('records each decision answer as an event a person can read', async () => {
     const events: LoopEvent[] = [];
     const { job } = scriptedTeam({
       reviewerReplies: [REVISE()],
@@ -346,10 +346,10 @@ describe('refine: judge()', () => {
       cap: 3,
     });
     const result = await runTeam(job, events);
-    const judgeEvents = events.filter((e): e is Extract<LoopEvent, { kind: 'refine:judge' }> => e.kind === 'refine:judge');
+    const judgeEvents = events.filter((e): e is Extract<LoopEvent, { kind: 'refine:decision' }> => e.kind === 'refine:decision');
     expect(judgeEvents).toHaveLength(1);
     expect(judgeEvents[0]!.answers.stop_reason).toEqual({ choice: 'not_converging', confidence: 0.95 });
-    expect(judgeEvents[0]!.reason).toBe('the judge chose not_converging');
+    expect(judgeEvents[0]!.reason).toBe('the decision chose not_converging');
     // F141: not_converging does not ship the review's rejection as a pass.
     // Another round would not fix it, so the stage stops there and fails.
     expect(result.outcome.status).toBe('fail');
@@ -402,7 +402,7 @@ describe('refine: judge()', () => {
     expect(later.questions[laterId!]).toMatchObject({ type: 'score' });
   });
 
-  it('accepts a score answer in the shape the judge engines report', async () => {
+  it('accepts a score answer in the shape the decision engines report', async () => {
     const events: LoopEvent[] = [];
     const { job, judgeCalls } = scriptedTeam({
       reviewerReplies: [REVISE()],
@@ -452,8 +452,8 @@ describe('refine: judge()', () => {
   });
 });
 
-describe('refine: judge() decides each finding', () => {
-  it('sends back only the findings the judge scores impactful, with their reason', async () => {
+describe('refine: decision() decides each finding', () => {
+  it('sends back only the findings the decision scores impactful, with their reason', async () => {
     const events: LoopEvent[] = [];
     const { job, writerCalls, judgeCalls } = scriptedTeam({
       reviewerReplies: [revise(REAL, TONE, TITLE), PASS],
@@ -490,7 +490,7 @@ describe('refine: judge() decides each finding', () => {
     })));
   });
 
-  it('ships the work as a pass when the judge holds every finding back in round 1, and they land on the list', async () => {
+  it('ships the work as a pass when the decision holds every finding back in round 1, and they land on the list', async () => {
     const events: LoopEvent[] = [];
     const { job, writerCalls, judgeCalls } = scriptedTeam({
       reviewerReplies: [revise(TONE, TITLE)],
@@ -499,19 +499,19 @@ describe('refine: judge() decides each finding', () => {
     });
     const result = await runTeam(job, events);
     const stageOutcome = (result.outcome.data as Record<string, Outcome>).write;
-    expect(stageOutcome).toMatchObject({ status: 'pass', summary: 'the judge held every finding back' });
+    expect(stageOutcome).toMatchObject({ status: 'pass', summary: 'the decision held every finding back' });
     // A held-back finding in any round is collected: the pass carries both
     // findings on the list a person reads before the work lands.
     expect(stageOutcome?.minorFindings).toMatchObject([
-      { severity: 'nice-to-have', evidence: TONE.evidence, round: 1, judgeLevel: 'cosmetic', judgeConfidence: 0.95 },
-      { severity: 'nice-to-have', evidence: TITLE.evidence, round: 1, judgeLevel: 'cosmetic', judgeConfidence: 0.95 },
+      { severity: 'nice-to-have', evidence: TONE.evidence, round: 1, decisionLevel: 'cosmetic', decisionConfidence: 0.95 },
+      { severity: 'nice-to-have', evidence: TITLE.evidence, round: 1, decisionLevel: 'cosmetic', decisionConfidence: 0.95 },
     ]);
     expect(writerCalls).toHaveLength(1);
     expect(roundCalls(judgeCalls)).toHaveLength(1);
     expect(judgeEventsOf(events)[0]).toMatchObject({ route: 'stop', status: 'pass', rule: 'findings: 0 act, 2 held' });
   });
 
-  it('tells the next round\'s reviewers what was held back and why, and keeps the held-back list in the judge\'s state', async () => {
+  it('tells the next round\'s reviewers what was held back and why, and keeps the held-back list in the decision\'s state', async () => {
     const events: LoopEvent[] = [];
     const secondReal = { ...REAL, evidence: 'REAL: the second section is empty' };
     const { job, reviewCalls, judgeCalls } = scriptedTeam({
@@ -522,7 +522,7 @@ describe('refine: judge() decides each finding', () => {
     await runTeam(job, events);
     expect(reviewCalls).toHaveLength(3);
     expect(reviewCalls[0]!.prompt).not.toContain(TONE.evidence);
-    // Round 1's skip reaches round 2's reviewers with the judge's reason.
+    // Round 1's skip reaches round 2's reviewers with the decision's reason.
     expect(reviewCalls[1]!.prompt).toContain(TONE.evidence);
     expect(reviewCalls[1]!.prompt).toContain('a matter of taste');
     expect(reviewCalls[1]!.prompt).not.toContain(REAL.evidence);
@@ -536,7 +536,7 @@ describe('refine: judge() decides each finding', () => {
     ]);
   });
 
-  it('asks the judge about a block, and a block it acts on goes back with its reason', async () => {
+  it('asks the decision about a block, and a block it acts on goes back with its reason', async () => {
     const events: LoopEvent[] = [];
     const block = { severity: 'block', evidence: 'REAL: the page is empty' } as const;
     const { job, writerCalls, judgeCalls } = scriptedTeam({
@@ -546,7 +546,7 @@ describe('refine: judge() decides each finding', () => {
     const result = await runTeam(job, events);
     expect(result.outcome.status).toBe('pass');
     expect(judgeCalls).toHaveLength(2);
-    // The block keeps its severity in what the judge sees, and its score
+    // The block keeps its severity in what the decision sees, and its score
     // can land on blocking, which clears a lower send-back bar.
     const sent = JSON.parse(judgeCalls[0]!.prompt) as { state: { how: { findings: { severity: string }[] } }; questions: Record<string, { instructions: string; criteria: unknown }> };
     expect(sent.state.how.findings[0]).toMatchObject({ severity: 'block' });
@@ -561,7 +561,7 @@ describe('refine: judge() decides each finding', () => {
     expect(judgeEventsOf(events)[0]).toMatchObject({ route: 'again', rule: 'findings: 1 act, 1 held' });
   });
 
-  it('a judge still acting on a finding past the cap does not fail the run: it pauses for a person with the open findings', async () => {
+  it('a decision still acting on a finding past the cap does not fail the run: it pauses for a person with the open findings', async () => {
     const events: LoopEvent[] = [];
     const { job, writerCalls, judgeCalls } = scriptedTeam({
       reviewerReplies: [revise(REAL, TONE)],
@@ -575,12 +575,12 @@ describe('refine: judge() decides each finding', () => {
     expect(stageOutcome?.status).toBe('paused');
     expect(judgeCalls).toHaveLength(6);
     expect(writerCalls).toHaveLength(3);
-    // The finding the judge scores cosmetic never reaches the writer.
+    // The finding the decision scores cosmetic never reaches the writer.
     expect(writerCalls[1]!.prompt).toContain(REAL.evidence);
     expect(writerCalls[1]!.prompt).not.toContain(TONE.evidence);
     expect(writerCalls[2]!.prompt).not.toContain(TONE.evidence);
     // The question the person gets carries the round's open findings and
-    // what the judge would do with each.
+    // what the decision would do with each.
     const request = stageOutcome?.data as { input?: { material?: unknown } } | undefined;
     expect(request?.input?.material).toMatchObject({
       capPause: true,
@@ -599,7 +599,7 @@ describe('refine: judge() decides each finding', () => {
     });
     const result = await runTeam(job, events);
     expect(result.outcome.status).toBe('pass');
-    // The score landed on cosmetic: the finding stays with the judge, so
+    // The score landed on cosmetic: the finding stays with the decision, so
     // the round stands as a pass and the record keeps the call as `hold`.
     expect(writerCalls).toHaveLength(1);
     expect(judgeCalls).toHaveLength(2);
@@ -610,7 +610,7 @@ describe('refine: judge() decides each finding', () => {
     ]);
   });
 
-  it('a finding the judge scores impactful goes back even when a reviewer tagged it nice-to-have', async () => {
+  it('a finding the decision scores impactful goes back even when a reviewer tagged it nice-to-have', async () => {
     const events: LoopEvent[] = [];
     const { job, writerCalls } = scriptedTeam({
       reviewerReplies: [revise(REAL), revise(TONE), PASS],
@@ -620,7 +620,7 @@ describe('refine: judge() decides each finding', () => {
     const result = await runTeam(job, events);
     expect(result.outcome.status).toBe('pass');
     expect(writerCalls).toHaveLength(3);
-    // The judge's own score routes the finding, not the reviewer's tag: the
+    // The decision's own score routes the finding, not the reviewer's tag: the
     // nice-to-have it scored impactful goes back to the writer.
     expect(writerCalls[2]!.prompt).toContain(TONE.evidence);
     expect(judgeEventsOf(events)[1]!.findings).toEqual([
@@ -628,7 +628,7 @@ describe('refine: judge() decides each finding', () => {
     ]);
   });
 
-  it('from round 2 on, a finding the judge calls minor is collected instead of sent back, and the list stays on the pass that follows', async () => {
+  it('from round 2 on, a finding the decision calls minor is collected instead of sent back, and the list stays on the pass that follows', async () => {
     const events: LoopEvent[] = [];
     const dir = workDir();
     const record = join(dir, 'record.jsonl');
@@ -645,7 +645,7 @@ describe('refine: judge() decides each finding', () => {
     expect(result.outcome.status).toBe('pass');
     expect(writerCalls).toHaveLength(3);
     expect(writerCalls[1]!.prompt).toContain(REAL.evidence);
-    // Round 2's findings: the one the judge called impactful goes back; the
+    // Round 2's findings: the one the decision called impactful goes back; the
     // one it called minor is collected, not sent back.
     expect(writerCalls[2]!.prompt).toContain('the second section is empty');
     expect(writerCalls[2]!.prompt).not.toContain(TONE.evidence);
@@ -657,13 +657,13 @@ describe('refine: judge() decides each finding', () => {
       { id: 'finding-2', decision: 'hold', level: 'cosmetic', confidence: 0.95, reason: 'a matter of taste' },
     ]);
     expect(event.minorFindings).toMatchObject([
-      { severity: 'nice-to-have', evidence: TONE.evidence, reviewer: expect.any(String), judgeLevel: 'cosmetic', judgeConfidence: 0.95 },
+      { severity: 'nice-to-have', evidence: TONE.evidence, reviewer: expect.any(String), decisionLevel: 'cosmetic', decisionConfidence: 0.95 },
     ]);
     // Round 3's clean pass still carries the collected list: it is what a
     // person reads before the work lands, and it is in the saved record.
     const stageOutcome = (result.outcome.data as Record<string, Outcome>).write;
     expect(stageOutcome?.minorFindings).toMatchObject([
-      { severity: 'nice-to-have', evidence: TONE.evidence, reviewer: expect.any(String), judgeReason: 'a matter of taste', judgeLevel: 'cosmetic', judgeConfidence: 0.95 },
+      { severity: 'nice-to-have', evidence: TONE.evidence, reviewer: expect.any(String), decisionReason: 'a matter of taste', decisionLevel: 'cosmetic', decisionConfidence: 0.95 },
     ]);
     const recorded = readFileSync(record, 'utf8').trim().split('\n')
       .map((line) => JSON.parse(line) as LoopEvent & Record<string, unknown>);
@@ -680,7 +680,7 @@ describe('refine: judge() decides each finding', () => {
     });
     const result = await runTeam(job, events);
     const stageOutcome = (result.outcome.data as Record<string, Outcome>).write;
-    expect(stageOutcome).toMatchObject({ status: 'pass', summary: 'the judge chose over_polishing' });
+    expect(stageOutcome).toMatchObject({ status: 'pass', summary: 'the decision chose over_polishing' });
     expect(writerCalls).toHaveLength(2);
     const event = judgeEventsOf(events)[1]!;
     expect(event).toMatchObject({ route: 'stop', status: 'pass', rule: 'stop_reason: over_polishing' });
@@ -734,13 +734,13 @@ describe('refine: judge() decides each finding', () => {
     });
     const result = await runTeam(job, events);
     const stageOutcome = (result.outcome.data as Record<string, Outcome>).write;
-    expect(stageOutcome).toMatchObject({ status: 'pass', summary: 'the judge held every finding back' });
+    expect(stageOutcome).toMatchObject({ status: 'pass', summary: 'the decision held every finding back' });
     expect(stageOutcome?.minorFindings).toMatchObject([{ severity: 'nice-to-have', evidence: TONE.evidence, reviewer: expect.any(String) }]);
     expect(judgeEventsOf(events)[1]!.minorFindings).toMatchObject([{ evidence: TONE.evidence }]);
   });
 
   it('a custom question set routes on the whole round unless it opts in', async () => {
-    const custom: JudgeQuestions = {
+    const custom: DecisionQuestions = {
       stop_reason: {
         type: 'choice',
         instructions: 'Has the digest converged?',
@@ -770,13 +770,13 @@ describe('refine: judge() decides each finding', () => {
     expect(findingQuestions(opted.judgeCalls[0]!)).toHaveLength(2);
     expect(JSON.parse(opted.judgeCalls[1]!.prompt).questions).toMatchObject(custom);
     expect(opted.writerCalls).toHaveLength(2);
-    // Round 1 sends back only the finding the judge called impactful; the
+    // Round 1 sends back only the finding the decision called impactful; the
     // one it called minor is held back.
     expect(opted.writerCalls[1]!.prompt).toContain(REAL.evidence);
     expect(opted.writerCalls[1]!.prompt).not.toContain(TONE.evidence);
   });
 
-  it('a panel stage that sends work back hears what its judge held back', async () => {
+  it('a panel stage that sends work back hears what its decision held back', async () => {
     const writerCalls: AgentRequest[] = [];
     const checkCalls: AgentRequest[] = [];
     const replies = [revise(REAL, TONE), PASS];
@@ -791,11 +791,11 @@ describe('refine: judge() decides each finding', () => {
       return JSON.stringify(reply);
     });
     const judgeEngine = new MockEngine((req) => JSON.stringify(perFinding()(req.prompt)));
-    const job = workflow('panel-judge', {
+    const job = workflow('panel-decision', {
       brief: 'Use case: a reader gets a clear, short page.\n\nWrite the page.',
       roles: { writer: seat(writer, 'writer-mock', ['Write']), checkers: [seat(checker, 'checker-mock', ['Read'])] },
       stages: [
-        stage('write', { agent: 'writer', writes: 'page.md', refine: judge(seat(judgeEngine, 'judge-mock'), { cap: 3 }) }),
+        stage('write', { agent: 'writer', writes: 'page.md', refine: decision(seat(judgeEngine, 'decision-mock'), { cap: 3 }) }),
         stage('check', { needs: 'write', panel: 'checkers', sendsBackTo: 'write' }),
       ],
     });
@@ -810,8 +810,8 @@ describe('refine: judge() decides each finding', () => {
   });
 });
 
-describe('refine: judge() with no cap', () => {
-  it('runs until the judge stops it: continue twice, then holds, is three builds and a pass', async () => {
+describe('refine: decision() with no cap', () => {
+  it('runs until the decision stops it: continue twice, then holds, is three builds and a pass', async () => {
     const events: LoopEvent[] = [];
     const { job, writerCalls, judgeCalls } = scriptedTeam({
       reviewerReplies: [REVISE()],
@@ -820,7 +820,7 @@ describe('refine: judge() with no cap', () => {
     });
     const result = await runTeam(job, events);
     expect(result.outcome.status).toBe('pass');
-    expect((result.outcome.data as Record<string, Outcome>).write).toMatchObject({ status: 'pass', summary: 'the judge chose holds' });
+    expect((result.outcome.data as Record<string, Outcome>).write).toMatchObject({ status: 'pass', summary: 'the decision chose holds' });
     expect(writerCalls).toHaveLength(3);
     expect(judgeCalls).toHaveLength(3);
     const state = JSON.parse(judgeCalls[0]!.prompt).state.when as Record<string, unknown>;
@@ -828,7 +828,7 @@ describe('refine: judge() with no cap', () => {
     expect(state.limit).toBe('No round limit: the rounds end when you stop them or the review passes.');
   });
 
-  it('fails when the judge says not_converging', async () => {
+  it('fails when the decision says not_converging', async () => {
     const { job, writerCalls, judgeCalls } = scriptedTeam({
       reviewerReplies: [REVISE()],
       judgeReplies: [roundAnswers('continue'), roundAnswers('not_converging')],
@@ -841,7 +841,7 @@ describe('refine: judge() with no cap', () => {
     expect(judgeCalls).toHaveLength(2);
   });
 
-  it('stops a reviewer that blocks every round on a new rare case when the judge calls the blocks minor', async () => {
+  it('stops a reviewer that blocks every round on a new rare case when the decision calls the blocks minor', async () => {
     const events: LoopEvent[] = [];
     const rare = (what: string) => ({ severity: 'block', evidence: `rare: ${what}` }) as const;
     const real = { severity: 'block', evidence: 'REAL: the page never says who it is for' } as const;
@@ -859,7 +859,7 @@ describe('refine: judge() with no cap', () => {
     const result = await runTeam(job, events);
     expect(result.outcome.status).toBe('pass');
     const stageOutcome = (result.outcome.data as Record<string, Outcome>).write;
-    expect(stageOutcome).toMatchObject({ status: 'pass', summary: 'the judge held every finding back' });
+    expect(stageOutcome).toMatchObject({ status: 'pass', summary: 'the decision held every finding back' });
     expect(stageOutcome?.minorFindings).toMatchObject([
       { evidence: 'rare: a field limited to a list of values', round: 1 },
       { evidence: 'rare: a schema nested in allOf', round: 2 },
@@ -867,10 +867,10 @@ describe('refine: judge() with no cap', () => {
     expect(writerCalls).toHaveLength(2);
     expect(reviewCalls).toHaveLength(2);
     expect(roundCalls(judgeCalls)).toHaveLength(2);
-    // Round 1's held-back finding stayed with the judge: the writer sees
+    // Round 1's held-back finding stayed with the decision: the writer sees
     // only the block scored impactful, and the next round's reviewers are
     // told which block was held back, and why. The new round-2 block the
-    // judge scored cosmetic did not go back either, and the run stood.
+    // decision scored cosmetic did not go back either, and the run stood.
     expect(writerCalls[1]!.prompt).not.toContain('rare: a field limited to a list of values');
     expect(reviewCalls[1]!.prompt).toContain('rare: a field limited to a list of values');
     expect(reviewCalls[1]!.prompt).toContain('a matter of taste');
@@ -884,8 +884,8 @@ describe('refine: judge() with no cap', () => {
   });
 });
 
-describe('refine: judge() at its cap', () => {
-  it('asks the judge about the last review, and holds makes the stage pass with the open findings recorded', async () => {
+describe('refine: decision() at its cap', () => {
+  it('asks the decision about the last review, and holds makes the stage pass with the open findings recorded', async () => {
     const events: LoopEvent[] = [];
     const { job, writerCalls, judgeCalls } = scriptedTeam({
       reviewerReplies: [revise(TONE)],
@@ -896,9 +896,9 @@ describe('refine: judge() at its cap', () => {
     const result = await runTeam(job, events);
     expect(result.outcome.status).toBe('pass');
     expect((result.outcome.data as Record<string, Outcome>).write).toMatchObject({
-      status: 'pass', summary: 'the judge chose holds', openFindings: [{ ...TONE, reviewer: expect.any(String) }],
+      status: 'pass', summary: 'the decision chose holds', openFindings: [{ ...TONE, reviewer: expect.any(String) }],
     });
-    // A cap of 1 is one refinement: two builds, and the judge reads both reviews.
+    // A cap of 1 is one refinement: two builds, and the decision reads both reviews.
     expect(writerCalls).toHaveLength(2);
     expect(judgeCalls).toHaveLength(2);
     expect(JSON.parse(judgeCalls[0]!.prompt).state.when.lastRound).toBeUndefined();
@@ -909,7 +909,7 @@ describe('refine: judge() at its cap', () => {
     expect(event).toMatchObject({ route: 'stop', status: 'pass', openFindings: [{ ...TONE, reviewer: expect.any(String) }] });
   });
 
-  it('fails with the cap named when the judge says continue after the last review', async () => {
+  it('fails with the cap named when the decision says continue after the last review', async () => {
     const events: LoopEvent[] = [];
     const { job, writerCalls, judgeCalls } = scriptedTeam({
       reviewerReplies: [REVISE()],
@@ -927,7 +927,7 @@ describe('refine: judge() at its cap', () => {
     expect(judgeEventsOf(events)[1]).toMatchObject({ route: 'stop', status: 'fail', reason: expect.stringContaining('the cap of 1') });
   });
 
-  it('asks the judge about a block in the last round, and calling it minor lets the work stand with it recorded as open', async () => {
+  it('asks the decision about a block in the last round, and calling it minor lets the work stand with it recorded as open', async () => {
     const events: LoopEvent[] = [];
     const block = { severity: 'block', evidence: 'rare: a schema nested in anyOf' } as const;
     const { job, writerCalls, judgeCalls } = scriptedTeam({
@@ -939,7 +939,7 @@ describe('refine: judge() at its cap', () => {
     expect(result.outcome.status).toBe('pass');
     expect((result.outcome.data as Record<string, Outcome>).write).toMatchObject({
       status: 'pass',
-      summary: 'the judge held every finding back',
+      summary: 'the decision held every finding back',
       openFindings: [{ ...block, reviewer: expect.any(String) }],
       minorFindings: [{ ...block, reviewer: expect.any(String) }],
     });
@@ -954,7 +954,7 @@ describe('refine: judge() at its cap', () => {
 });
 
 describe('refine: a plain number', () => {
-  it('sends a block finding back without a judge', async () => {
+  it('sends a block finding back without a decision', async () => {
     const writerCalls: AgentRequest[] = [];
     const replies = [REVISE('block'), PASS];
     let reviews = 0;
@@ -978,8 +978,8 @@ describe('refine: a plain number', () => {
   });
 });
 
-describe('refine: a failed judge stops the rounds', () => {
-  it('a judge whose own call fails pauses the stage with the engine error it kept, and spends no build on it', async () => {
+describe('refine: a failed decision stops the rounds', () => {
+  it('a decision whose own call fails pauses the stage with the engine error it kept, and spends no build on it', async () => {
     const events: LoopEvent[] = [];
     const { job, writerCalls, reviewCalls, judgeCalls } = scriptedTeam({
       reviewerReplies: [REVISE()],
@@ -1028,7 +1028,7 @@ describe('refine: a failed judge stops the rounds', () => {
     const event = judgeEventsOf(events)[0]!;
     expect(event).toMatchObject({ route: 'stop', status: 'paused', rule: 'unreadable reply' });
     expect(event.failure?.code).toBe('VALIDATION');
-    expect(event.effective?.model).toBe('judge-mock');
+    expect(event.effective?.model).toBe('decision-mock');
     const request = judgeRequestBeforeCall(events);
     expect(Object.keys(request.questions)).toEqual(['finding-1']);
   });
@@ -1053,7 +1053,7 @@ describe('refine: a failed judge stops the rounds', () => {
     // An empty reply fails the first call: the finding score is what it missed.
     expect(event.failure?.message).toContain('finding-1');
     expect(event.failure?.message).not.toContain('stop_reason');
-    expect(event.effective?.model).toBe('judge-mock');
+    expect(event.effective?.model).toBe('decision-mock');
     const request = judgeRequestBeforeCall(events);
     expect(Object.keys(request.questions)).toEqual(['finding-1']);
   });
@@ -1134,7 +1134,7 @@ describe('refine: a failed judge stops the rounds', () => {
     expect(judgeRequestBeforeCall(events)).toBeDefined();
   });
 
-  it('the record holds what the judge was asked before the call: packet, every question, the seat model', async () => {
+  it('the record holds what the decision was asked before the call: packet, every question, the seat model', async () => {
     const dir = workDir();
     const record = join(dir, 'record.jsonl');
     const { job } = scriptedTeam({
@@ -1146,22 +1146,22 @@ describe('refine: a failed judge stops the rounds', () => {
     expect(result.outcome.status).toBe('pass');
     const events = readFileSync(record, 'utf8').trim().split('\n')
       .map((line) => JSON.parse(line) as LoopEvent & Record<string, unknown>);
-    const requests = events.filter((e) => e.kind === 'refine:judge-request');
+    const requests = events.filter((e) => e.kind === 'refine:decision-request');
     // The round's two asks are each recorded before their own call: the
     // finding scores, then the round questions.
     expect(requests).toHaveLength(2);
     const request = requests[0]!;
-    const judgeStart = events.findIndex((e) => e.kind === 'job:start' && e.label === 'refine:judge');
+    const judgeStart = events.findIndex((e) => e.kind === 'job:start' && e.label === 'refine:decision');
     expect(events.indexOf(request)).toBeLessThan(judgeStart);
     expect((request.packet as { when: { round: number } }).when.round).toBe(1);
     expect(Object.keys(request.questions as object)).toEqual(['finding-1']);
     expect(Object.keys(requests[1]!.questions as object).sort()).toEqual(
       [...Object.keys(stopQuestions())].sort());
-    expect((request!.seat as { model: string }).model).toBe('judge-mock');
+    expect((request!.seat as { model: string }).model).toBe('decision-mock');
     expect(request!.identity).toMatch(/^[0-9a-f]{64}$/);
-    const judged = events.find((e) => e.kind === 'refine:judge') as
-      (Extract<LoopEvent, { kind: 'refine:judge' }> & { effective?: { model?: string } }) | undefined;
-    expect(judged?.effective?.model).toBe('judge-mock');
+    const judged = events.find((e) => e.kind === 'refine:decision') as
+      (Extract<LoopEvent, { kind: 'refine:decision' }> & { effective?: { model?: string } }) | undefined;
+    expect(judged?.effective?.model).toBe('decision-mock');
   });
 
   it('the request identity is the question set\'s: two asks of the same questions under the same rules share it, whatever the brief', async () => {
@@ -1174,14 +1174,14 @@ describe('refine: a failed judge stops the rounds', () => {
         brief,
       });
       await runTeam(job, events);
-      return events.find((e) => e.kind === 'refine:judge-request')!.identity;
+      return events.find((e) => e.kind === 'refine:decision-request')!.identity;
     };
     const a = await identityOf('Use case: a reader gets a short page.\n\nWrite the page.');
     const b = await identityOf('Use case: a different brief entirely, one that rambles on at length.\n\nWrite the page.');
     expect(a).toBe(b);
   });
 
-  it('a resume after a paused judge failure re-asks the judge at the same round over the same panel, and builds nothing first', async () => {
+  it('a resume after a paused decision failure re-asks the decision at the same round over the same panel, and builds nothing first', async () => {
     const dir = workDir();
     const record = join(dir, 'record.jsonl');
     const failing = scriptedTeam({
@@ -1205,7 +1205,7 @@ describe('refine: a failed judge stops the rounds', () => {
     const second = await run(repaired.job, { cwd: dir, recordTo: record, resume: true });
     expect(second.outcome.status).toBe('pass');
     // The completed review panel stands; nothing builds or re-reviews
-    // before the judge is re-asked for the same round — the finding scores
+    // before the decision is re-asked for the same round — the finding scores
     // and the round questions, at round 1 again.
     expect(repaired.writerCalls).toHaveLength(0);
     expect(repaired.reviewCalls).toHaveLength(0);
@@ -1218,20 +1218,20 @@ describe('refine: a failed judge stops the rounds', () => {
       .filter(([e]) => e.kind === 'run:start').at(-1)![1];
     const calls = events.slice(lastStart).filter((e) => e.kind === 'engine:usage');
     expect(calls.length).toBeGreaterThan(0);
-    expect(calls.every((e) => (e as { model?: string }).model === 'judge-mock')).toBe(true);
+    expect(calls.every((e) => (e as { model?: string }).model === 'decision-mock')).toBe(true);
   });
 
-  it('a send-back whose judge call fails pauses the graph, and the resume re-asks the judge for the same send-back without re-running a node', async () => {
+  it('a send-back whose decision call fails pauses the graph, and the resume re-asks the decision for the same send-back without re-running a node', async () => {
     const dir = workDir();
     const record = join(dir, 'record.jsonl');
     let builds = 0;
     let checks = 0;
     let closes = 0;
     const build = (judgeEngine: MockEngine) => dag({
-      name: 'send-back-judge',
+      name: 'send-back-decision',
       nodes: {
         write: {
-          refine: review({ judge: judge(seat(judgeEngine, 'judge-mock'), { perFinding: false }) }),
+          refine: review({ decision: decision(seat(judgeEngine, 'decision-mock'), { perFinding: false }) }),
           job: fnJob('write', () => { builds += 1; return 'wrote'; }),
         },
         check: {
@@ -1253,7 +1253,7 @@ describe('refine: a failed judge stops the rounds', () => {
     const checkOutcome = (first.outcome.data as Record<string, Outcome>).check;
     expect(checkOutcome?.error?.code).toBe('ENGINE');
     expect(checkOutcome?.error?.message).toContain('402');
-    // The failed judge spent no build and no extra review.
+    // The failed decision spent no build and no extra review.
     expect(builds).toBe(1);
     expect(checks).toBe(1);
     expect(closes).toBe(0);
@@ -1265,7 +1265,7 @@ describe('refine: a failed judge stops the rounds', () => {
     });
     const second = await run(build(repaired), { cwd: dir, recordTo: record, resume: true });
     expect(second.outcome.status).toBe('pass');
-    // The judge is asked again for the same send-back round; nothing builds
+    // The decision is asked again for the same send-back round; nothing builds
     // or re-checks before it answers, and its holds lets the work stand.
     expect(judgeCalls).toHaveLength(1);
     expect(JSON.parse(judgeCalls[0]!.prompt).state.when.round).toBe(1);
@@ -1274,7 +1274,7 @@ describe('refine: a failed judge stops the rounds', () => {
     expect(closes).toBe(1);
   });
 
-  it('a finished step\'s data survives a judge pause: the dependent step receives it unchanged on resume', async () => {
+  it('a finished step\'s data survives a decision pause: the dependent step receives it unchanged on resume', async () => {
     const dir = workDir();
     const record = join(dir, 'record.jsonl');
     const email = 'dev@example.com';
@@ -1284,7 +1284,7 @@ describe('refine: a failed judge stops the rounds', () => {
       name: 'send-back-data',
       nodes: {
         write: {
-          refine: review({ judge: judge(seat(judgeEngine, 'judge-mock'), { perFinding: false }) }),
+          refine: review({ decision: decision(seat(judgeEngine, 'decision-mock'), { perFinding: false }) }),
           job: fnJob('write', () => { ran.writes += 1; return { status: 'pass', data: email }; }),
         },
         check: {
@@ -1315,19 +1315,19 @@ describe('refine: a failed judge stops the rounds', () => {
     expect(received).toBe(email);
   });
 
-  it('a raw finding from a function step reaches every re-asked judge whole and stays out of every recorded request', async () => {
+  it('a raw finding from a function step reaches every re-asked decision whole and stays out of every recorded request', async () => {
     const dir = workDir();
     const record = join(dir, 'record.jsonl');
     const email = 'dev@example.com';
     const token = 'sk-live-secret123xyz';
     const prompts: string[] = [];
     // A function step's finding is never scrubbed on capture, so only a scrub
-    // of the saved rounds could change what a re-asked judge reads.
+    // of the saved rounds could change what a re-asked decision reads.
     const build = (judgeEngine: MockEngine) => dag({
       name: 'send-back-secret',
       nodes: {
         write: {
-          refine: review({ judge: judge(seat(judgeEngine, 'judge-mock'), { perFinding: false }) }),
+          refine: review({ decision: decision(seat(judgeEngine, 'decision-mock'), { perFinding: false }) }),
           job: fnJob('write', () => ({ status: 'pass', data: 'draft' })),
         },
         check: {
@@ -1353,7 +1353,7 @@ describe('refine: a failed judge stops the rounds', () => {
     }
     const requests = readFileSync(record, 'utf8').trim().split('\n')
       .map((line) => JSON.parse(line) as Record<string, unknown>)
-      .filter((e) => e.kind === 'refine:judge-request');
+      .filter((e) => e.kind === 'refine:decision-request');
     expect(requests).toHaveLength(3);
     for (const request of requests) {
       const kept = JSON.stringify(request);
@@ -1375,7 +1375,7 @@ describe('refine: a failed judge stops the rounds', () => {
     expect(result.outcome.status).toBe('pass');
     const events = readFileSync(record, 'utf8').trim().split('\n')
       .map((line) => JSON.parse(line) as Record<string, unknown>);
-    const request = events.find((e) => e.kind === 'refine:judge-request')!;
+    const request = events.find((e) => e.kind === 'refine:decision-request')!;
     const kept = JSON.stringify(request);
     expect(kept).not.toContain('supersecretvalue');
     expect(kept).not.toContain('sk-ant-secret123xyz');
@@ -1385,7 +1385,7 @@ describe('refine: a failed judge stops the rounds', () => {
     expect(finding?.brief).toContain('deploy with key [redacted] and token [redacted]');
   });
 
-  it('a secret in the work survives a paused judge and stays out of every recorded request', async () => {
+  it('a secret in the work survives a paused decision and stays out of every recorded request', async () => {
     const dir = workDir();
     const record = join(dir, 'record.jsonl');
     const email = 'dev@example.com';
@@ -1411,7 +1411,7 @@ describe('refine: a failed judge stops the rounds', () => {
     const second = team([fails]);
     const two = await run(second.job, { cwd: dir, recordTo: record, resume: true });
     expect(two.outcome.status).toBe('paused');
-    // The saved panel stands: nothing builds or re-reviews, and the judge
+    // The saved panel stands: nothing builds or re-reviews, and the decision
     // is asked again at the same round.
     expect(second.writerCalls).toHaveLength(0);
     expect(second.reviewCalls).toHaveLength(0);
@@ -1435,7 +1435,7 @@ describe('refine: a failed judge stops the rounds', () => {
     expect(sent.when.round).toBe(1);
     expect(sent.what.draft).toBe(draftText);
     // The reviewer's reply is scrubbed when it is captured, so the finding
-    // the judge reads is the one the record keeps.
+    // the decision reads is the one the record keeps.
     expect(sent.how.findings[0]!.evidence).toBe('mail [redacted] with [redacted]');
 
     // Four asks, four recorded requests — the two failed runs paused on the
@@ -1443,7 +1443,7 @@ describe('refine: a failed judge stops the rounds', () => {
     // no request event holds either secret.
     const requests = readFileSync(record, 'utf8').trim().split('\n')
       .map((line) => JSON.parse(line) as Record<string, unknown>)
-      .filter((e) => e.kind === 'refine:judge-request');
+      .filter((e) => e.kind === 'refine:decision-request');
     expect(requests).toHaveLength(4);
     for (const request of requests) {
       const kept = JSON.stringify(request);
@@ -1486,7 +1486,7 @@ describe('an unsure finding rides the send-back', () => {
       name: 'unsure-send-back',
       nodes: {
         write: {
-          refine: review({ judge: judge(seat(judgeEngine, 'judge-mock')) }),
+          refine: review({ decision: decision(seat(judgeEngine, 'decision-mock')) }),
           job: agentJob({ engine: writer, prompt: 'Write the page.', consumeFeedback: true }),
         },
         check: {
@@ -1504,7 +1504,7 @@ describe('an unsure finding rides the send-back', () => {
     const events: LoopEvent[] = [];
     const result = await run(job, { cwd: workDir(), onEvent: (event) => events.push(event) });
     expect(result.outcome.status).toBe('pass');
-    // The unsure finding went back beside the one the judge is sure of:
+    // The unsure finding went back beside the one the decision is sure of:
     // the builder reads its evidence, its reason, and the mark that the
     // call was unsure.
     expect(writerCalls).toHaveLength(2);
@@ -1541,7 +1541,7 @@ describe('an unsure finding rides the send-back', () => {
       name: 'unsure-send-back-capped',
       nodes: {
         write: {
-          refine: review({ judge: judge(seat(judgeEngine, 'judge-mock'), { cap: 1 }) }),
+          refine: review({ decision: decision(seat(judgeEngine, 'decision-mock'), { cap: 1 }) }),
           job: agentJob({ engine: writer, prompt: 'Write the page.', consumeFeedback: true }),
         },
         check: {
@@ -1703,13 +1703,13 @@ describe('an unsure finding rides the send-back', () => {
       expect(third.judgeCalls).toHaveLength(0);
       const data = done.outcome.data as Record<string, { minorFindings?: { evidence: string }[] }>;
       expect(data.write?.minorFindings).toEqual([
-        expect.objectContaining({ evidence: UNSURE.evidence, judgeLevel: 'blocking', judgeConfidence: 0.5, judgeReason: 'it may not matter' }),
+        expect.objectContaining({ evidence: UNSURE.evidence, decisionLevel: 'blocking', decisionConfidence: 0.5, decisionReason: 'it may not matter' }),
       ]);
     }
 
     // An answer that names the saved pending finding `act` sends it to the
     // builder with its unsure call still on it; the round it buys is built
-    // and reviewed fresh, and the judge is never re-asked about the saved one.
+    // and reviewed fresh, and the decision is never re-asked about the saved one.
     {
       const dir = workDir();
       const record = join(dir, 'record.jsonl');

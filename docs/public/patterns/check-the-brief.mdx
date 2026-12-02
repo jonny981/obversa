@@ -20,9 +20,9 @@ flowchart LR
   write["write: the builder"] -->|the work| goal{"goal check: another model"}
   goal -->|each unmet requirement, with evidence| write
   goal -->|every requirement met| review["review: the panel"]
-  review -->|findings| judge{"judge, when set"}
-  judge -->|the findings it calls impactful| write
-  judge -->|nothing goes back and the judge lets it stand| done((pass))
+  review -->|findings| decision{"decision, when set"}
+  decision -->|the findings it calls impactful| write
+  decision -->|nothing goes back and the decision lets it stand| done((pass))
   review -->|nothing fails| done
 ```
 
@@ -53,11 +53,11 @@ Each round runs these steps in order.
    evidence says what is missing.
 3. **Reviews.** The panel reads the work.
 4. **Synthesis.** When `synthesise` is set, the panel merges its reviews.
-5. **Judge.** When `refine` names a judge, it decides the findings.
+5. **Decision.** When `refine` names a decision, it decides the findings.
 
 When any requirement is unmet, the round stops after the goal check. The
 reviewers do not run. The builder gets each unmet requirement, with its
-evidence, as the next round's feedback. A judge is not asked about it,
+evidence, as the next round's feedback. A decision is not asked about it,
 because a requirement in the brief is never skipped as polish.
 
 The goal check runs every round, not only the first. A fix for a reviewer
@@ -127,8 +127,8 @@ const graph = dag({
 
 The send-back takes the same route as any other node's, so the build
 node's `refine` limits it, and the goal node lists `build` in
-`sendsBackTo`. A judge in the target's `review()` does not decide it.
-The judge still decides what the review node sends back.
+`sendsBackTo`. A decision in the target's `review()` does not decide it.
+The decision still decides what the review node sends back.
 
 ## What the run did
 
@@ -166,6 +166,6 @@ builds twice for the same reason.
 
 - [Ask a panel](/patterns/review-panel): the reviews that run once every
   requirement is met.
-- [Know when to stop](/patterns/judge-stops-the-loop): the judge that
+- [Know when to stop](/patterns/decision-stops-the-loop): the decision that
   decides the reviewers' findings.
 - [Runtime](/packages/runtime): `goal` and every other stage key.

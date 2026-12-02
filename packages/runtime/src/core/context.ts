@@ -10,9 +10,9 @@ import type {
   GraphPosition,
   InteractionResponse,
   JobContext,
-  JudgeCheck,
-  JudgeRound,
-  JudgeWork,
+  DecisionCheck,
+  DecisionRound,
+  DecisionWork,
   Outcome,
   SkippedFinding,
   Workspace,
@@ -78,7 +78,7 @@ export function rebuildUntil(ctx: object): number {
  * Internal context key: what a graph keeps, for one run, about the rounds of
  * the node it runs. A node that runs its own review rounds (a refined `dag()`
  * node, a reviewed `workflow()` stage) reads and adds to it, so its own
- * reviews and the send-backs to it share one count of builds and one judge
+ * reviews and the send-backs to it share one count of builds and one decision
  * history. Not exported from the package.
  */
 export const TARGET_ROUNDS = Symbol('obversa:target-rounds');
@@ -102,26 +102,26 @@ export interface TargetRounds {
   failed: number;
   /**
    * The results of the node's own checks this round (its refine's `checks`);
-   * a judge of the node reads them ahead of the graph's check steps.
+   * a decision of the node reads them ahead of the graph's check steps.
    */
-  checks: readonly JudgeCheck[];
+  checks: readonly DecisionCheck[];
   /**
    * Save the rounds so far between two of the node's own rounds, with the
    * feedback its next build reads. A resume that runs the node again starts
    * from that build.
    */
   save(feedback: Outcome): void;
-  rounds: readonly JudgeRound[];
+  rounds: readonly DecisionRound[];
   skipped: readonly SkippedFinding[];
   productFeedback: readonly InteractionResponse[];
-  /** The node's file as its judge last read it. */
+  /** The node's file as its decision last read it. */
   previousDraft: string | undefined;
-  /** What the node's judge reads about the work. */
-  readonly work: JudgeWork;
+  /** What the node's decision reads about the work. */
+  readonly work: DecisionWork;
   /** The goal check's latest verdicts on the node's work, when it has a goal check. */
   goal: readonly GoalRequirement[] | undefined;
-  /** This round's evidence for the node's judge: its own checks, the graph's check steps, and goal verdicts. */
-  evidence(): { readonly checks: readonly JudgeCheck[]; readonly goal: readonly GoalRequirement[] };
+  /** This round's evidence for the node's decision: its own checks, the graph's check steps, and goal verdicts. */
+  evidence(): { readonly checks: readonly DecisionCheck[]; readonly goal: readonly GoalRequirement[] };
 }
 
 export interface ContextOverride {
@@ -136,7 +136,7 @@ export interface ContextOverride {
   lastOutcome?: Outcome;
   lastReview?: Outcome;
   lastGate?: ConditionResult;
-  /** The findings a judge skipped, for the review that sent the work back. */
+  /** The findings a decision skipped, for the review that sent the work back. */
   skippedFindings?: JobContext['skippedFindings'];
   /** The outcomes of a dag node's `needs`, set by the dag for that node only. */
   needs?: Readonly<Record<string, Outcome>>;
@@ -215,7 +215,7 @@ export function childContext(
     budget: parent.budget,
     onLimit: parent.onLimit,
     maxWaitMs: parent.maxWaitMs,
-    judgeContextLimit: parent.judgeContextLimit,
+    decisionContextLimit: parent.decisionContextLimit,
     log: parent.log,
     depth: over.depth,
     path: over.path,
@@ -238,7 +238,7 @@ export function childContext(
     lastReview: over.lastReview,
     lastGate: over.lastGate,
     // Inherited, so every reviewer inside the review that sent work back
-    // hears what the judge skipped.
+    // hears what the decision skipped.
     skippedFindings: over.skippedFindings ?? parent.skippedFindings,
     // Not inherited: a nested job sees its own dag node's needs, never an ancestor's.
     needs: over.needs,

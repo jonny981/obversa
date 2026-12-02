@@ -103,8 +103,8 @@ failed; a dependency that never got to decide meets neither condition.
 
 `implement`'s `refine: review({ rounds: 1 })` allows one send-back to it:
 when the count is spent, the run fails with the last output as its reason
-instead of looping. `review({ judge })` on a node hands the same call to a
-judge. The `test` node lists `implement` in `sendsBackTo`: a node names
+instead of looping. `review({ decision })` on a node hands the same call to a
+decision. The `test` node lists `implement` in `sendsBackTo`: a node names
 every step it can send work back to, a send-back anywhere else fails it
 with an error that names both steps, and a target with no `refine` cannot
 take one at all.

@@ -11,7 +11,7 @@ a step where a person, not a check, has the say, use a
 
 ## Motivation
 
-Left alone, a model is the only judge of its own work. A loop that never
+Left alone, a model is the only decision of its own work. A loop that never
 stops is the other failure, and both waste a budget. A feedback loop puts a
 check between the attempt and the next step, names who fixes what the check
 found, and caps the rounds. The writer's job stays narrow: fix these
@@ -25,12 +25,12 @@ the count against the limit, so you can read why a run stopped.
 - **The target.** The step that owns the fix. A fail carries the findings
   to it, and it runs again with them, not from the start of the run.
 - **The stopping rule.** A number of
-  [refinements](#counting-rounds), or a judge that reads the findings and
-  the rounds so far and says whether another round is worth it. A judge
+  [refinements](#counting-rounds), or a decision that reads the findings and
+  the rounds so far and says whether another round is worth it. A decision
   needs no number: the run ends when it stops the rounds or the review
   passes. When the refinements run out, the run fails with the last
-  findings instead of looping. A judge can take an optional cap as a
-  backstop; the judge's answer about the last round the cap allows decides
+  findings instead of looping. A decision can take an optional cap as a
+  backstop; the decision's answer about the last round the cap allows decides
   how the run ends.
 
 ## Counting rounds
@@ -47,25 +47,25 @@ A round is one build and the check of it. The first build is round 1.
 - **The same number means the same in every form.** `refine: N` on a
   stage a panel or a person reviews, `refine: N` on a stage another stage
   sends work back to, `rounds: N` in a `dag()` node's `review()`, and a
-  judge's `cap: N` each allow N refinements.
+  decision's `cap: N` each allow N refinements.
 - **A reviewed stage that is also sent work back to has one count.** Its
   own reviews and the send-backs from later stages share its refinements
-  and its judge's rounds in one run. With `refine: 1`, a review that
+  and its decision's rounds in one run. With `refine: 1`, a review that
   rejects the first build uses the one refinement, so a later send-back
   fails the run.
-- **A judge with no cap sets no limit.** The judge or a passing review ends
+- **A decision with no cap sets no limit.** The decision or a passing review ends
   the rounds.
-- **A judge with a cap reads the last round too.** With `cap: N`, the judge
+- **A decision with a cap reads the last round too.** With `cap: N`, the decision
   is asked about the review of build N+1. Only an answer that lets the work
   stand passes, except `product_decision`: a change the person asks for on
   one buys exactly one more round, past the cap, and that round can
-  pass. A judge
+  pass. A decision
   that still acts on impactful findings is granted one more round while
   their count falls from the round before; when the count is not falling,
   the run pauses and asks a person, the open findings attached, instead of
   failing with them open.
 - **An unmet requirement from a goal check counts as a round.** It goes
-  back to the builder without the reviews or the judge.
+  back to the builder without the reviews or the decision.
 - **A `loop()` counts its body runs.** Its `max` is the total number of
   runs, the first included, so `max: N + 1` allows the same rounds as
   `refine: N`.
@@ -84,10 +84,10 @@ A round is one build and the check of it. The first build is round 1.
 - **A panel whose reviews become one.** With `synthesise` set, a seat
   merges the findings that name the same problem, each reviewer votes once
   on the findings it did not raise, and a finding most of them reject is
-  dropped, unless it is a block. A judge then decides each finding that is
+  dropped, unless it is a block. A decision then decides each finding that is
   left by scoring it cosmetic to blocking, every round.
   [Ask a panel](/patterns/review-panel) shows the whole process.
-- **A tournament with a judge.** Several candidates run in their own
+- **A tournament with a decision.** Several candidates run in their own
   worktrees, a function scores each, and only the winner lands. The rest
   leave nothing behind. [Three candidates, one winner](/patterns/tournament).
 - **A command whose exit code decides.** A test runs; red carries its
@@ -95,20 +95,19 @@ A round is one build and the check of it. The first build is round 1.
   between. [A command decides the path](/patterns/command-kickback).
 - **A person's decision.** Yes passes the step. No carries the person's note
   to the target as the finding. Silence pauses the run. [A person decides](/patterns/approval).
-- **A judge that says when to stop.** A small model reads what the
+- **A decision that says when to stop.** A small model reads what the
   reviewer found and how the rounds have gone, and calls each finding:
   cosmetic to blocking, every round. The builder gets only
-  the findings the judge sends back, each
-  with the judge's reason. When the judge gives no reason of its own, as
+  the findings the decision sends back, each
+  with the decision's reason. When the decision gives no reason of its own, as
   with `jev()`, the reason is what the matching criterion means. Every review
-  that can send work back to that step is told what the judge held back and
+  that can send work back to that step is told what the decision held back and
   why: an agent reviewer reads the list in its prompt, and your own review
   code reads it as `ctx.skippedFindings`. When no finding goes back, the work
-  stands unless the judge's stop answer ends the run in a fail, or a weak or
+  stands unless the decision's stop answer ends the run in a fail, or a weak or
   `none_applies` answer pauses it for a person; each held-back one is also
-  collected on `minorFindings`. The judge decides a block finding too. A block goes back without
-  a judge only when there is no judge.
-  [A judge stops the loop](/patterns/judge-stops-the-loop).
+  collected on `minorFindings`. The decision step assesses a block finding too. Without a decision stage, a block goes straight back to the writer.
+  [A decision stops the loop](/patterns/decision-stops-the-loop).
 - **A draft refined over rounds.** Translate, reflect, revise, then a person
   reads the result. That page calls it a refinement loop.
   [Translate and reflect](/workflows/translate-reflect).
@@ -151,13 +150,13 @@ Two of the three reviewers fail the first attempt, so their findings go to
   both. In `workflow()`, a stage's `sendsBackTo` declares it.
 - **The target's `refine` sets the limit.** A node or stage the work can
   return to declares `review({ rounds: N })` for N
-  [refinements](#counting-rounds), or `review({ judge })` to hand the call
-  to a judge; a target with no `refine` refuses the send-back. The judge
+  [refinements](#counting-rounds), or `review({ decision })` to hand the call
+  to a decision; a target with no `refine` refuses the send-back. The decision
   asks before each round and sends back only the findings it calls for
   another round: the ones it acts on in round 1, the ones it calls
   impactful after.
   `workflow()` compiles each stage's `refine` the same way, defaulting to
-  1 on a reviewed stage or a send-back target. With no cap, a judge's
+  1 on a reviewed stage or a send-back target. With no cap, a decision's
   rounds end when it stops them or the review passes.
 - **Every round is recorded.** Each request to run again is in the record
   with its count, and with its limit when the budget has one.

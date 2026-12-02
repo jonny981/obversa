@@ -18,7 +18,7 @@ import {
   EngineIncompleteResultError,
   fallbackEngine,
   fnJob,
-  judge,
+  decision,
   loop,
   never,
   person,
@@ -258,7 +258,7 @@ describe('totals', () => {
     });
   });
 
-  it('a review a judge accepts keeps the tokens, cost and time of its attempt on the pass that replaces its failure, through two resumes', async () => {
+  it('a review a decision accepts keeps the tokens, cost and time of its attempt on the pass that replaces its failure, through two resumes', async () => {
     const recordTo = join(workDir(), 'record.jsonl');
     const events: LoopEvent[] = [];
     const judgeSeat: TeamSeat = {
@@ -266,13 +266,13 @@ describe('totals', () => {
         product_decision: { noul: 0.05 },
         stop_reason: { choice: 'holds', confidence: 0.95 },
       })),
-      identity: { adapter: 'mock', provider: 'mock', modelFamily: 'judge', model: 'judge', tools: [] },
+      identity: { adapter: 'mock', provider: 'mock', modelFamily: 'decision', model: 'decision', tools: [] },
     };
     let reviewRuns = 0;
     const job = dag({
       name: 'judged-review',
       nodes: {
-        implement: { refine: review({ judge: judge(judgeSeat, { cap: 2, perFinding: false }) }), job: fnJob('implement', () => 'built') },
+        implement: { refine: review({ decision: decision(judgeSeat, { cap: 2, perFinding: false }) }), job: fnJob('implement', () => 'built') },
         review: {
           needs: 'implement',
           sendsBackTo: ['implement'],
@@ -1244,7 +1244,7 @@ function seat(engineValue: Engine, model: string, tools: readonly string[] = [])
   return { engine: engineValue, identity: { adapter: 'mock', provider: 'mock', modelFamily: model, model, tools } };
 }
 
-/** A judge that scores a finding marked REAL impactful and the rest cosmetic. */
+/** A decision that scores a finding marked REAL impactful and the rest cosmetic. */
 function actOnReal(prompt: string) {
   const { questions } = JSON.parse(prompt) as { questions: Record<string, { type: string; instructions: string }> };
   const answers: Record<string, unknown> = {
@@ -1278,7 +1278,7 @@ describe('what each round changed', () => {
     const job = workflow('refine', {
       brief: 'Use case: a reader gets a short page.\n\nWrite the page.',
       roles: { writer: seat(writer, 'writer-mock', ['Write']), reviewer: [seat(reviewer, 'reviewer-mock', ['Read'])] },
-      stages: [stage('write', { agent: 'writer', writes: 'page.md', reviewedBy: 'reviewer', refine: judge(seat(judgeEngine, 'judge-mock')) })],
+      stages: [stage('write', { agent: 'writer', writes: 'page.md', reviewedBy: 'reviewer', refine: decision(seat(judgeEngine, 'decision-mock')) })],
     });
     const events: LoopEvent[] = [];
     const result = await run(job, { cwd: repo, recordTo, onEvent: (event) => events.push(event) });
@@ -1288,8 +1288,8 @@ describe('what each round changed', () => {
       expect.objectContaining({ round: 1, files: [{ path: 'page.md', added: 2, removed: 0 }], added: 2, removed: 0, findings: [] }),
       expect.objectContaining({ round: 2, files: [{ path: 'page.md', added: 2, removed: 1 }], added: 2, removed: 1, findings: ['finding-2'] }),
     ]);
-    // The ids are the ones the judge's own event used for the same findings.
-    const judged = only(events, 'refine:judge')[0]!;
+    // The ids are the ones the decision's own event used for the same findings.
+    const judged = only(events, 'refine:decision')[0]!;
     expect(judged.findings?.filter((finding) => finding.decision === 'act').map((finding) => finding.id)).toEqual(['finding-2']);
   });
 

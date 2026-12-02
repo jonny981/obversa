@@ -1,20 +1,20 @@
 ---
 title: "Can an LLM Judge Replace a Person?"
 sidebarTitle: "LLM as Judge"
-description: "It can fail a step and pick a winner; it cannot ship the change. A judge score is not an approval."
+description: "It can fail a step and pick a winner; it cannot ship the change. A decision score is not an approval."
 ---
 
 It can decide a step; it should not decide the ship. In Obversa a model
-can review another model's work and fail it, and a judge can score
+can review another model's work and fail it, and a decision can score
 several candidates and pick one. Neither is an approval. The tournament's
-judge in the shipped example is a function that reads the files on disk,
+decision in the shipped example is a function that reads the files on disk,
 not a model, and a review seat can be a model from another family. Obversa
-does not calibrate an LLM judge or run a benchmark, and a high score clears
+does not calibrate an LLM decision or run a benchmark, and a high score clears
 a gate without proving the work is right.
 
 ## In Obversa
 
-The judge scores what is on disk, and a candidate that failed its test
+The decision scores what is on disk, and a candidate that failed its test
 scores nothing:
 
 ```ts examples/tournament.ts (excerpt) {2-3}
@@ -39,5 +39,5 @@ works.
 
 ## Next steps
 
-- [Three candidates, one winner](/patterns/tournament): the judge with a real run.
+- [Three candidates, one winner](/patterns/tournament): the decision with a real run.
 - [Evals in an agent workflow](/reviewing/evals): every kind of check that decides the next step.

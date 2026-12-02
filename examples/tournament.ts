@@ -131,7 +131,7 @@ try {
         await runNodeTest(ctx);
         return { status: 'pass' as const, data: { candidate: i } };
       }),
-      judge: score,
+      decision: score,
     }),
     { cwd: repo },
   );

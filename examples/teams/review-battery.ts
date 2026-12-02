@@ -6,13 +6,13 @@ import { opencode } from '@obversa/engine-opencode-cli';
 import {
   briefFromFile,
   formatEvent,
-  judge,
+  decision,
   run,
   stage,
   workflow,
   type LoopEvent,
 } from '@obversa/runtime';
-import { recordedJudge } from '@obversa/runtime/testing';
+import { recordedDecision } from '@obversa/runtime/testing';
 
 /**
  * A review battery. One seat writes a page. Three reviewers from three
@@ -20,11 +20,11 @@ import { recordedJudge } from '@obversa/runtime/testing';
  * the first reviewer's seat merges the findings that name the same problem,
  * then each reviewer votes once on the findings it did not raise, and a
  * finding is dropped when the reviewers who reject it outnumber those who
- * raised or backed it, unless it is a block. A judge then
- * scores each finding that is left, cosmetic to blocking, every round. The writer gets only the findings the judge sends back; a
- * held-back one stays with the judge, collected for a person to read before
+ * raised or backed it, unless it is a block. A decision then
+ * scores each finding that is left, cosmetic to blocking, every round. The writer gets only the findings the decision sends back; a
+ * held-back one stays with the decision, collected for a person to read before
  * the page lands. When nothing is sent back, the page stands. With no cap,
- * the judge or the reviewers end the rounds.
+ * the decision or the reviewers end the rounds.
  */
 
 // ── The seats ───────────────────────────────────────────────────────────────
@@ -39,11 +39,11 @@ const reviewers = [
   openCode('google/gemini-2.5-pro'),
 ];
 
-// Offline, the judge replays the answers recorded in judge.json, one answer
+// Offline, the decision replays the answers recorded in decision.json, one answer
 // object for each round it is asked, repeating the last, so the example runs
 // with no key. Each object answers the round's questions and, under
-// finding-1, finding-2 and so on, each finding. `JUDGE=jev` asks Jev instead.
-const judgeSeat = process.env.JUDGE === 'jev' ? jev() : recordedJudge('judge.json');
+// finding-1, finding-2 and so on, each finding. `DECISION=jev` asks Jev instead.
+const decisionSeat = process.env.DECISION === 'jev' ? jev() : recordedDecision('decision.json');
 
 // ── The team ────────────────────────────────────────────────────────────────
 
@@ -60,9 +60,9 @@ const team = workflow('review-battery', {
       writes: file,
       reviewedBy: 'review',
       synthesise: true,
-      refine: judge(judgeSeat),
+      refine: decision(decisionSeat),
       desc: 'Rewrite the page so a person reads it once and knows what to set. On a later round, change only the sentences the findings name.',
-      gate: 'Every reviewer passes, or the judge calls every finding that is left minor.',
+      gate: 'Every reviewer passes, or the decision calls every finding that is left minor.',
     }),
   ],
 });
@@ -78,8 +78,8 @@ const result = await run(team, {
   },
 });
 
-// What each review round did with its findings, and what the judge decided
-// on each finding the round kept. Here the judge reads the kept findings in
+// What each review round did with its findings, and the recorded outcome
+// on each finding the round kept. Here the decision reads the kept findings in
 // the order the synthesis lists them.
 const rounds = events.flatMap((event) => event.kind === 'review:synthesis' ? [event.entries] : []);
 const decisions: { route: string; reason: string; findings: string[] }[] = [];
@@ -88,7 +88,7 @@ for (const event of events) {
   if (event.kind === 'review:synthesis') {
     kept = event.entries.filter((entry) => entry.result !== 'dropped').map((entry) => entry.finding.evidence);
   }
-  if (event.kind === 'refine:judge') {
+  if (event.kind === 'refine:decision') {
     decisions.push({
       route: event.route,
       reason: event.reason,
@@ -105,5 +105,5 @@ console.log(JSON.stringify({
     evidence: finding.evidence,
     ...(finding.votes ? { votes: finding.votes.map((vote) => `${vote.reviewer} ${vote.vote}: ${vote.reason}`) } : {}),
   }))),
-  judge: decisions,
+  decision: decisions,
 }, null, 2));

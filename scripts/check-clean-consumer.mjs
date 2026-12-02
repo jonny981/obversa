@@ -907,8 +907,8 @@ async function main() {
     await copyFile(join(root, 'examples', 'approval.ts'), join(consumerDirectory, 'approval.ts'));
     await copyFile(join(root, 'examples', 'monitor.ts'), join(consumerDirectory, 'monitor.ts'));
     await copyFile(tournamentExamplePath, join(consumerDirectory, 'tournament.ts'));
-    await copyFile(join(root, 'examples', 'judge-stops-the-loop.ts'), join(consumerDirectory, 'judge-stops-the-loop.ts'));
-    await copyFile(join(root, 'examples', 'judge-stops-the-loop.proof.ts'), join(consumerDirectory, 'judge-stops-the-loop.proof.ts'));
+    await copyFile(join(root, 'examples', 'decision-stops-the-loop.ts'), join(consumerDirectory, 'decision-stops-the-loop.ts'));
+    await copyFile(join(root, 'examples', 'decision-stops-the-loop.proof.ts'), join(consumerDirectory, 'decision-stops-the-loop.proof.ts'));
     await copyFile(join(root, 'examples', 'goal-check.ts'), join(consumerDirectory, 'goal-check.ts'));
     await copyFile(join(root, 'examples', 'climb-a-workflow.ts'), join(consumerDirectory, 'climb-a-workflow.ts'));
     await copyFile(join(root, 'examples', 'engine-mastra.ts'), join(consumerDirectory, 'engine-mastra.ts'));
@@ -1003,6 +1003,9 @@ async function main() {
     run('git', ['-c', 'commit.gpgSign=false', 'commit', '--allow-empty', '-m', 'Fixture base'], { cwd: starterRepo });
     const starter = join(starterRepo, 'ticket starter');
     await cp(join(consumerDirectory, 'node_modules/@obversa/builtin-workflows/assets/ticket'), starter, { recursive: true });
+    const chart = run(process.execPath, ['--import', 'tsx', join(starter, 'run.ts'), 'diagram'], { cwd: starterRepo });
+    assert.match(chart, /flowchart TD/);
+    for (const name of ['ready', 'route', 'progress']) assert.match(chart, new RegExp(name + '.*observe'));
     await writeFile(join(starter, 'validate.ts'), [
       "import { validateProject } from '@obversa/builtin-workflows';",
       "import { settings } from './obversa.config.js';",
@@ -1063,11 +1066,11 @@ async function main() {
     });
     assert.deepEqual(JSON.parse(run(process.execPath, ['dist/engine-mastra.proof.js'], { cwd: consumerDirectory })), {
       status: 'pass', writerRuns: 2, readerRuns: 2, kickbacks: 1,
-      judgeReasons: ['the judge acts on 2 of 2 findings', 'the judge chose holds'], stop: 'the judge chose holds', mode: 'compiled-from-dist',
+      decisionReasons: ['the decision acts on 2 of 2 findings', 'the decision chose holds'], stop: 'the decision chose holds', mode: 'compiled-from-dist',
     });
     assert.deepEqual(JSON.parse(run(process.execPath, ['dist/engine-openai-agents.proof.js'], { cwd: consumerDirectory })), {
       status: 'pass', writerRuns: 2, readerRuns: 2, kickbacks: 1,
-      judgeReasons: ['the judge acts on 2 of 2 findings', 'the judge chose holds'], stop: 'the judge chose holds', mode: 'compiled-from-dist',
+      decisionReasons: ['the decision acts on 2 of 2 findings', 'the decision chose holds'], stop: 'the decision chose holds', mode: 'compiled-from-dist',
     });
     const productionLine = JSON.parse(
       run(process.execPath, ['dist/offline-review.js'], { cwd: consumerDirectory }),
@@ -1141,7 +1144,7 @@ async function main() {
     assert.equal(compiledTeamFeature.reviewBacks, 2);
     assert.deepEqual(compiledTeamFeature.goalChecks, ['unmet', 'met', 'met']);
     assert.deepEqual(compiledTeamFeature.synthesis, ['kept', 'disputed']);
-    assert.deepEqual(compiledTeamFeature.judge, ['act', 'hold']);
+    assert.deepEqual(compiledTeamFeature.decision, ['act', 'hold']);
     assert.deepEqual(compiledTeamFeature.backlog, ['001-triple.md pass', '002-double.md pass']);
     // The compiled mode is the one that proves the package: a repo-mode green
     // must never stand in for it.

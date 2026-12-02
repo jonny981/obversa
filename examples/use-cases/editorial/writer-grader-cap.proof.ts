@@ -9,7 +9,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const samples = sourceDir(here);
 const brief = await readFile(join(samples, 'briefs/post.md'), 'utf8');
 const style = await readFile(join(samples, 'style/house.md'), 'utf8');
-const judgeJson = await readFile(join(samples, 'judge.json'), 'utf8');
+const judgeJson = await readFile(join(samples, 'decision.json'), 'utf8');
 
 const firstDraft = [
   'Every change we ship is read twice before a person sees it, and that second read is what makes our review the best in the business.',
@@ -39,14 +39,14 @@ const thirdDraft = [
 ].join('\n');
 
 // The grader returns the draft twice: a superlative, then a number the
-// brief never gave, then only a taste note. The judge calls the rule
+// brief never gave, then only a taste note. The decision calls the rule
 // findings impactful, sending both rounds back, and calls the taste note
 // minor, which stops the loop; the run stops for the editor. Three writer
 // turns, three grader turns, three judged rounds.
 await withExample({
   here,
   example: 'writer-grader-cap',
-  files: { 'briefs/post.md': brief, 'style/house.md': style, 'judge.json': judgeJson },
+  files: { 'briefs/post.md': brief, 'style/house.md': style, 'decision.json': judgeJson },
   seats: {
     claude: [
       { writes: { 'posts/draft.md': firstDraft }, reply: pass('draft written') },
@@ -70,11 +70,11 @@ await withExample({
   assert.doesNotMatch(draft, /40 percent/, 'the invented number is gone');
   assert.match(draft, /Try it on your next change/);
 
-  const judged = (await recordEvents(run, 'records/writer-grader-cap.jsonl')).filter((event) => event.kind === 'refine:judge');
+  const judged = (await recordEvents(run, 'records/writer-grader-cap.jsonl')).filter((event) => event.kind === 'refine:decision');
   assert.deepEqual(judged.map((event) => event.reason), [
-    'the judge acts on 1 of 1 findings',
-    'the judge acts on 1 of 1 findings',
-    'the judge chose holds',
+    'the decision acts on 1 of 1 findings',
+    'the decision acts on 1 of 1 findings',
+    'the decision chose holds',
   ]);
   assert.deepEqual(judged.map((event) => event.answers?.stop_reason?.choice), ['continue', 'continue', 'holds']);
 
@@ -82,7 +82,7 @@ await withExample({
     status: 'pass',
     stages: 2,
     drafts: 3,
-    judge: ['continue', 'continue', 'holds'],
+    decision: ['continue', 'continue', 'holds'],
     pausedAt: 'publish',
     mode: run.mode,
   }, null, 2));

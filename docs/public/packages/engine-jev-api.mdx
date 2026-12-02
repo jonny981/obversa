@@ -87,13 +87,13 @@ for Claude. It reads the endpoint and key from `TYPESAFE_ENDPOINT` and
 `TYPESAFE_API_KEY`, or from its `endpoint` and `apiKey` options. It throws
 when either is missing, and the message names both variables. The model
 defaults to `jev-latest`. The seat returns the answers object as assistant
-text, the JSON of that object, so an `agentJob` and the runtime's `judge`
-read it as they read any seat's reply. Offline, `recordedJudge` from
+text, the JSON of that object, so an `agentJob` and the runtime's `decision`
+read it as they read any seat's reply. Offline, `recordedDecision` from
 `@obversa/runtime/testing` stands in for it and replays recorded answers
 from a JSON file:
 
-```ts examples/judge-stops-the-loop.ts (excerpt)
-const judgeSeat = process.env.JUDGE === 'jev' ? jev() : recordedJudge('judge.json');
+```ts examples/decision-stops-the-loop.ts (excerpt)
+const decisionSeat = process.env.DECISION === 'jev' ? jev() : recordedDecision('decision.json');
 ```
 
 ## Ask a question
@@ -182,7 +182,7 @@ prompt into the request shape before it's sent.
 
 - **`JevApiEngine`**: the engine class. **`JevApiEngineOptions`**: its
   options. [Quickstart](#quickstart).
-- **`jev`**: the seat for a team workflow or a judge. **`JevSeat`** and
+- **`jev`**: the seat for a team workflow or a decision. **`JevSeat`** and
   **`JevSeatOptions`**: its types. [A seat for a team](#a-seat-for-a-team).
 - **`parseJevDocument`**: read a prompt into the request shape.
   [Ask a question](#ask-a-question).

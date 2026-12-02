@@ -252,7 +252,7 @@ async function runCommandCheck(
  * Deterministic gate that runs a shell command and is met on exit code 0. This
  * is the deterministic convergence signal for coding loop jobs: pair it with an
  * `agentCheck` in an `until` array so the loop stops only when the tests ACTUALLY
- * pass AND a judge agrees the work matches intent, never on a model's self-report
+ * pass AND a decision agrees the work matches intent, never on a model's self-report
  * alone.
  * Runs in `cwd` (default: the process working dir), inherits the run's abort
  * signal, and never throws (a spawn failure counts as "not met"). A command's
@@ -395,8 +395,8 @@ export function any(...inputs: ConditionInput[]): Condition {
 
 /**
  * Met when at least `k` of the inputs hold. A hedge against a single agent
- * judge's self-reported confidence: ask N independent judges and require a
- * quorum (e.g. `quorum(2, j, j, j)`). All inputs run in parallel; a judge that
+ * decision's self-reported confidence: ask N independent judges and require a
+ * quorum (e.g. `quorum(2, j, j, j)`). All inputs run in parallel; a decision that
  * throws counts as a "no" vote rather than sinking the whole gate. Each input
  * may hit a model, so size N with cost in mind. Reported confidence is the mean
  * of the holding inputs' confidences. On failure the first defined `output`
@@ -421,7 +421,7 @@ export function quorum(k: number, ...inputs: ConditionInput[]): Condition {
       if (s.status === 'fulfilled') return s.value;
       return {
         met: false,
-        reason: `judge errored: ${s.reason instanceof Error ? s.reason.message : String(s.reason)}`,
+        reason: `decision errored: ${s.reason instanceof Error ? s.reason.message : String(s.reason)}`,
       };
     });
     const held = results.filter((r) => r.met);
@@ -477,7 +477,7 @@ export interface AgentCheckConfig {
   /** Cheap model recommended. A bare string, provider-agnostic. */
   model?: string;
   /**
-   * Give the judge a persona — an `AgentDef` whose resolved system (persona +
+   * Give the decision a persona — an `AgentDef` whose resolved system (persona +
    * skills) is prepended to the validator's scoring instructions, so a reviewer
    * can be a named specialist (e.g. an adversarial reviewer) instead of an
    * anonymous yes/no. The validator's output contract stays authoritative (it
@@ -487,20 +487,20 @@ export interface AgentCheckConfig {
   /** Engine for validation: a registered name, your own `Engine`, or default. */
   engine?: EngineRef;
   /**
-   * Working directory for the judge's engine turn — a tool-using judge may
+   * Working directory for the decision's engine turn — a tool-using decision may
    * need the workspace to read the artifact it is ruling on. Absent means the
    * engine's default; deliberately NOT defaulted to the loop workspace.
    */
   cwd?: string;
   /**
-   * Time cap on the judge turn, passed through to the engine. The
+   * Time cap on the decision turn, passed through to the engine. The
    * anthropic-api engine ignores it.
    */
   timeoutMs?: number;
   /**
    * What the validator sees. By default: the last outcome's summary/data plus
    * the shared state. Override to feed something bespoke; may be async, since a
-   * judge often gathers evidence (read the artifact, ground on the history, run a
+   * decision often gathers evidence (read the artifact, ground on the history, run a
    * probe) before ruling. Give it the thing it is meant to be reviewing.
    */
   context?: (ctx: JobContext, last: Outcome | undefined) => string | Promise<string>;
@@ -633,7 +633,7 @@ function clamp01(n: number): number {
 }
 
 const VALIDATOR_SYSTEM =
-  'You are a strict, sceptical evaluator. You judge whether a stated condition ' +
+  'You are a strict, sceptical evaluator. You decide whether a stated condition ' +
   'is truly met given the evidence. Do not be generous. The `confidence` field ' +
   'is MANDATORY: always include a number in 0..1 for how sure you are, and when ' +
   'in doubt give a LOW number — never omit it (an omitted confidence is treated ' +
@@ -643,7 +643,7 @@ const VALIDATOR_SYSTEM =
 const CONFIDENCE_TAG_SYSTEM =
   'You are a rigorous, report-only reviewer. Do not edit anything and do not imply you ' +
   'will. Assess the evidence against the stated condition, listing each concern tied to a ' +
-  'concrete location and a concrete failure scenario (not a vibe). Judge against the stated ' +
+  'concrete location and a concrete failure scenario (not a vibe). Decision against the stated ' +
   'contract, not an ideal: do not penalise the absence of hardening the contract does not ' +
   'require, and when the evidence meets the contract and you cannot name a concrete fault, ' +
   'say so plainly. Close with a single final line and nothing after it: ' +
@@ -693,11 +693,11 @@ interface ScoreVerdict {
   reason: string;
 }
 
-/** Cap on a judge reply / findings carried in `ConditionResult.output`. */
+/** Cap on a decision reply / findings carried in `ConditionResult.output`. */
 const JUDGE_OUTPUT_CAP = 20_000;
 
 /**
- * Scrub + cap a judge's (already env-scrubbed) reply before it becomes
+ * Scrub + cap a decision's (already env-scrubbed) reply before it becomes
  * `ConditionResult.output`, which flows into JSONL event records.
  */
 function judgeOutput(text: string): string {
@@ -764,7 +764,7 @@ export function agentCheck(config: AgentCheckConfig): Condition {
       closing;
 
     // The validator's output contract stays authoritative (last); an optional
-    // agent persona is prepended so the judge has a stance, not just a question.
+    // agent persona is prepended so the decision has a stance, not just a question.
     const baseSystem = confidenceTag
       ? CONFIDENCE_TAG_SYSTEM
       : dimensions
@@ -772,7 +772,7 @@ export function agentCheck(config: AgentCheckConfig): Condition {
         : VALIDATOR_SYSTEM;
     const system = config.agent ? `${resolveSystem(config.agent)}\n\n${baseSystem}` : baseSystem;
 
-    // A tool-using judge needs the same pinned vars as the work it rules on.
+    // A tool-using decision needs the same pinned vars as the work it rules on.
     const env = resolveEnv(ctx);
     let result;
     try {
@@ -814,8 +814,8 @@ export function agentCheck(config: AgentCheckConfig): Condition {
     }
     logEngineTransportFailure(ctx, result, env);
 
-    // A judge's reply flows into `reason`/`output` (persisted records), and a
-    // tool-using judge may echo the pinned vars it was handed — scrub their
+    // A decision's reply flows into `reason`/`output` (persisted records), and a
+    // tool-using decision may echo the pinned vars it was handed — scrub their
     // exact values once, up front, so every downstream path is clean.
     const text = redactEnvValues(requireFinalResultText(result), env);
 
@@ -839,7 +839,7 @@ export function agentCheck(config: AgentCheckConfig): Condition {
         confidence: parsed.confidence,
         reason: `confidence ${pct}% (need ${need}%)${findings ? ` — ${findings.slice(0, maxReasonChars)}` : ''}`,
         // The FULL findings — what lets a failing check brief a fix-up body
-        // without re-running the judge. A tag-only reply has no evidence to carry.
+        // without re-running the decision. A tag-only reply has no evidence to carry.
         output: findings ? truncate(findings, JUDGE_OUTPUT_CAP) : undefined,
       };
     }
@@ -862,7 +862,7 @@ export function agentCheck(config: AgentCheckConfig): Condition {
       return {
         met: sv.score >= threshold,
         confidence: sv.score,
-        // The judge's free-prose reason gets the same scrub as `output` — it
+        // The decision's free-prose reason gets the same scrub as `output` — it
         // flows into the same persisted records.
         reason: `geo ${sv.score.toFixed(2)} (need ${threshold}) [${detail}] — ${redactSecrets(sv.reason)}`,
         output: judgeOutput(text),
@@ -889,7 +889,7 @@ export function agentCheck(config: AgentCheckConfig): Condition {
       reason: `${v.verdict} @ ${v.confidence.toFixed(2)} (need ${threshold}) — ${redactSecrets(v.reason)}`,
       output: judgeOutput(text),
     };
-  }, `judge "${config.question}" >=${threshold}`);
+  }, `decision "${config.question}" >=${threshold}`);
 }
 
 /**
@@ -1074,7 +1074,7 @@ export function commandJob(
     ctx.emit({ kind: 'job:end', ts: Date.now(), path, label, outcome });
     return outcome;
   };
-  // The command line, so a judge reading the round can say what ran.
+  // The command line, so a decision reading the round can say what ran.
   return setMeta(job, { kind: 'gate', name: label, command: commandLine });
 }
 

@@ -339,7 +339,7 @@ describe('loop({ noProgress })', () => {
     };
     const { outcome, stats } = await run(
       loop({
-        name: 'judge',
+        name: 'decision',
         body: fnJob('b', async () => ({ status: 'fail' })),
         until: rising,
         max: 20,

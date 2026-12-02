@@ -380,16 +380,16 @@ export {
   type RevisionRequestInput,
 } from './core/feedback.js';
 export {
-  judge,
-  isJudge,
+  decision,
+  isDecision,
   stopQuestions,
   findingQuestions,
   FINDING_LEVELS,
-  JUDGE_CONFIDENCE,
-  type Judge,
-  type JudgeAnswer,
-  type JudgeQuestion,
-  type JudgeQuestions,
+  DECISION_CONFIDENCE,
+  type Decision,
+  type DecisionAnswer,
+  type DecisionQuestion,
+  type DecisionQuestions,
   type SkippedFinding,
 } from './core/judge.js';
 

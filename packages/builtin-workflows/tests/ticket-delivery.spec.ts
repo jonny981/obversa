@@ -40,7 +40,6 @@ async function fixture() {
     return 'built';
   }]);
   const reader = scriptedEngine('reader', [(_, n) => JSON.stringify({ findings: n === 1 ? ['First fault', 'Second fault'] : [] })]);
-  const judge = scriptedEngine('judge', [() => { throw new Error('Decision engine should never run'); }]);
   const signoff = vi.fn(async (_candidate: TicketCandidate, _question: string): Promise<Outcome> => ({ status: 'pass' }));
   const land = vi.fn(async (_candidate: TicketCandidate): Promise<Outcome> => ({ status: 'pass' }));
   const config: TicketDeliveryConfig = {
@@ -50,7 +49,7 @@ async function fixture() {
       until: [{ command: process.execPath, args: ['-e', 'require("fs").accessSync("result.txt")'] }],
     },
   };
-  return { dir, cwd, main, git, config, builder, reader, judge, memory, signoff, land };
+  return { dir, cwd, main, git, config, builder, reader, memory, signoff, land };
 }
 
 it('checks and revises the same worktree, then hands the exact reviewed Git tree to landing', async () => {
@@ -62,7 +61,6 @@ it('checks and revises the same worktree, then hands the exact reviewed Git tree
   expect(f.builder.calls[1]!.prompt).toContain('First fault');
   expect(f.builder.calls[1]!.prompt).toContain('Second fault');
   expect(f.reader.calls[0]!.workspaceMode).toBe('read');
-  expect(f.judge.calls).toHaveLength(0);
   expect(f.memory).toHaveBeenCalledTimes(1);
   const [candidate, question] = f.signoff.mock.calls[0]!;
   expect(question).toContain(candidate.tree);
@@ -176,7 +174,6 @@ it('reopens the same approval wording after workflow files change', async () => 
   statusOf(resumed).toBe('pass');
   expect(f.signoff.mock.calls[1]![1]).toEqual(before);
   expect(f.builder.calls).toHaveLength(2);
-  expect(f.judge.calls).toHaveLength(0);
   expect(f.memory).toHaveBeenCalledTimes(1);
 });
 
@@ -217,7 +214,6 @@ it.each([
   const reader = scriptedEngine('reader', [() => JSON.stringify(report)]);
   const result = await run(ticketDelivery({ ...f.config, reviewKind: 'delivery', loop: { ...f.config.loop, review: seat(reader, 'reader') } }), { cwd: f.cwd });
   statusOf(result).toBe('fail');
-  expect(f.judge.calls).toHaveLength(0);
   expect(f.signoff).not.toHaveBeenCalled();
 });
 
@@ -350,35 +346,9 @@ it('sends the brief miss back before all other panel findings', async () => {
   const review = f.review.map(def => ({ ...def, seat: seat(engine, 'panel') }));
   statusOf(await run(ticketDelivery({ ...f.config, loop: { ...f.config.loop, review } }), { cwd: f.cwd })).toBe('pass');
   expect(engine.calls).toHaveLength(6);
-  expect(f.judge.calls).toHaveLength(0);
   const feedback = f.builder.calls[1]!.prompt;
   expect(feedback).toMatch(/Missing brief requirement[\s\S]*Unexpected quality regression/);
   expect(feedback).toContain(safeCut.cut);
-});
-
-it.each(['already approved for signoff', 'still awaiting routing'])('resumes old review data that was %s', async phase => {
-  const f = await fixture();
-  const clean = scriptedEngine('reader', [() => '{"findings":[]}']);
-  const config = { ...f.config, loop: { ...f.config.loop, review: seat(clean, 'reader') } };
-  const options = { cwd: f.cwd, recordTo: join(f.dir, 'legacy.jsonl') };
-  f.signoff.mockResolvedValueOnce({ status: 'paused' });
-  statusOf(await run(ticketDelivery(config), options)).toBe('paused');
-  const events = (await readFile(options.recordTo, 'utf8')).trimEnd().split('\n').map(line => JSON.parse(line));
-  const inputs = events.find(event => event.node === 'inputs' && event.outcome?.data?.brief);
-  inputs.outcome.data.judge = { path: 'old.json', checks: { quality: { type: 'noul', bar: 0.7 } } };
-  if (phase === 'still awaiting routing') {
-    const reviewed = events.findIndex(event => event.node === 'review' && event.outcome?.data?.findings);
-    events[reviewed].outcome.data.findings = ['An unresolved old finding.'];
-    events.splice(reviewed + 1);
-  }
-  await writeFile(options.recordTo, events.map(event => JSON.stringify(event)).join('\n') + '\n');
-  statusOf(await run(ticketDelivery(config), { ...options, resume: true })).toBe('pass');
-  expect(f.judge.calls).toHaveLength(0);
-  if (phase === 'still awaiting routing') expect(f.builder.calls[1]!.prompt).toContain('An unresolved old finding.');
-  else {
-    expect(f.builder.calls).toHaveLength(1);
-    expect(f.signoff.mock.calls[1]![1]).toBe(f.signoff.mock.calls[0]![1]);
-  }
 });
 
 it('runs predicate checks with the builder outcome in declaration order and sends a false check back', async () => {
@@ -423,8 +393,7 @@ it('creates one checkpoint after review convergence and reuses that commit after
   const f = await fixture();
   const checkpoint = vi.fn(async (candidate: TicketCandidate) => {
     expect(f.builder.calls).toHaveLength(2);
-    expect(f.judge.calls).toHaveLength(0);
-    const commit = commitTree(f, candidate.tree, [candidate.base]);
+      const commit = commitTree(f, candidate.tree, [candidate.base]);
     f.git('-C', f.cwd, 'update-ref', 'refs/checkpoints/ticket', commit);
     return commit;
   });
@@ -507,10 +476,9 @@ it('returns all named findings on a large change, including a zero-net cut, with
     expect(req.prompt.length).toBeGreaterThan(32_000);
     return JSON.stringify(n === 1 ? report : cleanReport);
   }]);
-  const tripwire = scriptedEngine('decision', [() => { throw new Error('Unexpected decision call'); }]);
   const result = await run(ticketDelivery({ ...f.config, reviewKind: 'delivery', loop: { ...f.config.loop,
     until: [{ kind: 'predicate', reason: 'expected output', test: () => true }],
-    body: seat(builder, 'builder'), review: seat(reader, 'reader'), judge: seat(tripwire, 'decision') } }), { cwd: f.cwd });
+    body: seat(builder, 'builder'), review: seat(reader, 'reader') } }), { cwd: f.cwd });
   statusOf(result).toBe('pass');
   const feedback = builder.calls[1]!.prompt;
   expect(feedback).toContain('The required field is missing.');
@@ -521,7 +489,6 @@ it('returns all named findings on a large change, including a zero-net cut, with
   expect(feedback).toContain('Remove the redundant argument.');
   expect(feedback).not.toContain(noLines.cut);
   expect(f.signoff.mock.calls[0]![1]).toContain(noLines.cut);
-  expect(tripwire.calls).toHaveLength(0);
 });
 
 it.each([[0.81, true], [0.8, false], [null, false], ['service failure', false]] as const)('compares one same-file pair at %s and records the decision', async (probability, drop) => {
@@ -760,15 +727,16 @@ it.each([0, 1, 2])('retries invalid synthesis, verifies every source, and saves 
     issue: title, evidence: 'Evidence for ' + title, fix: 'Fix ' + title, contradicts: ['F' + (2-i)],
   })) })]);
   const verifier = scriptedEngine('verifier', [(_, n) => JSON.stringify(verifierAnswer(n === 1 ? 'send_back' : 'note_for_later'))]);
-  const job = ticketDelivery({ ...f.config, loop: { ...f.config.loop, sameChange: seat(f.judge, 'judge'),
+  const comparison = scriptedEngine('unused-comparison', [() => { throw new Error('Synthesis supersedes pairwise comparison'); }]);
+  const job = ticketDelivery({ ...f.config, loop: { ...f.config.loop, sameChange: seat(comparison, 'comparison'),
     synthesise: { seat: seat(synthesis, 'synth'), prompt: '../assets/ticket/prompts/synthesise-findings.md' },
     verify: { seat: seat(verifier, 'verifier'), prompt: '../assets/ticket/prompts/verify-item.md' } } });
   f.signoff.mockResolvedValueOnce({ status: 'paused' });
   const options = { cwd: f.cwd, recordTo: join(f.dir, 'record.jsonl') };
   statusOf(await run(job, options)).toBe('paused');
+  expect(comparison.calls).toHaveLength(0);
   expect(synthesis.calls).toHaveLength(Math.min(failures + 1, 2));
   expect(verifier.calls).toHaveLength(2);
-  expect(f.judge.calls).toHaveLength(0);
   expect(verifier.calls[0]!.prompt).toContain(failures === 2 ? 'Second fault' : 'Other item');
   expect(f.builder.calls[1]!.prompt).toContain(failures === 2 ? 'First fault' : 'First item');
   const approval = f.signoff.mock.calls[0]![1];
@@ -863,4 +831,84 @@ it.each([false, true])('shows the full builder report to all three reviewers and
   expect(f.signoff.mock.calls[0]![1]).toContain(report);
   expect(f.signoff.mock.calls[0]![1]).toContain(namedCommit ? 'The builder explains the change' : 'Retained checkpoint message');
   if (namedCommit) expect(f.signoff.mock.calls[0]![1]).not.toContain('Retained checkpoint message');
+});
+
+it.each(['observe', 'enforce'] as const)('runs the authored review route in %s mode and reuses its answer on resume', async mode => {
+  const f = await fixture();
+  const routeEngine = scriptedEngine('route', [request => {
+    const { state } = JSON.parse(request.prompt);
+    expect(state.checks).toMatchObject({ status: 'pass' });
+    expect(state.review.findings).toBeInstanceOf(Array);
+    return JSON.stringify({ nextStep: {
+      type: 'choice', choice: 'seek_approval', confidence: 0.99,
+      probabilities: { send_back: 0.01, seek_approval: 0.99 },
+    } });
+  }]);
+  const job = ticketDelivery({ ...f.config, decisions: { route: {
+    name: 'route', seat: seat(routeEngine, 'route'), rule: 'verified findings',
+    questions: { nextStep: { type: 'choice', question: 'Does this need repair?',
+      levels: { send_back: 'Repair first', seek_approval: 'Ask for approval' }, mode, bar: 0.7 } },
+    facts: { checks: { kind: 'fact', name: 'checks' }, review: { kind: 'fact', name: 'review' } },
+    on: { property: 'nextStep', branches: { seek_approval: 'done', send_back: 'progress' } },
+  } } });
+  const options = { cwd: f.cwd, recordTo: join(f.dir, 'route.jsonl') };
+  f.signoff.mockResolvedValueOnce({ status: 'paused' });
+  statusOf(await run(job, options)).toBe('paused');
+  expect(f.builder.calls).toHaveLength(mode === 'observe' ? 2 : 1);
+  expect(routeEngine.calls).toHaveLength(mode === 'observe' ? 2 : 1);
+  if (mode === 'enforce') expect(f.signoff.mock.calls[0]![1]).toContain('First fault');
+  statusOf(await run(job, { ...options, resume: true })).toBe('pass');
+  expect(routeEngine.calls).toHaveLength(mode === 'observe' ? 2 : 1);
+  expect(f.land).toHaveBeenCalledTimes(1);
+});
+
+it('keeps a failed check binding even with an active review route', async () => {
+  const f = await fixture();
+  const engine = scriptedEngine('route', [() => { throw new Error('Review route must wait for green checks'); }]);
+  const result = await run(ticketDelivery({ ...f.config, decisions: { route: {
+    name: 'route', seat: seat(engine, 'route'),
+    questions: { nextStep: { type: 'choice', question: 'Repair?', levels: { send_back: 'Repair', seek_approval: 'Approval' }, mode: 'enforce', bar: 0.8 } },
+    facts: { checks: { kind: 'fact', name: 'checks' } },
+    on: { property: 'nextStep', branches: { seek_approval: 'done', send_back: 'progress' } },
+  } }, loop: { ...f.config.loop, max: 1, until: [{ command: process.execPath, args: ['-e', 'process.exit(1)'] }] } }), { cwd: f.cwd });
+  statusOf(result).not.toBe('pass');
+  expect(engine.calls).toHaveLength(0);
+  expect(f.signoff).not.toHaveBeenCalled();
+});
+
+it('keeps the progress budget fact and the human request stable after the model spent tokens', async () => {
+  const f = await fixture();
+  const track = <Binding extends ReturnType<typeof seat>>(binding: Binding): Binding => ({
+    ...binding, engine: { ...binding.engine, async run(...args) {
+      return { ...await binding.engine.run(...args), usage: { kind: 'reported', inputTokens: 2, outputTokens: 1 } };
+    } },
+  });
+  const engine = scriptedEngine('progress', [request => {
+    expect(JSON.parse(request.prompt).state.budget).toMatchObject({ limit: 1_000, spent: 6, remaining: 994 });
+    return JSON.stringify({ improving: { type: 'noul', noul: 0.5 } });
+  }]);
+  const job = ticketDelivery({ ...f.config, loop: {
+    ...f.config.loop, body: track(seat(f.builder, 'builder')), review: track(seat(f.reader, 'reader')),
+  }, decisions: { progress: {
+    name: 'progress', seat: track(seat(engine, 'progress')),
+    questions: { improving: { type: 'noul', question: 'Are repairs improving?',
+      levels: { true: 'Continue', false: 'Pause' }, mode: 'enforce', bar: 0.9 } },
+    facts: { budget: { kind: 'fact', name: 'budget' } },
+    on: { property: 'improving', branches: { true: 'repeat', false: 'pause' } },
+  } } });
+  const callbacks = createCallbackClient();
+  const options = { cwd: f.cwd, budget: 1_000, callbacks, recordTo: join(f.dir, 'progress.jsonl') };
+  statusOf(await run(job, options)).toBe('paused');
+  const [asked] = await callbacks.listPending();
+  expect(asked).toBeDefined();
+  statusOf(await run(job, { ...options, resume: true })).toBe('paused');
+  expect(engine.calls).toHaveLength(1);
+  expect((await callbacks.listPending()).map(request => request.requestId)).toEqual([asked!.requestId]);
+  const claim = await callbacks.claim(asked!.requestId, 'operator');
+  expect(claim.ok).toBe(true);
+  if (!claim.ok) throw new Error(claim.kind);
+  expect((await callbacks.submit(asked!.requestId, claim.claimToken, 'operator', asked!.digest, { improving: true })).ok).toBe(true);
+  statusOf(await run(job, { ...options, resume: true })).toBe('pass');
+  expect(engine.calls).toHaveLength(1);
+  expect(f.builder.calls).toHaveLength(2);
 });

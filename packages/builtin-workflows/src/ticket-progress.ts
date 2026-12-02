@@ -3,16 +3,16 @@ import type { LoopEvent, Outcome } from '@obversa/runtime';
 const roles: Readonly<Record<string, string>> = {
   inputs: 'Intake', checks: 'Checks', 'review-change': 'Prepare diff', 'review-spec': 'Spec',
   'review-standards': 'Standards', 'review-simplify': 'Simplify', review: 'Collect reviews',
-  'route-findings': 'Route review findings', judge: 'Apply review decisions', checkpoint: 'Save commit', signoff: 'Approval', land: 'Land',
+  'route-findings': 'Route review findings', 'apply-review': 'Apply review decisions', checkpoint: 'Save commit', signoff: 'Approval', land: 'Land',
 };
 
-export function ticketProgress(ticket: string, writer: string, report?: (line: string) => void, legacyJudge = false) {
+export function ticketProgress(ticket: string, writer: string, report?: (line: string) => void) {
   let build = 1;
   let stopped: Outcome | undefined;
   const reviewers = new Set<string>();
   const entered = new Set<string>();
   const started = new Set<string>();
-  const roleOf = (node: string) => node === 'build' ? writer : node === 'judge' && legacyJudge ? 'Judge' : roles[node] ?? node;
+  const roleOf = (node: string) => node === 'build' ? writer : roles[node] ?? node;
   const prefixFor = (role: string) => ticket + ' · build ' + build + ' · ' + role;
   return {
     observe(event: LoopEvent) {

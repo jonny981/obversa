@@ -41,7 +41,7 @@ describe('tournament (branch-and-select)', () => {
           return { status: 'pass', summary: `cand ${i}`, data: { score: i } };
         }),
       // candidate 2 has the highest score
-      judge: (o) => (o.data as { score: number }).score,
+      decision: (o) => (o.data as { score: number }).score,
     });
 
     const { outcome } = await run(job, { ...base, cwd: repo });
@@ -90,7 +90,7 @@ describe('tournament (branch-and-select)', () => {
               write(ctx.workspace.dir, 'result.txt', 'candidate 1\n');
               return { status: 'pass', data: { score: 1 } };
             }),
-      judge: () => 1,
+      decision: () => 1,
     });
     const { outcome } = await run(job, { ...base, cwd: repo });
     // The deliberate halt outranks the win: nothing lands past an
@@ -106,7 +106,7 @@ describe('tournament (branch-and-select)', () => {
       name: 'all-fail',
       n: 2,
       candidate: (i) => fnJob(`c${i}`, async () => ({ status: 'fail' })),
-      judge: () => 1,
+      decision: () => 1,
     });
     const { outcome } = await run(job, { ...base, cwd: repo });
     expect(outcome.status).toBe('fail');
@@ -131,7 +131,7 @@ describe('tournament (branch-and-select)', () => {
           write(ctx.workspace.dir, 'result.txt', `candidate ${i}\n`);
           return { status: 'pass', data: { score: i } };
         }),
-      judge: (o) => (o.data as { score: number }).score,
+      decision: (o) => (o.data as { score: number }).score,
     });
     const { outcome } = await run(job, { ...base, cwd: repo });
 
@@ -148,7 +148,7 @@ describe('tournament (branch-and-select)', () => {
       name: 't',
       n: 1,
       candidate: () => fnJob('c', async () => ({ status: 'pass', data: { score: 1 } })),
-      judge: () => 1,
+      decision: () => 1,
     });
     const { outcome } = await run(job, { ...base, cwd: bare });
     expect(outcome.status).toBe('fail');

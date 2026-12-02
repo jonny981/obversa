@@ -179,12 +179,12 @@ module.exports = {
     },
     {
       name: 'ticket-operator-uses-declared-adapters',
-      comment: 'The copied ticket operator uses the published Claude and Codex adapters alongside its runtime and workflow APIs.',
+      comment: 'The copied ticket operator uses the published Claude, Codex and Jev adapters alongside its runtime and workflow APIs.',
       severity: 'error',
       from: { path: '^packages/builtin-workflows/assets/ticket/operator-bindings\\.ts$' },
       to: {
         path: '^(packages|plugins)/',
-        pathNot: '^(packages/(builtin-workflows|runtime|api)/|plugins/engine-(claude|codex)-cli/dist/index\\.js$)',
+        pathNot: '^(packages/(builtin-workflows|runtime|api)/|plugins/engine-((claude|codex)-cli|jev-api)/dist/index\\.js$)',
       },
     },
     {

@@ -390,7 +390,7 @@ describe('sampled', () => {
   });
 
   it('always runs the inner condition at rate 1', async () => {
-    const gate = sampled(1, async () => ({ met: false, reason: 'strict judge' }));
+    const gate = sampled(1, async () => ({ met: false, reason: 'strict decision' }));
     const result = await gate(ctxAt(1), undefined);
     expect(result.met).toBe(false);
     expect(result.reason).toContain('sampled in');

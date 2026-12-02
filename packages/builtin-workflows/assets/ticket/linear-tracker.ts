@@ -54,24 +54,31 @@ export function linearTracker(settings: LinearSettings, fetcher: typeof fetch = 
     }
   }
 
-  async function blocked(id: string) {
-    type Relation = { type: string; issue: { state: { type: string } } };
+  async function blockersFor(id: string) {
+    type Relation = { type: string; issue?: { id?: string; state?: { type?: string } } };
+    const blockers: { id: string; state: string }[] = [];
     for await (const relation of pages(async after => {
       const result = await query<{ issue: { inverseRelations: Connection<Relation> } }>(
-        'query Blockers($id: String!, $after: String) { issue(id: $id) { inverseRelations(first: 50, after: $after) { nodes { type issue { state { type } } } ' + pageInfo + ' } } }',
+        'query Blockers($id: String!, $after: String) { issue(id: $id) { inverseRelations(first: 50, after: $after) { nodes { type issue { id state { type } } } ' + pageInfo + ' } } }',
         { id, after },
       );
       return result.issue.inverseRelations;
     })) {
-      if (relation.type === 'blocks' && !['completed', 'canceled'].includes(relation.issue.state.type)) return true;
+      if (relation.type !== 'blocks') continue;
+      const blocker = relation.issue?.id;
+      const state = relation.issue?.state?.type;
+      if (typeof blocker !== 'string' || !blocker.trim() || typeof state !== 'string' || !state.trim()) {
+        throw new Error('Linear omitted the blocker ID and state for ticket ' + id);
+      }
+      blockers.push({ id: blocker, state });
     }
-    return false;
+    return blockers;
   }
 
   return {
     async ready({ project, state }) {
       type Issue = { id: string; identifier: string; title: string; description: string | null };
-      const eligible: { id: string; brief: string }[] = [];
+      const candidates = [];
       const seen = new Set<string>();
       for await (const issue of pages(async after => {
         const result = await query<{ issues: Connection<Issue> }>(
@@ -82,11 +89,13 @@ export function linearTracker(settings: LinearSettings, fetcher: typeof fetch = 
       })) {
         if (seen.has(issue.id)) continue;
         seen.add(issue.id);
-        if (settings.excludeBlocked === false || !await blocked(issue.id)) {
-          eligible.push({ id: issue.id, brief: [issue.identifier + ': ' + issue.title, issue.description].filter(Boolean).join('\n\n') });
-        }
+        const blockers = settings.excludeBlocked === false ? [] : await blockersFor(issue.id);
+        const blockedBy = blockers.filter(blocker => !['completed', 'canceled'].includes(blocker.state)).map(blocker => blocker.id);
+        candidates.push({ id: issue.id, brief: [issue.identifier + ': ' + issue.title, issue.description].filter(Boolean).join('\n\n'),
+          ...(blockers.length && { blockers }), ...(blockedBy.length && { blockedBy }) });
+
       }
-      return eligible;
+      return candidates;
     },
     async markDelivered(id) {
       const configured = await query<{ workflowState: { id: string; type: string } }>(
