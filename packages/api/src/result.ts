@@ -194,8 +194,15 @@ export function validateIncompleteResultEvidence(
     throw new TypeError('incomplete engine evidence cannot contain two final parts');
   }
   const transportFailure = validateTransportFailure(result.transportFailure);
+  const context = result.sessionContext;
+  if (context && (!Number.isSafeInteger(context.usedTokens) || context.usedTokens < 0 ||
+      !Number.isSafeInteger(context.limitTokens) || context.limitTokens <= 0)) throw new TypeError('invalid sessionContext token counts');
+  if (result.sessionFallback !== undefined && result.sessionFallback !== 'missing' && result.sessionFallback !== 'substitute') throw new TypeError('invalid sessionFallback');
   return Object.freeze({
     parts: Object.freeze(parts),
+    ...(result.sessionHandle === undefined ? {} : { sessionHandle: nonEmptyText(result.sessionHandle, 'sessionHandle') }),
+    ...(result.sessionFallback === undefined ? {} : { sessionFallback: result.sessionFallback }),
+    ...(context === undefined ? {} : { sessionContext: Object.freeze({...context}) }),
     usage: validateUsage(result.usage),
     ...(result.cost === undefined ? {} : { cost: validateCost(result.cost) }),
     ...(result.billing === undefined ? {} : { billing: validateBilling(result.billing) }),
@@ -249,7 +256,7 @@ export function reportedUsage(usage: {
   return validateUsage({ kind: 'reported', ...usage });
 }
 
-export function assistantResult(input: {
+export function assistantResult(input: Pick<AgentResult, 'sessionHandle' | 'sessionFallback' | 'sessionContext'> & {
   text: string;
   usage: UsageReceipt;
   cost?: CostReceipt;
@@ -262,6 +269,9 @@ export function assistantResult(input: {
 }): AgentResult {
   return validateAgentResult({
     parts: [{ kind: 'assistant', text: input.text, final: true }],
+    sessionHandle: input.sessionHandle,
+    sessionFallback: input.sessionFallback,
+    sessionContext: input.sessionContext,
     usage: input.usage,
     ...(input.cost === undefined ? {} : { cost: input.cost }),
     ...(input.billing === undefined ? {} : { billing: input.billing }),

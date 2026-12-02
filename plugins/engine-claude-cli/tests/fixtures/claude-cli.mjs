@@ -36,6 +36,19 @@ if (version) {
   process.exit(0);
 }
 
+const sessionCase = process.env.OBVERSA_TEST_SESSION;
+if (sessionCase) {
+  const id = 'f9130555-6894-4e97-921b-eef2b6968f8a';
+  if (args.includes('--resume') && sessionCase !== 'continue') {
+    if (sessionCase === 'partial') process.stdout.write(JSON.stringify({type:'turn.started'})+'\n');
+    process.stdout.write(JSON.stringify({type:'result',subtype:'error_during_execution',is_error:true,num_turns:0,session_id:id,errors:['No conversation found with session ID: '+id],startup_failure_reason:'resume_target_not_found'})+'\n');
+    process.stderr.write('No conversation found with session ID: '+id+'\n');
+    process.exit(1);
+  }
+  process.stdout.write(JSON.stringify({type:'assistant',message:{model:'test',content:[{type:'text',text:'done'}],usage:{input_tokens:5,cache_creation_input_tokens:2,cache_read_input_tokens:3,output_tokens:1}}})+'\n');
+  process.stdout.write(JSON.stringify({type:'result',session_id:id,result:'done',modelUsage:{test:{contextWindow:100}}})+'\n');
+  process.exit(0);
+}
 const modelAt = args.indexOf('--model');
 const requestedModel = modelAt === -1 ? 'claude-test' : args[modelAt + 1];
 const model = process.env.OBVERSA_TEST_CLAUDE_EFFECTIVE_MODEL ?? requestedModel;

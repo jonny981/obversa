@@ -3,10 +3,7 @@ title: "Claude CLI Engine"
 description: "@obversa/engine-claude-cli: Claude Code as a seat, one fresh process per call."
 ---
 
-`@obversa/engine-claude-cli` runs Claude Code as an engine: every request is
-one fresh `claude` process, so every step starts with a clean context and
-nothing leaks from one step to the next. Use it for the Claude seats in a
-team.
+The Claude CLI engine starts one process per attempt. Each review begins a fresh conversation. A ticket builder can resume its own earlier conversation by passing its saved session handle. When Claude reports how much of the context window it has used, the builder can start fresh before the window fills.
 
 ## Install
 

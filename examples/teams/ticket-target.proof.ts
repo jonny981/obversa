@@ -33,10 +33,10 @@ try {
   const approval = () => run((ctx) => target.signoff(candidate, 'Land this exact tree?', ctx), { cwd: checkout, callbacks });
   assert.equal((await approval()).outcome.status, 'paused');
   const [request] = await callbacks.listPending();
-  assert.deepEqual(request?.input, candidate);
+  assert.deepEqual(request?.input, { kind: 'ticket-outcome', ...candidate });
   const claim = await callbacks.claim(request!.requestId, 'proof operator');
   assert.ok(claim.ok);
-  assert.ok((await callbacks.submit(request!.requestId, claim.claimToken, 'proof operator', request!.digest, { approved: true })).ok);
+  assert.ok((await callbacks.submit(request!.requestId, claim.claimToken, 'proof operator', request!.digest, { decision: 'approve' })).ok);
   assert.equal((await approval()).outcome.status, 'pass');
   await writeFile(join(checkout, 'change.txt'), 'content written after approval\n');
   git(checkout, 'add', 'change.txt');
@@ -104,10 +104,10 @@ try {
   const askSigned = () => run((ctx) => signed.signoff(approved, 'Land this exact commit?', ctx), { cwd: checkout, callbacks: signedCallbacks });
   assert.equal((await askSigned()).outcome.status, 'paused');
   const [signedRequest] = await signedCallbacks.listPending();
-  assert.deepEqual(signedRequest?.input, approved);
+  assert.deepEqual(signedRequest?.input, { kind: 'ticket-outcome', ...approved });
   const signedClaim = await signedCallbacks.claim(signedRequest!.requestId, 'proof operator');
   assert.ok(signedClaim.ok);
-  assert.ok((await signedCallbacks.submit(signedRequest!.requestId, signedClaim.claimToken, 'proof operator', signedRequest!.digest, { approved: true })).ok);
+  assert.ok((await signedCallbacks.submit(signedRequest!.requestId, signedClaim.claimToken, 'proof operator', signedRequest!.digest, { decision: 'approve' })).ok);
   assert.equal((await askSigned()).outcome.status, 'pass');
   assert.equal(git(bare, 'rev-parse', 'refs/heads/signed'), base);
   const landSigned = (value = approved) => run((ctx) => signed.land(value, ctx), { cwd: checkout });

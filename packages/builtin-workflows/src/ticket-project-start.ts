@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { joinTicketSession, openTicketSession, ticketSessionCommand } from './ticket-session.js';
 import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -34,17 +36,9 @@ function bindingPaths(workflow: URL, settings: ProjectSettings) {
   return { ...settings, records: resolve(directory, settings.records), worktrees: resolve(directory, settings.worktrees) };
 }
 
-/** Answer one exact stored request without starting the worker. */
-export async function answerTicketApproval(
-  workflowUrl: string | URL, settings: ProjectSettings, ticket: string, requestId: string, approved: boolean,
-): Promise<void> {
-  if (typeof approved !== 'boolean') throw new TypeError('An approval answer must be true or false');
-  return answerTicketRequest(workflowUrl, settings, ticket, requestId, { approved }, false);
-}
-
-async function answerTicketRequest(
-  workflowUrl: string | URL, settings: ProjectSettings, ticket: string, requestId: string, response: JsonValue, typed: boolean,
-): Promise<void> {
+async function pendingTicketRequest(
+  workflowUrl: string | URL, settings: ProjectSettings, ticket: string, requestId: string,
+) {
   if (!ticket.trim() || !requestId.trim()) throw new TypeError('An answer needs the ticket and request ID');
   if (typeof settings.bindings !== 'function') throw new TypeError('Connect the project bindings in obversa.config.ts');
   const resolved = bindingPaths(file(workflowUrl, 'Workflow'), settings);
@@ -59,8 +53,15 @@ async function answerTicketRequest(
   const pending = (await callbacks.listPending()).find(request => request.requestId === requestId);
   if (!pending) throw new Error('No pending approval ' + requestId + ' for ticket ' + ticket);
   const request = validateCallbackRequest(pending);
+  return { callbacks, request };
+}
+
+async function answerTicketRequest(
+  workflowUrl: string | URL, settings: ProjectSettings, ticket: string, requestId: string, response: JsonValue, typed: boolean,
+): Promise<void> {
+  const { callbacks, request } = await pendingTicketRequest(workflowUrl, settings, ticket, requestId);
   if (isTypedDecision(request) !== typed) throw new Error(typed
-    ? 'This request needs the approve or reject command' : 'This request needs the answer command');
+    ? 'Open the outcome session to answer this request' : 'This request needs the answer command');
   const validation = validateCallbackResponse(response, request.responseSchema);
   if (!validation.ok) throw new Error('This request does not accept that answer: ' + validation.reason);
   const router = 'ticket operator';
@@ -80,23 +81,27 @@ function isTypedDecision(request: ReturnType<typeof validateCallbackRequest>) {
   return input !== null && typeof input === 'object' && !Array.isArray(input) && (input as { kind?: string }).kind === 'typed-decision';
 }
 
-function requestCommand(runnerPath: string, verb: 'approve' | 'reject' | 'answer', ticket: string, requestId: string) {
+function requestCommand(runnerPath: string, verb: 'answer', ticket: string, requestId: string) {
   const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
   return ['pnpm exec tsx', quote(resolve(runnerPath)), verb, quote(ticket), quote(requestId)].join(' ');
 }
 
-async function hasPendingProject(records: string) {
+async function pendingTickets(records: string) {
   let entries: string[];
   try { entries = await readdir(records); }
   catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
     throw error;
   }
+  const ids = new Set<string>();
   for (const name of entries.filter(name => /^project-[a-f0-9]{64}\.json$/u.test(name))) {
     const record = JSON.parse(await readFile(join(records, name), 'utf8'));
-    if (record.pending || record.unfinished?.length) return true;
+    for (const ticket of record.unfinished ?? (record.pending ? [record.pending] : [])) {
+      if (typeof ticket.id !== 'string') throw new Error('Invalid ticket ID in ' + name);
+      ids.add(ticket.id);
+    }
   }
-  return false;
+  return [...ids].sort();
 }
 
 /** Start or resume the declared project with the operator's integrations. */
@@ -110,7 +115,7 @@ export async function startProject(workflowUrl: string | URL, settings: ProjectS
   if (typeof settings.bindings !== 'function') throw new TypeError('Set bindings in obversa.config.ts to your project’s bindings function');
   // A pending ticket can finish from its captured files. runProject validates fresh
   // intake after that ticket, including when several projects share a record directory.
-  if (!await hasPendingProject(loaded.records)) checkProjectSetup(workflow, settings, declaration);
+  if (!(await pendingTickets(loaded.records)).length) checkProjectSetup(workflow, settings, declaration);
   const bindings = await settings.bindings(loaded);
   const panels = Object.values(declaration.body.nodes).filter(node => 'body' in node);
   const decisionEngines = Object.values(declaration.body.nodes).flatMap(node =>
@@ -169,9 +174,7 @@ export async function startProject(workflowUrl: string | URL, settings: ProjectS
               showDecisionAnswer(id, event.outcome);
               return;
             }
-            if (!validateCallbackResponse({ approved: true }, request.responseSchema).ok) return;
-            report('To approve, run ' + requestCommand(runnerPath, 'approve', id, request.requestId));
-            report('To reject, run ' + requestCommand(runnerPath, 'reject', id, request.requestId));
+            report('To discuss this issue, run ' + ticketSessionCommand(resolve(runnerPath), id, request.requestId, 'open'));
           },
           signal: session.signal ? AbortSignal.any([session.signal, deadline]) : deadline,
           budget: hardBudget(session.budget, budget),
@@ -184,6 +187,28 @@ export async function startProject(workflowUrl: string | URL, settings: ProjectS
 /** Command-line entry for a copied workflow. A pause has the same exit code as the runtime. */
 export async function projectMain(workflow: URL, declaration: Declaration, settings: ProjectSettings, args: readonly string[] = process.argv.slice(2)): Promise<number> {
   try {
+    if (args.length === 1 && args[0] === 'overview') {
+      const resolved = bindingPaths(workflow, settings);
+      const ids = await pendingTickets(resolved.records);
+      let shown = 0;
+      for (const ticket of ids) {
+        if (!settings.bindings?.approvals) throw new Error('Configure bindings.approvals to read stored outcome sessions.');
+        const callbacks = await settings.bindings.approvals(resolved, ticket, 'existing');
+        for (const pending of await callbacks.listPending()) {
+          const request = validateCallbackRequest(pending);
+          const input = request.input as { kind?: string; ticket?: string; outcome?: string } | null;
+          if (input?.kind !== 'ticket-outcome' || input.ticket !== ticket) continue;
+          // Older requests carry the delivered work inside their evidence.
+          const report = input.outcome ?? request.decisionText.split('## What the builder delivered')[1]?.split('\n## ')[0] ?? request.decisionText;
+          const headline = report.split('\n').map(line => line.trim()).find(Boolean) ?? 'Review the saved evidence';
+          console.log(headline.slice(0, 180) + ' — ' + ticket);
+          console.log(ticketSessionCommand(resolve(process.argv[1]!), ticket, request.requestId, 'join'));
+          shown++;
+        }
+      }
+      if (!shown) console.log('No pending outcome sessions.');
+      return 0;
+    }
     if (args.length === 1 && args[0] === 'diagram') {
       console.log(renderTicketMermaid(declaration));
       return 0;
@@ -198,11 +223,23 @@ export async function projectMain(workflow: URL, declaration: Declaration, setti
         console.log('Recorded decision answer for ' + ticket);
         return 0;
       }
-      if (args.length !== 3 || (action !== 'approve' && action !== 'reject') || !ticket || !requestId) {
-        throw new TypeError('Use approve TICKET REQUEST_ID, reject TICKET REQUEST_ID, answer TICKET REQUEST_ID JSON, or diagram');
+      const [command, mode, issue, id] = args;
+      if (args.length !== 4 || command !== 'session' || (mode !== 'open' && mode !== 'join') || !issue || !id) {
+        throw new TypeError('Use session open TICKET REQUEST_ID, answer TICKET REQUEST_ID JSON, overview, or diagram');
       }
-      await answerTicketApproval(workflow, settings, ticket, requestId, action === 'approve');
-      console.log('Recorded ' + (action === 'approve' ? 'approval' : 'rejection') + ' for ' + ticket);
+      const { request } = await pendingTicketRequest(workflow, settings, issue, id);
+      if (isTypedDecision(request)) throw new Error('This request needs a typed decision answer.');
+      const directory = join(bindingPaths(workflow, settings).records, 'sessions', createHash('sha256').update(id).digest('hex'));
+      if (mode === 'open') {
+        console.log(await openTicketSession(ticketSessionCommand(resolve(process.argv[1]!), issue, id, 'join'), directory, settings.sessionOpener));
+      } else {
+        await joinTicketSession(directory, request.decisionText, async answer => {
+          const response = validateCallbackResponse({ approved: true }, request.responseSchema).ok
+            ? { approved: answer.decision === 'approve' || (request.gateId === 'continue ticket repairs' && answer.decision === 'send_back'), ...(answer.decision === 'send_back' && { note: answer.instructions }) }
+            : answer;
+          await answerTicketRequest(workflow, settings, issue, id, response, false);
+        });
+      }
       return 0;
     }
     const outcome = await startProject(workflow, settings, declaration, console.log, process.argv[1]);

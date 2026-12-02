@@ -389,6 +389,55 @@ function commitTree(f: Awaited<ReturnType<typeof fixture>>, tree: string, parent
     'commit-tree', tree, ...parents.flatMap(id => ['-p', id]), '-m', 'Local review checkpoint');
 }
 
+it('runs the build block alone from a saved brief and returns its checked commit without asking to land', async () => {
+  const f = await fixture();
+  const { reviewedBuild } = await import('../src/ticket-delivery.js');
+  const build = reviewedBuild({ ...f.config, loop: { ...f.config.loop, commit: true },
+    checkpoint: async candidate => commitTree(f, candidate.tree, [candidate.base]),
+  }, { cwd: f.cwd, recordTo: join(f.dir, 'build.jsonl') });
+  const saved = JSON.stringify({ ticket: f.config.ticket, brief: f.config.brief });
+  const reviewed = await build.run(JSON.parse(saved));
+  expect(reviewed.candidate.tree).toBe(f.git('-C', f.cwd, 'rev-parse', reviewed.candidate.commit + '^{tree}'));
+  expect(reviewed.brief).toBe(f.config.brief);
+  expect(reviewed.checks).toHaveLength(1);
+  expect(reviewed.evidence).toContain(reviewed.candidate.commit);
+  expect(f.signoff).not.toHaveBeenCalled();
+  expect(f.land).not.toHaveBeenCalled();
+});
+
+it('resumes the same builder and leads with the saved owner instruction after a queued send-back', async () => {
+  const f = await fixture();
+  const { dag } = await import('../src/ticket-project.js');
+  const { reviewTicketOutcome } = await import('../src/ticket-session.js');
+  const { ticketInbox } = await import('../src/ticket-inbox.js');
+  const inbox = ticketInbox(join(f.dir, 'records'), 'private');
+  const session = await inbox(f.config.ticket);
+  const body = seat({ ...f.builder, async run(...args) {
+    return { ...await f.builder.run(...args), sessionHandle: 'saved-ticket-session' };
+  } }, 'builder');
+  const reviewer = scriptedEngine('reader', [() => '{"findings":[]}']);
+  const job = ticketDelivery({ ...f.config, issue: ({ build, queueOutcome }) => dag(build, queueOutcome),
+    loop: { ...f.config.loop, body, review: seat(reviewer, 'reader'), commit: true },
+    checkpoint: async candidate => commitTree(f, candidate.tree, [candidate.base]),
+    signoff: (candidate, evidence, ctx) => reviewTicketOutcome(candidate, evidence, 'outcome', ctx) });
+  statusOf(await run(job, { ...session, cwd: f.cwd, onCallback: 'exit' })).toBe('paused');
+  const [request] = await session.callbacks.listPending();
+  const claim = await session.callbacks.claim(request!.requestId, 'owner');
+  if (!claim.ok) throw Error('Could not claim outcome');
+  const instructions = 'Rename the output to match the brief.';
+  expect((await session.callbacks.submit(request!.requestId, claim.claimToken, 'owner', request!.digest,
+    { decision: 'send_back', instructions })).ok).toBe(true);
+  const restart = await inbox(f.config.ticket);
+  statusOf(await run(job, { ...restart, cwd: f.cwd, onCallback: 'exit', resume: true })).toBe('paused');
+  expect(f.builder.calls.map(request => request.sessionHandle)).toEqual([null, 'saved-ticket-session']);
+  const prompt = f.builder.calls[1]!.prompt;
+  expect(prompt.indexOf(instructions)).toBeGreaterThanOrEqual(0);
+  expect(prompt.indexOf(instructions)).toBeLessThan(prompt.indexOf('Work in the assigned worktree'));
+  expect(reviewer.calls).toHaveLength(2);
+  expect((await restart.callbacks.listPending())[0]!.digest).not.toEqual(request!.digest);
+  expect(f.land).not.toHaveBeenCalled();
+});
+
 it('creates one checkpoint after review convergence and reuses that commit after approval pauses', async () => {
   const f = await fixture();
   const checkpoint = vi.fn(async (candidate: TicketCandidate) => {
@@ -911,4 +960,163 @@ it('keeps the progress budget fact and the human request stable after the model 
   statusOf(await run(job, { ...options, resume: true })).toBe('pass');
   expect(engine.calls).toHaveLength(1);
   expect(f.builder.calls).toHaveLength(2);
+});
+
+it.each(['continue', 'fresh', 'near context', 'missing', 'effective model alias'] as const)('records the builder session policy for %s', async policy => {
+  const f = await fixture();
+  let attempt = 0;
+  const body = seat({ ...f.builder, async run(...args) {
+    const result = await f.builder.run(...args);
+    attempt++;
+    return { ...result, sessionHandle: 'builder-session-' + attempt,
+      ...(policy === 'effective model alias' && { effective: { ...result.effective, model: 'builder-model-dated' } }),
+      ...(policy === 'near context' && attempt === 1 && { sessionContext: { usedTokens: 95, limitTokens: 100 } }),
+      ...(policy === 'missing' && attempt === 2 && { sessionFallback: 'missing' as const }),
+      usage: { kind: 'reported', inputTokens: 3, outputTokens: 2 } as const,
+    };
+  } }, 'builder');
+  const recordTo = join(f.dir, 'sessions.jsonl');
+  const job = ticketDelivery({ ...f.config, loop: { ...f.config.loop, body, ...(policy === 'fresh' && { session: 'fresh' }) } });
+  statusOf(await run(job, { cwd: f.cwd, recordTo })).toBe('pass');
+  const sent = f.builder.calls.map(request => request.sessionHandle);
+  expect(sent).toEqual(policy === 'fresh' ? [undefined, undefined] :
+    policy === 'near context' ? [null, null] : [null, 'builder-session-1']);
+  expect(f.reader.calls.map(request => request.sessionHandle)).toEqual([undefined, undefined]);
+  const builds = (await readFile(recordTo, 'utf8')).trimEnd().split('\n').map(line => JSON.parse(line))
+    .filter(event => event.kind === 'dag:node' && event.node === 'build' && event.phase === 'done')
+    .map(event => event.outcome.data.builderAttempt);
+  expect(builds[0]).toMatchObject({ mode: 'fresh', elapsedMs: expect.any(Number), usage: { kind: 'reported', inputTokens: 3, outputTokens: 2 } });
+  expect(builds[1]).toMatchObject({ mode: policy === 'continue' || policy === 'effective model alias' ? 'continued' : 'fresh',
+    reason: { continue: 'repair', 'effective model alias': 'repair', fresh: 'configured', 'near context': 'near-context', missing: 'missing' }[policy] });
+});
+
+it('tries one fresh builder on a stalled repair streak before asking a person', async () => {
+  const f = await fixture();
+  let count = 0;
+  const body = seat({ ...f.builder, async run(...args) {
+    const result = await f.builder.run(...args);
+    return { ...result, sessionHandle: 'builder-' + ++count };
+  } }, 'builder');
+  const reader = scriptedEngine('reader', [(_, n) => JSON.stringify({ findings: ['Unresolved fault ' + n] })]);
+  const callbacks = createCallbackClient();
+  const ticket = ticketDelivery({ ...f.config,
+    loop: { ...f.config.loop, body, max: 7, review: seat(reader, 'reader') } });
+  statusOf(await run(ticket, { cwd: f.cwd, callbacks })).toBe('paused');
+  expect(f.builder.calls.map(request => request.sessionHandle)).toEqual([null, 'builder-1', 'builder-2', null]);
+  expect((await callbacks.listPending())[0]?.decisionText).toContain('Defects did not reach a new low');
+  expect(f.signoff).not.toHaveBeenCalled();
+});
+
+it('reuses the first builder session from the saved round after a reviewer retry', async () => {
+  const f = await fixture();
+  const builder = (name: string) => {
+    const engine = scriptedEngine('builder', [async request => {
+      await writeFile(join(request.cwd!, 'result.txt'), name);
+      return name;
+    }]);
+    return { engine, body: seat({ ...engine, async run(...args) {
+      return { ...await engine.run(...args), sessionHandle: name + '-session' };
+    } }, 'builder') };
+  };
+  const first = builder('first');
+  const next = builder('second');
+  const reader = scriptedEngine('reader', [(_, count) => {
+    if (count === 1) throw new Error('Reviewer unavailable');
+    return JSON.stringify({ findings: count === 2 ? ['One fault'] : [] });
+  }]);
+  const job = (body: typeof first.body) => ticketDelivery({ ...f.config,
+    loop: { ...f.config.loop, body, review: seat(reader, 'reader') } });
+  const options = { cwd: f.cwd, recordTo: join(f.dir, 'resume-session.jsonl') };
+  statusOf(await run(job(first.body), options)).toBe('fail');
+  expect(next.engine.calls).toHaveLength(0);
+  statusOf(await run(job(next.body), { ...options, resume: true })).toBe('pass');
+  expect(next.engine.calls.map(request => request.sessionHandle)).toEqual(['first-session']);
+  expect(reader.calls.every(request => request.sessionHandle === undefined)).toBe(true);
+});
+
+it('starts fresh once for a repeatedly failing check while keeping review and landing closed', async () => {
+  const f = await fixture();
+  let count = 0;
+  const body = seat({ ...f.builder, async run(...args) {
+    return { ...await f.builder.run(...args), sessionHandle: 'builder-' + ++count,
+      usage: { kind: 'reported', inputTokens: 1, outputTokens: 1 } as const };
+  } }, 'builder');
+  const callbacks = createCallbackClient();
+  const ticket = ticketDelivery({ ...f.config, loop: {
+    ...f.config.loop, body, max: undefined,
+    until: [{ kind: 'predicate', reason: 'Acceptance check', test: () => false }],
+  } });
+  statusOf(await run(ticket, { cwd: f.cwd, callbacks, budget: 1_000 })).toBe('paused');
+  expect(f.builder.calls.map(request => request.sessionHandle)).toEqual([null, 'builder-1', 'builder-2', null]);
+  expect((await callbacks.listPending())[0]?.decisionText).toContain('The same check failed after two repairs');
+  expect(f.reader.calls).toHaveLength(0);
+  expect(f.signoff).not.toHaveBeenCalled();
+});
+
+it('keeps a substituted builder fresh and counts both providers in the repair', async () => {
+  const f = await fixture();
+  const { fallbackEngine } = await import('@obversa/runtime');
+  let primaryCalls = 0;
+  const primary = {
+    ...f.builder,
+    async run(...args: Parameters<typeof f.builder.run>) {
+      if (++primaryCalls === 2) {
+        args[1]({
+          type: 'usage',
+          model: 'builder-model',
+          usage: { kind: 'reported', inputTokens: 2, outputTokens: 1 },
+        });
+        throw Error('Credit balance too low');
+      }
+      return { ...(await f.builder.run(...args)), sessionHandle: 'primary-session' };
+    },
+  };
+  const secondary = scriptedEngine('builder', [
+    async (request, i) => {
+      await writeFile(join(request.cwd!, 'result.txt'), 'substitute ' + i);
+      return 'done';
+    },
+  ]);
+  const backup = {
+    ...secondary,
+    async run(...args: Parameters<typeof secondary.run>) {
+      const result = await secondary.run(...args);
+      return {
+        ...result,
+        effective: { ...result.effective, provider: 'backup' },
+        sessionHandle: 'secondary-session',
+        usage: { kind: 'reported' as const, inputTokens: 5, outputTokens: 3 },
+      };
+    },
+  };
+  const body = { ...seat(f.builder, 'builder'), engine: fallbackEngine([primary, backup]) };
+  const reader = scriptedEngine('reader', [
+    (_, i) => JSON.stringify({ findings: i < 3 ? ['fault ' + i] : [] }),
+  ]);
+  const recordTo = join(f.dir, 'fallback.jsonl');
+  statusOf(
+    await run(
+      ticketDelivery({ ...f.config, loop: { ...f.config.loop, body, review: seat(reader, 'reader') } }),
+      { cwd: f.cwd, recordTo }
+    )
+  ).toBe('pass');
+  expect(secondary.calls.map((call) => call.sessionHandle)).toEqual([null, null]);
+  const builds = (await readFile(recordTo, 'utf8'))
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line))
+    .filter((event) => event.kind === 'dag:node' && event.node === 'build' && event.phase === 'done')
+    .map((event) => event.outcome.data.builderAttempt);
+  expect(builds[1]).toMatchObject({
+    mode: 'fresh',
+    reason: 'substitute',
+    engine: { provider: 'backup', model: 'builder-model' },
+    usage: { kind: 'reported', inputTokens: 7, outputTokens: 4 },
+  });
+  expect(builds[2]).toMatchObject({
+    mode: 'fresh',
+    reason: 'substitute',
+    usage: { kind: 'reported', inputTokens: 5, outputTokens: 3 },
+  });
+  expect(reader.calls.every((call) => !Object.hasOwn(call, 'sessionHandle'))).toBe(true);
 });

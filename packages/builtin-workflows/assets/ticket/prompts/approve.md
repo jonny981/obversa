@@ -1,13 +1,23 @@
-Approve landing ticket {{ticket}} on {{destination}}?
+Review the outcome of {{ticket}} for {{destination}}.
+
+## What the builder delivered
+
+{{builderReport}}
+
+## What the ticket asked for
+
+{{brief}}
+
+## Checks on this change
+
+{{checks}}
+
+## Reviewed change
 
 Starting commit: {{base}}
 Reviewed Git tree: {{tree}}
 Reviewed diff: {{reviewedDiff}}
 {{milestone}}
-
-## Builder report
-
-{{builderReport}}
 
 ## Commit message for the checked tree
 
@@ -18,4 +28,6 @@ Reviewed diff: {{reviewedDiff}}
 Findings held for your decision:
 {{held}}
 
-Notes are for a later ticket and do not block this landing. Rejected findings need no action unless you disagree. If you want a finding addressed before landing, use the printed `reject` command for this ticket and request, then tell the author what to change. The `approve` and `reject` commands answer for the whole landing.
+Notes are for a later ticket and do not block this landing. Rejected findings need no action unless you disagree.
+
+Discuss the outcome and its acceptance evidence. If the work needs another pass, give the builder the change you want. The session host records your instructions against this candidate.

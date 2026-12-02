@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { runProject, checkProjectSetup, type ProjectConfig } from '../src/ticket-project.js';
 import { startProject, type ProjectBindings, type ProjectSettings } from '../src/ticket-project-start.js';
+import { observedDecisions } from '../assets/ticket/optional-decisions.js';
 import workflow from '../assets/ticket/workflow.ts';
 
 vi.mock('../src/ticket-project.js', () => ({ runProject: vi.fn(), checkProjectSetup: vi.fn() }));
@@ -101,7 +102,7 @@ it('binds the shared model declared by all three ticket decisions only once', as
   const bindings = () => ({ engines: { author: vi.fn(), reader: vi.fn(), decision: choose }, host: {} }) as unknown as ProjectBindings;
   await startProject(join(directory, 'workflow.ts'), { ...settings, bindings,
     engines: { ...settings.engines, jev: { adapter: 'decision', model: 'jev-1.14.0' } },
-  }, workflow);
+  }, { ...workflow, body: { ...workflow.body, nodes: { ...workflow.body.nodes, ...observedDecisions } } });
   expect(choose).toHaveBeenCalledExactlyOnceWith('jev-1.14.0');
   expect(vi.mocked(runProject).mock.calls[0]?.[1]).toMatchObject({
     decisionBudget: 50, decisionTimeoutMs: 10, engines: { jev: { identity: { model: 'jev-1.14.0' } } },
@@ -140,7 +141,7 @@ it('binds a separate synthesis engine and skips unused aliases', async () => {
   expect(old).not.toHaveBeenCalled();
 });
 
-it('renders the declaration and its observed branches without opening bindings', async () => {
+it('renders the verified stop rule without opening bindings', async () => {
   const { projectMain } = await import('../src/ticket-project-start.js');
   const log = vi.spyOn(console, 'log').mockImplementation(() => {});
   try {
@@ -148,11 +149,10 @@ it('renders the declaration and its observed branches without opening bindings',
     expect(await projectMain(new URL('file://' + join(directory, 'workflow.ts')), workflow, { ...settings, bindings }, ['diagram'])).toBe(0);
     expect(bindings).not.toHaveBeenCalled();
     const chart = log.mock.calls[0]?.[0] as string;
-    expect(chart).toContain('ready{"ready • on readiness • observe • ticket eligibility"}');
-    expect(chart).toContain('route{"route • on nextStep • observe • verified findings"}');
-    expect(chart).toContain('route -->|send_back| progress');
+    expect(chart).toContain('stop_rule -->|done| checkpoint');
+    expect(chart).toContain('stop_rule -->|repair| build');
     expect(chart).toContain('review["Panel (spec, standards, simplify) → synthesise → verify"]');
-    expect(chart).toContain('progress -->|false| repair_pause');
+    expect(chart).toContain('stop_rule -->|stalled| repair_pause');
     expect(chart).toContain('checks["pnpm typecheck<br/>pnpm test<br/>node --eval ./acceptance.cjs"]');
     expect(chart).not.toContain('below bar');
   } finally { log.mockRestore(); }

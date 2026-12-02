@@ -93,12 +93,13 @@ export function fallbackEngine(
         // can be marked failed.
         const usage: Extract<EngineStreamEvent, { type: 'usage' }>[] = [];
         try {
-          const result = await lane.engine.run(req, (event) => {
+          const substitute = i > 0 && req.sessionHandle !== undefined;
+          const result = await lane.engine.run(substitute ? { ...req, sessionHandle: null } : req, (event) => {
             if (event.type === 'usage') usage.push(event);
             else onEvent(event);
           }, signal);
           for (const event of usage) onEvent(event);
-          return result;
+          return substitute ? { ...result, sessionFallback: 'substitute' } : result;
         } catch (error) {
           // Each lane's call is counted once, the failed ones included.
           if (usage.length === 0) onEvent(failedCallUsage(error, req));

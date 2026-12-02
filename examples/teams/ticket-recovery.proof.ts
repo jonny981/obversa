@@ -148,7 +148,7 @@ async function prepare(root: string) {
     assert.ok(typeof commit === 'string' && request.decisionText.includes(commit));
     const claim = await callbacks.claim(request.requestId, 'proof operator');
     assert.ok(claim.ok);
-    assert.ok((await callbacks.submit(request.requestId, claim.claimToken, 'proof operator', request.digest, { approved: true })).ok);
+    assert.ok((await callbacks.submit(request.requestId, claim.claimToken, 'proof operator', request.digest, { decision: 'approve' })).ok);
     return commit;
   };
   return {
@@ -243,15 +243,15 @@ if (process.argv[1] && resolve(process.argv[1]) === file) {
       for (let attempt = 0; attempt < 3; attempt++) {
         const wait = h.start();
         assert.equal(wait.status, 75, wait.output);
-        assert.match(wait.output, /Milestone commit: [0-9a-f]{40}/);
-        assert.match(wait.output, /Findings held for your decision:/);
-        const diffUrl = /Reviewed diff: (file:\/\/[^\s]+)/.exec(wait.output)?.[1];
-        assert.ok(diffUrl, wait.output);
-        assert.match(await readFile(new URL(diffUrl), 'utf8'), /module.exports = 42/);
-        assert.equal(h.head(), h.base);
         const [pending, extra] = await (await h.inbox()).callbacks.listPending();
         assert.ok(pending);
         assert.equal(extra, undefined);
+        assert.match(pending.decisionText, /Milestone commit: [0-9a-f]{40}/);
+        assert.match(pending.decisionText, /Findings held for your decision:/);
+        const diffUrl = /Reviewed diff: (file:\/\/[^\s]+)/.exec(pending.decisionText)?.[1];
+        assert.ok(diffUrl, wait.output);
+        assert.match(await readFile(new URL(diffUrl), 'utf8'), /module.exports = 42/);
+        assert.equal(h.head(), h.base);
         requests.add(pending.requestId + ':' + pending.digest);
       }
       assert.equal(requests.size, 1);

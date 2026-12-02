@@ -93,7 +93,7 @@ it('can still read a score question from an older workflow', () => {
 it('declares the builder and all three reviewers in the shipped workflow', () => {
   const workflow = new URL('../assets/ticket/workflow.ts', import.meta.url);
   const source = readFileSync(workflow, 'utf8');
-  expect(source).not.toMatch(/\b(?:host|session|signal|RunOptions|interface|await|signoff|land)\b|import\.meta|@obversa\/runtime/);
+  expect(source).not.toMatch(/\b(?:host|signal|RunOptions|interface|await|signoff|land)\b|import\.meta|@obversa\/runtime/);
   expect(source.match(/\bexport\s+default\b/g)).toHaveLength(1);
   expect(source).toMatch(/export\s+default\s+defineJob\s*\(\s*loop\s*\(/);
   const builder = source.match(/body:\s*agentJob\(\{([^}]*)\}/)?.[1];
@@ -131,7 +131,7 @@ it('reports invalid score wording, thresholds and measured evidence with file an
 });
 
 
-it('references every copied prompt and question in the workflow declaration', async () => {
+it('references each copied prompt from the workflow and each optional question from its decision', async () => {
   const { default: workflow } = await import('../assets/ticket/workflow.ts');
   const files = new Set<string>();
   JSON.stringify(workflow, (_key, value) => {
@@ -144,13 +144,14 @@ it('references every copied prompt and question in the workflow declaration', as
     return existsSync(dir) ? readdirSync(dir, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile())
       .map(entry => './' + relative(fileURLToPath(root), join(entry.parentPath, entry.name))) : [];
   });
+  const { observedDecisions } = await import('../assets/ticket/optional-decisions.js');
   const modules = {
     './questions/ready.ts': (await import('../assets/ticket/questions/ready.js')).default,
     './questions/review.ts': (await import('../assets/ticket/questions/review.js')).default,
     './questions/progress.ts': (await import('../assets/ticket/questions/progress.js')).default,
   };
   for (const [path, questions] of Object.entries(modules)) {
-    expect(Object.values(workflow.body.nodes).some(node => 'questions' in node && node.questions === questions)).toBe(true);
+    expect(Object.values(observedDecisions).some(node => node.questions === questions)).toBe(true);
     files.add(path);
   }
   expect(copied.sort()).toEqual([...files].sort());

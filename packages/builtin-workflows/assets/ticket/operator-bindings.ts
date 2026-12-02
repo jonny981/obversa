@@ -65,6 +65,6 @@ export async function connectProject(settings: ProjectSettings, destination: str
 
 connectProject.requiredEnvironment = ['TYPESAFE_API_KEY'] as const;
 
-export async function storedApprovals(settings: ProjectSettings, destination: string, ticket: string) {
-  return (await ticketInbox(settings.records, destination)(ticket)).callbacks;
+export async function storedApprovals(settings: ProjectSettings, destination: string, ticket: string, mode?: 'existing') {
+  return (await ticketInbox(settings.records, destination)(ticket, mode !== 'existing')).callbacks;
 }

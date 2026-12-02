@@ -53,11 +53,12 @@ it('asks a person after two rounds without a new low and uses the saved answer t
   expect(question?.gateId).toBe('continue ticket repairs');
   const claim = await callbacks.claim(question!.requestId, 'owner');
   if (!claim.ok) throw new Error('Could not claim approval');
-  const answered = await callbacks.submit(question!.requestId, claim.claimToken, 'owner', question!.digest, { approved: true });
+  const answered = await callbacks.submit(question!.requestId, claim.claimToken, 'owner', question!.digest, { approved: true, note: 'Keep the archived rows.' });
   expect(answered.ok).toBe(true);
   const resumed = await run(job, { ...options, resume: true });
   expect(resumed.outcome.status, JSON.stringify(resumed.outcome)).toBe('pass');
   expect(body.calls).toHaveLength(4);
+  expect(body.calls[3]!.prompt).toContain('Keep the archived rows.');
 }), 30_000);
 
 it('pauses at a real token ceiling and accounts for the earlier calls on restart', () => worktree(async (cwd, recordTo) => {

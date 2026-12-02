@@ -78,10 +78,10 @@ async function demonstrateProject() {
       assert.ok(pending?.input && typeof pending.input === 'object' && 'commit' in pending.input);
       const approved = pending.input.commit;
       assert.ok(typeof approved === 'string' && pending.decisionText.includes(approved));
-      const command = /^To approve, run (.+)$/m.exec(output)?.[1];
-      assert.ok(command && command.includes(pending.requestId));
-      const receipt = execFileSync('sh', ['-c', command], { encoding: 'utf8', env: { ...process.env, OBVERSA_TICKET_PROOF_ROOT: root } });
-      assert.match(receipt, /Recorded approval/);
+      assert.ok(output.split('\n').some(line => line.includes('To discuss this issue') && line.includes(pending.requestId)));
+      const claim = await callbacks.claim(pending.requestId, 'offline outcome proof');
+      assert.ok(claim.ok);
+      assert.ok((await callbacks.submit(pending.requestId, claim.claimToken, 'offline outcome proof', pending.digest, { decision: 'approve' })).ok);
       return approved;
     };
     const first = start(75);

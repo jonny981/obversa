@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { modelIdentity } from '@obversa/api';
 import { execFile } from 'node:child_process';
 import { readFile, realpath, writeFile } from 'node:fs/promises';
@@ -5,8 +6,8 @@ import { isAbsolute, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import {
-  agentJob, approval, commandJob, fnJob, gateJob, kickback, pipeline, predicate, review, workspaceTree,
-  type Job, type JobContext, type Outcome, type PipelineStage, type TeamSeat,
+  run, agentJob, approval, commandJob, fnJob, gateJob, kickback, pipeline, predicate, review, workspaceTree,
+  type AgentResult, type UsageReceipt, type Job, type JobContext, type Outcome, type PipelineStage, type TeamSeat, type RunOptions,
 } from '@obversa/runtime';
 import { hasHardTokenBudget, tokenBudgetSnapshot } from '@obversa/runtime/workflow-support';
 import type { TestCommand } from './types.js';
@@ -15,13 +16,10 @@ import { describeFinding, describeReport, readTicketReview, readReviewItems, sin
 import { emptyHistory, nextRound, type RoundHistory, type JudgedFinding } from './ticket-judgment.js';
 import { readContinuePrompt, readSameChangeQuestion, readPrompt, renderPrompt } from './workflow-files.js';
 
-export interface TicketCandidate {
-  readonly ticket: string;
-  readonly destination: string;
-  readonly base: string;
-  readonly tree: string;
-  readonly commit?: string;
-}
+import { block, type Block } from './factory-block.js';
+import { composeTicket, type TicketBrief, type IssueComposition, type TicketCandidate, type ReviewedCommit } from './ticket-issue.js';
+
+export type { TicketCandidate, ReviewedCommit } from './ticket-issue.js';
 
 type DecisionValue = boolean | string | number | null;
 type DecisionOutput = Readonly<Record<string, DecisionValue>>;
@@ -42,6 +40,7 @@ interface ReviewRouting {
 }
 
 export interface TicketDeliveryConfig {
+  readonly issue?: IssueComposition;
   readonly decisions?: { readonly route?: TicketDecision; readonly progress?: TicketDecision };
   readonly decisionOutputs?: Readonly<Record<string, DecisionOutput>>;
   readonly ticket: string;
@@ -54,6 +53,8 @@ export interface TicketDeliveryConfig {
   readonly memory: (ticket: string, signal: AbortSignal) => Promise<string | { readonly log: string; readonly rules: string }>;
   readonly loop: {
     readonly body: TeamSeat;
+    /** Continue the builder's own session for repairs unless a fresh session is needed. */
+    readonly session?: 'continue' | 'fresh';
     readonly until: readonly ((TestCommand & { readonly script?: string }) | {
       readonly kind: 'predicate';
       readonly test: (ctx: JobContext, last: Outcome | undefined) => boolean | Promise<boolean>;
@@ -155,7 +156,7 @@ async function snapshot(config: TicketDeliveryConfig, ctx: JobContext) {
   if (inputs.synthesise) renderPrompt(inputs.synthesise, { brief: '', findings: '' });
   if (inputs.verify) renderPrompt(inputs.verify, { brief: '', others: '', finding: '', diff: '', builderReport: '', commitMessage: '' });
   for (const file of inputs.review ? [inputs.review] : panel.map(({ file }) => file)) renderPrompt(file, { ...fields, diff: '', builderReport: '', commitMessage: '' });
-  renderPrompt(inputs.approve, { ticket: '', destination: '', base: '', tree: '', held: '', report: '', milestone: '', reviewedDiff: '', builderReport: '', commitMessage: '' });
+  renderPrompt(inputs.approve, { ticket: '', destination: '', brief: '', checks: '', base: '', tree: '', held: '', report: '', milestone: '', reviewedDiff: '', builderReport: '', commitMessage: '' });
   if (config.loop.commit && !/\{\{\s*milestone\s*\}\}/u.test(inputs.approve.source)) {
     throw new Error(inputs.approve.path + ':1: checkpoint approval requires {{milestone}}');
   }
@@ -167,12 +168,26 @@ async function snapshot(config: TicketDeliveryConfig, ctx: JobContext) {
 
 type Inputs = Awaited<ReturnType<typeof snapshot>>;
 interface VerifierHeld { contradictions?: string[]; note_for_later: string[]; refuted: string[] }
-type TicketHistory = RoundHistory & { verifierHeld?: VerifierHeld };
+type TicketHistory = RoundHistory & {
+  verifierHeld?: VerifierHeld;
+  builder?: {
+    sessionHandle?: string;
+    context?: { usedTokens: number; limitTokens: number };
+    continued: boolean;
+    freshNext?: boolean;
+    triedFreshForStall?: boolean;
+  };
+};
+
+function freshBeforeAsking(history: TicketHistory): TicketHistory | undefined {
+  if (!history.builder?.continued || history.builder.triedFreshForStall) return;
+  return { ...history, builder: { ...history.builder, freshNext: true, triedFreshForStall: true } };
+}
 interface BuildRecord { readonly builderReport?: string; readonly held: string[]; readonly history?: TicketHistory }
 interface Findings extends TicketReview, BuildRecord { readonly tree: string }
 const inputsOf = (ctx: JobContext) => ctx.needs!.inputs!.data as Inputs;
 interface CheckedCandidate extends TicketCandidate {
-  readonly description?: { readonly builderReport: string; readonly commitMessage?: string };
+  readonly description?: { readonly builderReport: string; readonly commitMessage?: string; readonly checks?: ReviewedCommit['checks'] };
 }
 const checkedOf = (ctx: JobContext) => (ctx.needs!.checkpoint ?? ctx.needs!.checks)!.data as CheckedCandidate;
 function candidateOf(ctx: JobContext): TicketCandidate {
@@ -203,13 +218,31 @@ async function verifyCandidate(ctx: JobContext, candidate: TicketCandidate) {
   }
 }
 
-async function turn(seat: TeamSeat, mode: 'write' | 'read' | 'none', prompt: string, ctx: JobContext, label?: string): Promise<Outcome> {
+function builderUsage(receipts: readonly UsageReceipt[]): UsageReceipt {
+  if (receipts.length === 1) return receipts[0]!;
+  if (!receipts.length) return { kind: 'unknown' };
+  const total = { kind: 'reported' as const, inputTokens: 0, outputTokens: 0 } as Extract<UsageReceipt, { kind: 'reported' }>;
+  for (const receipt of receipts) {
+    if (receipt.kind === 'unknown') return receipt;
+    total.inputTokens += receipt.inputTokens;
+    total.outputTokens += receipt.outputTokens;
+    for (const key of ['cacheReadInputTokens', 'cacheCreationInputTokens'] as const) {
+      if (receipt[key] !== undefined) total[key] = (total[key] ?? 0) + receipt[key];
+    }
+  }
+  return total;
+}
+
+async function turn(seat: TeamSeat, mode: 'write' | 'read' | 'none', prompt: string, ctx: JobContext, label?: string,
+  session?: { handle: string | null | undefined; record: (result: AgentResult) => void }): Promise<Outcome> {
   const tools = [...seat.identity.tools].filter((tool) => mode === 'write' || (mode === 'read' && /^(read|read_file|list_dir|grep|glob)$/i.test(tool)));
   const result = await agentJob({
     label, engine: seat.engine, identity: seat.identity, model: seat.identity.model, prompt, workspaceMode: mode,
     tools, allowedTools: tools,
+    ...(session?.handle !== undefined && { sessionHandle: session.handle }),
     ...(mode === 'write' ? {} : { outcome: (text: string): Outcome => ({ status: 'pass', data: text }) }),
     onResult(result) {
+      session?.record(result);
       if (mode === 'none' && result.effective.model !== seat.identity.model) throw new Error('Comparison returned a different model');
       const effective = result.effective;
       const family = effective.modelFamily ?? (effective.model && (effective.model === seat.identity.model
@@ -343,8 +376,24 @@ function withHeldFindings(result: Outcome, held: readonly string[], history?: Ti
   ] } };
 }
 
-export function ticketDelivery(config: TicketDeliveryConfig): Job {
-  const { body, until, review: reviewer, max, commit } = config.loop;
+export function reviewedBuild(config: Omit<TicketDeliveryConfig, 'ticket' | 'brief'>, options: RunOptions): Block<TicketBrief, ReviewedCommit> {
+  return block('build', async input => {
+    const { outcome } = await run(ticketBuild({ ...config, ...input }), options);
+    if (outcome.status !== 'pass') throw new Error(outcome.summary ?? 'Build ended with ' + outcome.status);
+    return (outcome.data as { reviewed: { data: ReviewedCommit } }).reviewed.data;
+  });
+}
+
+export function ticketBuild(config: TicketDeliveryConfig): Job {
+  if (!config.loop.commit) throw new TypeError('A reviewed build requires a local checkpoint commit');
+  return deliveryJob(config, true);
+}
+
+export function ticketDelivery(config: TicketDeliveryConfig): Job { return deliveryJob(config, false); }
+
+function deliveryJob(config: TicketDeliveryConfig, buildOnly: boolean): Job {
+  const { body, session = 'continue', until, review: reviewer, max, commit } = config.loop;
+  if (session !== 'continue' && session !== 'fresh') throw new TypeError('loop.session must be continue or fresh');
   const { route, progress } = config.decisions ?? {};
   if (commit !== undefined && typeof commit !== 'boolean') throw new TypeError('loop.commit must be a boolean');
   if (commit && typeof config.checkpoint !== 'function') throw new TypeError('loop.commit needs a local checkpoint binding');
@@ -376,6 +425,7 @@ export function ticketDelivery(config: TicketDeliveryConfig): Job {
     until: until.map(check => 'kind' in check ? { kind: check.kind, reason: check.reason, test: check.test.toString() } : check), max,
     reviewKind: config.reviewKind ?? 'delivery', projectRules: config.projectRules ?? '', openItems: config.openItems ?? '',
     seats: [body, ...seats].map(seat => seat.identity),
+    ...(session === 'fresh' && { session }),
     files,
     ...(config.decisions && { decisions: [route, progress].flatMap(stage => {
       if (!stage) return [];
@@ -398,11 +448,46 @@ export function ticketDelivery(config: TicketDeliveryConfig): Job {
     const revision = ctx.lastReview?.revision as SavedRevision | undefined;
     const findings = revision?.findings ?? [];
     const feedback = [revision?.reason ?? ctx.lastReview?.summary, ...findings.filter((entry) => entry.decision !== 'deferred').map((entry) => entry.evidence)];
+    const history: TicketHistory = revision?.ticketHistory ?? emptyHistory();
+    const previous = history.builder;
+    const nearContext = previous?.sessionHandle && previous.context && previous.context.usedTokens >= previous.context.limitTokens * 0.9;
+    const freshReason = session === 'fresh' ? 'configured' : previous?.freshNext ? 'stall'
+      : nearContext ? 'near-context' : previous?.sessionHandle ? undefined : revision ? 'unavailable' : 'initial';
+    const handle = session === 'fresh' ? undefined : freshReason ? null : previous?.sessionHandle;
+    let receipt: AgentResult | undefined;
+    const usageEvents: { usage: UsageReceipt; failed?: boolean }[] = [];
+    const buildContext: JobContext = { ...ctx, emit(event) {
+      if (event.kind === 'engine:usage') usageEvents.push(event);
+      ctx.emit(event);
+    } };
+    const start = performance.now();
     const result = await turn(body, 'write', renderPrompt(inputs.build, {
       ...promptData(inputs), feedback: [...new Set(feedback.filter(Boolean))].join('\n'),
-    }), ctx, config.names?.writer);
-    if (result.status !== 'pass') return result;
-    return { ...result, data: { builderReport: typeof result.data === 'string' ? result.data : result.summary, history: revision?.ticketHistory ?? emptyHistory(), held: findings.filter((entry) => entry.decision === 'deferred').map((entry) => entry.evidence) } };
+    }), buildContext, config.names?.writer, { handle, record: value => { receipt = value; } });
+    const substitute = receipt && (receipt.sessionFallback === 'substitute' ||
+      receipt.requested.model !== body.identity.model || [receipt.requested, receipt.effective].some(selection =>
+        selection.adapter !== body.identity.adapter || selection.provider !== body.identity.provider));
+    const fallback = substitute ? 'substitute' : receipt?.sessionFallback;
+    const usage = builderUsage(receipt ? [...usageEvents.filter(event => event.failed).map(event => event.usage), receipt.usage]
+      : usageEvents.map(event => event.usage));
+    const continued = typeof handle === 'string' && !!receipt && !fallback;
+    const effective = receipt?.effective;
+    const builderAttempt = {
+      mode: !receipt && typeof handle === 'string' ? 'unknown' : continued ? 'continued' : 'fresh',
+      reason: fallback ?? freshReason ?? (receipt ? 'repair' : 'unconfirmed'),
+      ...(effective && { engine: { adapter: effective.adapter, provider: effective.provider, modelFamily: effective.modelFamily, model: effective.model } }),
+      elapsedMs: Math.round(performance.now() - start), usage,
+    };
+    if (result.status !== 'pass') return { ...result, data: { builderAttempt, ...(result.data !== undefined && { result: result.data }) } };
+    const nextHandle = session === 'continue' && receipt && !substitute
+      ? receipt?.sessionHandle ?? (continued ? handle : undefined) : undefined;
+    const context = receipt?.sessionContext;
+    return { ...result, data: { builderAttempt, builderReport: typeof result.data === 'string' ? result.data : result.summary,
+      history: { ...history, builder: { continued, ...(nextHandle && { sessionHandle: nextHandle }),
+        ...(context && Number.isFinite(context.usedTokens) && context.usedTokens >= 0 && Number.isFinite(context.limitTokens) &&
+          context.limitTokens > 0 && { context }),
+        ...(previous?.triedFreshForStall && { triedFreshForStall: true }) } },
+      held: findings.filter(entry => entry.decision === 'deferred').map(entry => entry.evidence) } };
   });
 
   const continueRepairs = (ctx: JobContext, tree: string, reason: string, open: string[]) => {
@@ -417,27 +502,37 @@ export function ticketDelivery(config: TicketDeliveryConfig): Job {
     const { ticket, base, destination } = inputsOf(ctx);
     const candidate = { ticket, base, destination, tree: await tree(ctx) };
     if (candidate.tree === (await git(ctx, 'rev-parse', base + '^{tree}')).trim()) throw new Error('The builder produced no change');
+    const receipts: ReviewedCommit['checks'][number][] = [];
     for (const check of until) {
       const job = 'kind' in check
         ? gateJob(check.reason, predicate(check.test, check.reason), { target: 'build' })
         : commandJob(check.script ?? 'check', [check.command, ...check.args, ...(check.script ? [inputsOf(ctx).scripts[check.script]!] : [])], { target: 'build', timeoutMs: check.timeoutMs });
       const result = await job({ ...ctx, lastOutcome: ctx.needs?.build });
       if (result.status !== 'pass') {
-        const { held, history } = ctx.needs!.build!.data as { held: string[]; history?: RoundHistory };
+        const { held, history } = ctx.needs!.build!.data as { held: string[]; history?: TicketHistory };
         const name = 'kind' in check ? check.reason : JSON.stringify(check);
         let count = history?.failedCheck?.name === name ? history.failedCheck.count + 1 : 1;
         if (max === undefined && count >= 3) {
+          const fresh = history && freshBeforeAsking(history);
+          if (fresh) return withHeldFindings(result, held, { ...fresh, failedCheck: { name, count } });
           const answer = await continueRepairs(ctx, candidate.tree, 'The same check failed after two repairs.', [result.revision?.reason ?? result.summary ?? name]);
           if (answer.status !== 'pass') return answer;
+          const note = (answer.data as { note?: string }).note;
+          if (note && result.revision) {
+            return withHeldFindings(kickback('build', note + '\n' + result.revision.reason), held,
+              { ...(history ?? emptyHistory()), failedCheck: { name, count: 0 } });
+          }
           count = 0;
         }
         return withHeldFindings(result, held, { ...(history ?? emptyHistory()), failedCheck: { name, count } });
       }
+      receipts.push({ command: 'kind' in check ? check.reason : [check.command, ...check.args, ...(check.script ? [check.script] : [])].join(' '),
+        status: 'pass', output: typeof result.data === 'string' ? result.data : result.summary ?? '' });
     }
     await verifyCandidate(ctx, candidate);
     const builderReport = (ctx.needs!.build!.data as BuildRecord).builderReport ?? '';
     const commitMessage = await matchingCommitMessage(ctx, candidate, builderReport);
-    return { status: 'pass', data: { ...candidate, description: { builderReport, commitMessage } } };
+    return { status: 'pass', data: { ...candidate, description: { builderReport, commitMessage, checks: receipts } } };
   });
 
   async function checkedDiff(ctx: JobContext) {
@@ -635,6 +730,8 @@ export function ticketDelivery(config: TicketDeliveryConfig): Job {
       return { status: 'pass', summary: 'No repair round to assess.' };
     }
 
+    const { builder: _builder, ...previousRound } = history as TicketHistory;
+    const { builder: _currentBuilder, ...currentRound } = round.history as TicketHistory;
     const facts = {
       checks: { status: 'pass', tree: report.tree, names: [...checkNames] },
       review: {
@@ -642,7 +739,7 @@ export function ticketDelivery(config: TicketDeliveryConfig): Job {
         verifications: result.verifications, contradictions: result.verifierHeld?.contradictions ?? [],
         repairs: round.revise, held: [...result.held, ...round.held],
       },
-      'loop.history': { previous: history, current: round.history, stopped: round.pause ?? null },
+      'loop.history': { previous: previousRound, current: currentRound, stopped: round.pause ?? null },
       budget: ctx.needs!['progress-budget']?.data ?? null,
     };
     const previous: Readonly<Record<string, DecisionOutput>> = { ...config.decisionOutputs, ...(route && prior && { [route.name]: prior.properties }) };
@@ -680,18 +777,27 @@ export function ticketDelivery(config: TicketDeliveryConfig): Job {
     if (seekApproval) for (const note of round.revise) held.add(note);
     if (!seekApproval && round.revise.length) {
       const pause = round.pause ?? (outcomeOf(ctx, progress)?.route === 'pause' ? 'The repair progress decision paused this round.' : undefined);
+      const history: TicketHistory = { ...round.history, verifierHeld: result.verifierHeld, failedCheck: undefined };
+      if (history.builder && history.lowest !== report.history?.lowest) {
+        const { triedFreshForStall: _tried, ...builder } = history.builder;
+        history.builder = builder;
+      }
       if (pause) {
+        const fresh = freshBeforeAsking(history);
+        if (fresh) return withHeldFindings(kickback('build', round.revise.join('\n')), [...held], fresh);
         const answer = await continueRepairs(ctx, report.tree, pause, round.revise);
         if (answer.status !== 'pass') return answer;
-        round.history.stalled = 0;
+        const note = (answer.data as { note?: string }).note;
+        if (note) round.revise.unshift(note);
+        history.stalled = 0;
       }
-      return withHeldFindings(kickback('build', round.revise.join('\n')), [...held], { ...round.history, verifierHeld: result.verifierHeld, failedCheck: undefined });
+      return withHeldFindings(kickback('build', round.revise.join('\n')), [...held], history);
     }
     const summary = authoredRoute === 'progress' ? 'No eligible repairs remain. Proceeding to human approval.' : 'Review complete';
-    return { status: 'pass', summary, data: { held: [...held], verifierHeld: result.verifierHeld, summary: report.summary } };
+    return { status: 'pass', summary, data: { held: [...held], verifierHeld: result.verifierHeld, summary: report.summary, history: { ...round.history, verifierHeld: result.verifierHeld, failedCheck: undefined } } };
   });
 
-  const approve = fnJob(config.names?.gate ?? 'signoff', async (ctx) => {
+  const reviewedOutcome = fnJob('reviewed result', async (ctx) => {
     const candidate = candidateOf(ctx);
     await verifyCandidate(ctx, candidate);
     const { held, summary, verifierHeld } = ctx.needs!['apply-review']!.data as { held: string[]; summary?: ReviewSummary; verifierHeld?: VerifierHeld };
@@ -711,8 +817,18 @@ export function ticketDelivery(config: TicketDeliveryConfig): Job {
     const description = checkedOf(ctx).description;
     const builderReport = description?.builderReport ?? '';
     const commitMessage = description?.commitMessage ?? (candidate.commit && await matchingCommitMessage(ctx, candidate, builderReport)) ?? noCommitMessage;
-    const question = renderPrompt(approvalPrompt, { ...candidate, builderReport, commitMessage, milestone, reviewedDiff, report: describeReport(summary), held: groups.filter(Boolean).join('\n\n') || 'None' });
-    return config.signoff(candidate, question, ctx, config.names?.gate);
+    const question = renderPrompt(approvalPrompt, { ...candidate, brief: inputsOf(ctx).brief,
+      checks: description?.checks?.map(check => [check.command + ' passed', check.output].join('\n')).join('\n\n') || 'No check output recorded.',
+      builderReport, commitMessage, milestone, reviewedDiff, report: describeReport(summary), held: groups.filter(Boolean).join('\n\n') || 'None' });
+    return { status: 'pass', data: { candidate, brief: inputsOf(ctx).brief, briefVersion: createHash('sha256').update(inputsOf(ctx).brief).digest('hex'),
+      evidence: question, builderReport, checks: description?.checks ?? [] } };
+  });
+  const approve = fnJob(config.names?.gate ?? 'signoff', async ctx => {
+    const result = ctx.needs!.reviewed!.data as ReviewedCommit;
+    await verifyCandidate(ctx, result.candidate);
+    const answer = await config.signoff(result.candidate, result.evidence, ctx, config.names?.gate);
+    const review = ctx.needs!['apply-review']!.data as { held: string[]; history?: TicketHistory };
+    return withHeldFindings(answer, review.held, review.history);
   });
 
   const checkpoint: PipelineStage[] = commit ? [{
@@ -727,7 +843,7 @@ export function ticketDelivery(config: TicketDeliveryConfig): Job {
     }),
   }] : [];
   const reviewed = commit ? 'checkpoint' : 'checks';
-  return pipeline(config.names?.ticket ?? 'ticket-delivery', [
+  const stages: PipelineStage[] = [
     { name: 'inputs', job: fnJob('inputs', async (ctx) => ({ status: 'pass', data: await snapshot(config, ctx) })) },
     { name: 'build', desc: config.names?.buildNode, job: build, refine: review({ rounds: max === undefined ? 'unbounded' : max - 1 }) },
     { name: 'checks', job: checks, needs: ['inputs', 'build'], sendsBackTo: 'build' },
@@ -737,13 +853,22 @@ export function ticketDelivery(config: TicketDeliveryConfig): Job {
     ...decisionStages,
     { name: 'apply-review', job: applyReview, needs: [...reviewDependencies, ...decisionStages.map(stage => stage.name)], sendsBackTo: 'build' },
     ...checkpoint,
-    { name: 'signoff', desc: config.names?.approveNode, job: approve, needs: ['inputs', reviewed, 'apply-review'] },
+    { name: 'reviewed', job: reviewedOutcome, needs: ['inputs', reviewed, 'apply-review'] },
+    ...(buildOnly ? [] : [
+    { name: 'signoff', desc: config.names?.approveNode, job: approve, sendsBackTo: 'build', needs: ['reviewed', 'apply-review'] },
     { name: 'land', retrySafe: config.landingRetrySafe, needs: [reviewed, 'signoff'], job: fnJob(config.names?.shipNode ?? 'land', async (ctx) => {
       const candidate = candidateOf(ctx);
       await verifyCandidate(ctx, candidate);
       return config.land(candidate, ctx);
     }) },
-  ], { brief: identity });
+    ]),
+  ];
+  const name = config.names?.ticket ?? 'ticket-delivery';
+  if (config.issue && !buildOnly) {
+    if (!commit) throw new TypeError('A composed ticket issue requires a reviewed checkpoint commit');
+    return composeTicket(name, stages, identity, config.issue, { ticket: config.ticket, brief: config.brief });
+  }
+  return pipeline(name, stages, { brief: identity });
 }
 
 function promptData(inputs: Inputs) {

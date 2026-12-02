@@ -1,11 +1,12 @@
 import { createCallbackClient, createCallbackGate } from '@obversa/runtime';
 import { expect, it, vi } from 'vitest';
-import { answerTicketApproval, projectMain, type ProjectBindings, type ProjectSettings } from '../src/ticket-project-start.js';
+import * as sessions from '../src/ticket-session.js';
+import { projectMain, type ProjectBindings, type ProjectSettings } from '../src/ticket-project-start.js';
 
 const workflow = new URL('file:///tmp/an%20operator%20folder/workflow.ts');
 const request = (commit: string) => createCallbackGate({
   gateId: 'ship', gateVersion: 1, decisionText: 'Approve commit ' + commit + '?',
-  responseSchema: { type: 'object', properties: { approved: { type: 'boolean' } }, required: ['approved'], additionalProperties: false },
+  responseSchema: { type: 'object', properties: { decision: { type: 'string', enum: ['approve', 'stop'] } }, required: ['decision'], additionalProperties: false },
   input: { ticket: 'A & B', commit },
 });
 const settingsFor = (host: Partial<ProjectBindings['host']>): ProjectSettings => ({
@@ -13,7 +14,7 @@ const settingsFor = (host: Partial<ProjectBindings['host']>): ProjectSettings =>
   bindings: async () => ({ host } as ProjectBindings),
 });
 
-it.each([true, false])('records %s against the requested approval without opening a worktree', async approved => {
+it.each(['approve', 'stop'] as const)('records %s against the requested approval without opening a worktree', async decision => {
   const callbacks = createCallbackClient();
   const ask = request('approved commit');
   await callbacks.post(ask);
@@ -23,17 +24,18 @@ it.each([true, false])('records %s against the requested approval without openin
   const bindings = vi.spyOn(settings, 'bindings');
   const declaration = {} as Parameters<typeof projectMain>[1];
   const messages = vi.spyOn(console, 'log').mockImplementation(() => {});
+  const session = vi.spyOn(sessions, 'joinTicketSession').mockImplementation(async (_dir, _question, finish) => finish({ decision }));
   try {
-    expect(await projectMain(workflow, declaration, settings, [approved ? 'approve' : 'reject', 'A & B', ask.requestId])).toBe(0);
-    expect(messages).toHaveBeenCalledWith('Recorded ' + (approved ? 'approval' : 'rejection') + ' for A & B');
+    expect(await projectMain(workflow, declaration, settings, ['session', 'join', 'A & B', ask.requestId])).toBe(0);
   } finally {
     messages.mockRestore();
+    session.mockRestore();
   }
   expect(bindings).toHaveBeenCalledWith(expect.objectContaining({ records: '/tmp/an operator folder/records' }));
   expect(approvals).toHaveBeenCalledWith('A & B');
   expect(open).not.toHaveBeenCalled();
   expect(await callbacks.listPending()).toEqual([]);
-  expect((await callbacks.history(ask.requestId)).at(-1)).toMatchObject({ kind: 'callback-submitted', response: { approved } });
+  expect((await callbacks.history(ask.requestId)).at(-1)).toMatchObject({ kind: 'callback-submitted', response: { decision } });
 });
 
 it('refuses to answer a request that was superseded by changed work', async () => {
@@ -43,7 +45,7 @@ it('refuses to answer a request that was superseded by changed work', async () =
   await callbacks.post(first);
   await callbacks.post(latest);
   const settings = settingsFor({ approvals: async () => callbacks });
-  await expect(answerTicketApproval(workflow, settings, 'A & B', first.requestId, true)).rejects.toThrow(/No pending approval/);
+  expect(await projectMain(workflow, {} as Parameters<typeof projectMain>[1], settings, ['session', 'join', 'A & B', first.requestId])).toBe(1);
   expect((await callbacks.listPending()).map(item => item.requestId)).toEqual([latest.requestId]);
 });
 
@@ -54,7 +56,10 @@ it('answers a stored request while the worker integrations are unavailable', asy
   const worker = vi.fn(() => { throw new Error('Worker engines are unavailable'); });
   const approvals = vi.fn(async () => callbacks);
   const bindings = Object.assign(worker, { approvals });
-  await answerTicketApproval(workflow, { ...settingsFor({}), bindings }, 'A & B', ask.requestId, true);
+  const session = vi.spyOn(sessions, 'joinTicketSession').mockImplementation(async (_dir, _question, finish) => finish({ decision: 'approve' }));
+  try {
+    expect(await projectMain(workflow, {} as Parameters<typeof projectMain>[1], { ...settingsFor({}), bindings }, ['session', 'join', 'A & B', ask.requestId])).toBe(0);
+  } finally { session.mockRestore(); }
   expect(worker).not.toHaveBeenCalled();
   expect(approvals).toHaveBeenCalledWith(expect.objectContaining({ records: '/tmp/an operator folder/records' }), 'A & B');
   expect(await callbacks.listPending()).toEqual([]);
@@ -80,4 +85,76 @@ it('requires the exact typed property in a decision answer and leaves approval s
     expect(await projectMain(workflow, declaration, settings, ['answer', 'A & B', ask.requestId, '{"nextStep":"send_back"}'])).toBe(0);
     expect((await callbacks.history(ask.requestId)).at(-1)).toMatchObject({ kind: 'callback-submitted', response: { nextStep: 'send_back' } });
   } finally { log.mockRestore(); error.mockRestore(); }
+});
+
+it('lists saved outcomes across issues without starting workers, claiming requests or answering skipped issues', async () => {
+  const { mkdtemp, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { ticketInbox } = await import('../src/ticket-inbox.js');
+  const { withTicketProjectRecord } = await import('../src/ticket-project-record.js');
+  const root = await mkdtemp(join(tmpdir(), 'project-overview-'));
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  try {
+    const inbox = ticketInbox(root, 'target');
+    for (const [id, delivered] of [
+      ['A', 'Exports include tax.'],
+      ['B', 'Empty reports download correctly.'],
+    ] as const) {
+      await withTicketProjectRecord(root, id, async (record) =>
+        record.start({ id, brief: 'Original brief' })
+      );
+      const callbacks = (await inbox(id)).callbacks;
+      const { run } = await import('@obversa/runtime');
+      const outcome = await run(
+        (ctx) =>
+          sessions.reviewTicketOutcome(
+            { ticket: id, tree: 'tree', base: 'base', destination: 'target' },
+            'Custom approval evidence.',
+            'gate',
+            {
+              ...ctx,
+              needs: { reviewed: { status: 'pass', data: { builderReport: delivered } } },
+            }
+          ),
+        { callbacks }
+      );
+      expect(outcome.outcome.status).toBe('paused');
+    }
+    const worker = vi.fn(async () => {
+      throw new Error('No service access for overview');
+    });
+    const settings = {
+      ...settingsFor({}),
+      records: root,
+      bindings: Object.assign(worker, {
+        approvals: async (_settings: unknown, id: string) =>
+          (await ticketInbox(root, 'target')(id)).callbacks,
+      }),
+    };
+    const overview = () =>
+      projectMain(workflow, {} as Parameters<typeof projectMain>[1], settings, ['overview']);
+    expect(await overview()).toBe(0);
+    const printed = log.mock.calls.flat().join('\n');
+    expect(printed).toMatch(/Exports include tax\.[^\n]*A/);
+    expect(printed).toMatch(/Empty reports download correctly\.[^\n]*B/);
+    expect(printed).toContain("'session' 'join' 'A'");
+    expect(printed).toContain("'session' 'join' 'B'");
+    const a = (await inbox('A')).callbacks;
+    const [request] = await a.listPending();
+    const claim = await a.claim(request!.requestId, 'person');
+    if (!claim.ok) throw Error('Overview claimed A');
+    await a.submit(request!.requestId, claim.claimToken, 'person', request!.digest, { decision: 'approve' });
+    log.mockClear();
+    expect(await overview()).toBe(0);
+    expect(log.mock.calls.flat().join('\n')).not.toContain('Exports include tax.');
+    expect(log.mock.calls.flat().join('\n')).toContain('Empty reports download correctly.');
+    expect((await (await inbox('B')).callbacks.history()).map((event) => event.kind)).toEqual([
+      'callback-requested',
+    ]);
+    expect(worker).not.toHaveBeenCalled();
+  } finally {
+    log.mockRestore();
+    await rm(root, { recursive: true, force: true });
+  }
 });

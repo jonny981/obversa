@@ -34,6 +34,18 @@ if (version) {
 
 const outAt = args.indexOf('-o');
 if (outAt === -1) throw new Error('fixture requires normal output file');
+const sessionCase = process.env.OBVERSA_TEST_SESSION;
+if (sessionCase) {
+  const id = 'f9130555-6894-4e97-921b-eef2b6968f8a';
+  if (args.includes('resume') && sessionCase !== 'continue') {
+    if (sessionCase === 'partial') process.stdout.write(JSON.stringify({type:'turn.started'})+'\n');
+    process.stderr.write('Error: thread/resume: thread/resume failed: no rollout found for thread id '+id+' (code -32600)\n');
+    process.exit(1);
+  }
+  process.stdout.write(JSON.stringify({type:'thread.started',thread_id:id})+'\n');
+  writeFileSync(args[args.indexOf('-o')+1], 'done');
+  process.exit(0);
+}
 const scenario = process.env.OBVERSA_ENGINE_CONFORMANCE_SCENARIO;
 if (scenario) {
   const errors = {

@@ -48,7 +48,7 @@ it('connects the shipped adapters and asks Curate about the local project only',
 it('answers the real stored inbox with the repository name and no service credentials', async () => {
   const { storedApprovals } = await import('../assets/ticket/operator-bindings.js');
   const { githubLinearBindings } = await import('../assets/ticket/project-bindings.js');
-  const { answerTicketApproval } = await import('../src/ticket-project-start.js');
+  const { projectMain } = await import('../src/ticket-project-start.js');
   const { createCallbackGate } = await import('@obversa/runtime');
   const settings = {
     records: join(folder, 'records'), worktrees: join(folder, 'worktrees'), engines: {}, workerTimeoutMs: 5000, tokenBudget: 500,
@@ -61,7 +61,11 @@ it('answers the real stored inbox with the repository name and no service creden
   const request = createCallbackGate({ gateId: 'approve', gateVersion: 1, decisionText: 'Land this commit?',
     responseSchema: { type: 'object', properties: { approved: { type: 'boolean' } }, required: ['approved'] }, input: { ticket: 'A' } });
   await inbox.post(request);
-  await answerTicketApproval(join(folder, 'workflow.ts'), settings, 'A', request.requestId, true);
+  const sessions = await import('../src/ticket-session.js');
+  const session = vi.spyOn(sessions, 'joinTicketSession').mockImplementation(async (_dir, _question, finish) => finish({ decision: 'approve' }));
+  try {
+    expect(await projectMain(new URL('file://' + join(folder, 'workflow.ts')), {} as Parameters<typeof projectMain>[1], settings, ['session', 'join', 'A', request.requestId])).toBe(0);
+  } finally { session.mockRestore(); }
   expect(await inbox.listPending()).toEqual([]);
 });
 

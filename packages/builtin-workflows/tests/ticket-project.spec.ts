@@ -124,7 +124,8 @@ it('resumes the pending ticket and retains the project limit across runs', async
 
 it('keeps runtime and host plumbing out of the published declaration', async () => {
   const workflow = await readFile(new URL('../assets/ticket/workflow.ts', import.meta.url), 'utf8');
-  expect(workflow).not.toMatch(/@obversa\/runtime|\b(?:host|session|signal|RunOptions)\b|import\.meta/u);
+  const declaration = workflow.replace(/session: '(?:continue|fresh)'|stalled: 'session'/gu, '');
+  expect(declaration).not.toMatch(/@obversa\/runtime|\b(?:host|session|signal|RunOptions)\b|import\.meta/u);
 });
 
 function renamedTicket() {

@@ -8,6 +8,8 @@ fresh `codex` process. Use it to put an OpenAI model in a writing,
 verification or review seat, and in particular as the reviewer of a Claude
 seat, since a `workflow()` needs the two from different families.
 
+A ticket builder can request a saved conversation by passing `sessionHandle: null` on its first attempt. It can pass the returned handle on a repair. If Codex confirms at startup that the conversation is missing, the adapter retries with the same repair instructions in a fresh conversation. Independent reviews use ephemeral sessions.
+
 ## Install
 
 <CodeGroup>

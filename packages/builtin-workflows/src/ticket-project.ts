@@ -12,6 +12,8 @@ import { withTicketProjectRecord } from './ticket-project-record.js';
 import { defineQuestions, type TicketDecision } from './ticket-decision-definition.js';
 import { evaluateDecision, validateDecisionSeat } from './typed-decision.js';
 import { ticketInbox } from './ticket-inbox.js';
+import { chain, type Block, type Connected, type Input, type Output, type Last } from './factory-block.js';
+
 type File<Kind extends string> = { readonly kind: Kind; readonly path: string };
 export const prompt = (path: string): File<'prompt'> => ({ kind: 'prompt', path });
 export const curate = () => ({ kind: 'curate' } as const);
@@ -25,7 +27,7 @@ export interface ProjectTicket {
 
 export const tickets = { linear: (source: ProjectSource) => ({ ...source, kind: 'linear' } as const) };
 export const agentJob = (options: {
-  readonly label: string; readonly engine: string; readonly prompt: File<'prompt'>; readonly memory: ReturnType<typeof curate>;
+  readonly label: string; readonly session?: 'fresh' | 'continue'; readonly engine: string; readonly prompt: File<'prompt'>; readonly memory: ReturnType<typeof curate>;
 }) => ({ ...options, kind: 'agent-job' } as const);
 export const agentCheck = (options: { readonly engine: string; readonly prompt: File<'prompt'> }) =>
   ({ ...options, kind: 'agent-check' } as const);
@@ -44,6 +46,7 @@ export const reviewPanel = (options: {
 }) => ({ ...options, kind: 'review-panel' } as const);
 
 type Build = {
+  readonly stop?: { readonly done: 'checkpoint'; readonly repair: 'repeat'; readonly stalled: 'session' };
   readonly name: string; readonly max?: number; readonly commit?: boolean; readonly body: ReturnType<typeof agentJob>;
   readonly until: readonly (ReturnType<typeof commandSucceeds> | ReturnType<typeof predicate>)[];
   readonly review: ReturnType<typeof reviewPanel>;
@@ -55,16 +58,23 @@ type Ticket = {
     { readonly needs: readonly string[]; readonly job: ReturnType<typeof humanGate> | ReturnType<typeof pullRequestJob> }>>;
 };
 type Project = {
+  readonly issue?: import('./ticket-issue.js').IssueComposition;
   readonly name: string; readonly max: number; readonly body: Ticket & { readonly kind: 'dag' };
   readonly over: ReturnType<typeof tickets.linear>;
 };
 export function loop(options: Build): Build & { readonly kind: 'loop' };
 export function loop(options: Project): Project & { readonly kind: 'loop' };
 export function loop(options: Build | Project) { return { ...options, kind: 'loop' } as const; }
-export const dag = <const Definition extends Ticket>(options: Definition) => ({ ...options, kind: 'dag' } as const);
+export function dag<const D extends Ticket>(options: D): D & { readonly kind: 'dag' };
+export function dag<const B extends readonly [Block<never, unknown>, ...Block<never, unknown>[]]>(...jobs: B & Connected<B>): Block<Input<B[0]>, Output<Last<B>>>;
+export function dag(first: Ticket | Block<never, unknown>, ...rest: Block<never, unknown>[]) {
+  if ('nodes' in first) return { ...first, kind: 'dag' } as const;
+  return chain(first, ...rest);
+}
 export const defineJob = (job: Project & { readonly kind: 'loop' }) => job;
 
 export interface ProjectSettings {
+  readonly sessionOpener?: 'cmux' | 'terminal';
   readonly engines: Readonly<Record<string, { readonly adapter: string; readonly model: string }>>;
   readonly intake?: { readonly excludeBlocked: boolean };
   readonly workerTimeoutMs: number;
@@ -89,7 +99,7 @@ export type BindProject = {
   /** Setup instructions for a copied template that still contains examples. */
   readonly setupIssues?: readonly string[];
   /** Open a stored approval without loading the worker's engines or services. */
-  approvals?(settings: ProjectSettings, ticket: string): Promise<RunCallbacks>;
+  approvals?(settings: ProjectSettings, ticket: string, mode?: 'existing'): Promise<RunCallbacks>;
 };
 
 export interface ProjectConfig {
@@ -231,7 +241,8 @@ function compileProject<Seat>(value: unknown, config: {
   family: (seat: Seat) => string;
   host?: ProjectConfig['host'];
 }) {
-  const project = fields(value, 'project', ['name', 'max', 'body', 'over'], 'loop');
+  const project = fields(value, 'project', ['name', 'max', 'body', 'over', 'issue'], 'loop');
+  if (project.issue !== undefined && typeof project.issue !== 'function') throw new TypeError('project.issue must be a block composition');
   const name = word(project.name, 'project.name');
   const max = positive(project.max, 'project.max');
   const source = fields(project.over, 'project.over', ['project', 'state'], 'linear');
@@ -262,10 +273,21 @@ function compileProject<Seat>(value: unknown, config: {
   exact(ship.base, base, shipStep.id + '.job.base');
   if (config.host) exact(config.host.branch, base, 'host.branch');
   const gate = dependent(approvalStep, buildStep.id, ['name', 'prompt']);
-  const build = fields(buildStep.node, buildStep.id, ['name', 'max', 'body', 'until', 'review', 'commit'], 'loop');
+  const build = fields(buildStep.node, buildStep.id, ['name', 'max', 'body', 'until', 'review', 'commit', 'stop'], 'loop');
+  if (build.stop !== undefined) {
+    const stop = fields(build.stop, 'build.stop', ['done', 'repair', 'stalled']);
+    exact(stop.done, 'checkpoint', 'build.stop.done');
+    exact(stop.repair, 'repeat', 'build.stop.repair');
+    exact(stop.stalled, 'session', 'build.stop.stalled');
+    if (!build.commit) throw new TypeError('build.stop.done checkpoint requires build.commit');
+    if (nodes.some(node => node.kind === 'decision' && ['route', 'progress'].includes(node.id))) {
+      throw new TypeError('Use either the verified build stop rule or custom route and progress decisions');
+    }
+  }
   if (build.commit !== undefined && typeof build.commit !== 'boolean') throw new TypeError('build.commit must be a boolean');
   if (build.commit && config.host && typeof config.host.target.checkpoint !== 'function') throw new TypeError('build.commit needs a local checkpoint binding');
-  const writer = fields(build.body, buildStep.id + '.body', ['label', 'engine', 'prompt', 'memory'], 'agent-job');
+  const writer = fields(build.body, buildStep.id + '.body', ['label', 'engine', 'prompt', 'memory', 'session'], 'agent-job');
+  if (writer.session !== undefined && writer.session !== 'fresh' && writer.session !== 'continue') throw new TypeError('build.body.session must be continue or fresh');
   const names = {
     ticket: ticketName, buildNode: buildStep.id, buildLoop: word(build.name, 'build loop name'), writer: word(writer.label, 'agent label'),
     approveNode: approvalStep.id, gate: word(gate.name, 'human gate name'), shipNode: shipStep.id,
@@ -298,7 +320,7 @@ function compileProject<Seat>(value: unknown, config: {
   }
 
   const loop = {
-    body: writerSeat, review, ...(synthesise && { synthesise }), ...(verify && { verify }), ...(build.max !== undefined && { max: positive(build.max, 'build.max') }), ...(build.commit === true && { commit: true }),
+    body: writerSeat, ...(writer.session && { session: writer.session as 'continue' | 'fresh' }), review, ...(synthesise && { synthesise }), ...(verify && { verify }), ...(build.max !== undefined && { max: positive(build.max, 'build.max') }), ...(build.commit === true && { commit: true }),
     until: checks(build.until),
   };
   const files = {
@@ -306,7 +328,7 @@ function compileProject<Seat>(value: unknown, config: {
     approve: file(gate.prompt, 'prompt', 'approve.job.prompt'),
   };
   const decisions = compileTicketDecisions(nodes.filter(entry => entry.kind === 'decision'), config.engine, buildStep.id);
-  return { name, query, max, loop, files, base, names, decisions };
+  return { name, query, max, loop, files, base, names, decisions, issue: project.issue as Project['issue'] };
 }
 
 function workflowFile(value: string | URL): URL {
@@ -369,7 +391,7 @@ function validateProjectFiles(url: URL, config: Pick<ProjectConfig, 'projectRule
   if (project.loop.synthesise) renderPrompt(readPrompt(url, project.loop.synthesise.prompt), { brief: '', findings: '' });
   if (project.loop.verify) renderPrompt(readPrompt(url, project.loop.verify.prompt), { brief: '', others: '', finding: '', diff: '', builderReport: '', commitMessage: '' });
   const approve = readPrompt(url, project.files.approve);
-  renderPrompt(approve, { ticket: '', destination: '', base: '', tree: '', held: '', report: '', milestone: '', reviewedDiff: '', builderReport: '', commitMessage: '' });
+  renderPrompt(approve, { ticket: '', destination: '', brief: '', checks: '', base: '', tree: '', held: '', report: '', milestone: '', reviewedDiff: '', builderReport: '', commitMessage: '' });
   if (project.loop.commit && !/\{\{\s*milestone\s*\}\}/u.test(approve.source)) {
     throw new Error(approve.path + ':1: checkpoint approval requires {{milestone}}');
   }
@@ -568,7 +590,7 @@ export async function runProject(workflowUrl: string | URL, config: ProjectConfi
       attempted.add(value.id);
       const ticket = { id: word(value.id, 'ticket.id'), brief: word(value.brief, 'ticket.brief') };
       const job = ticketDelivery({
-        ticket: ticket.id, brief: ticket.brief, destination, loop: project.loop, decisions: project.decisions, decisionOutputs, names: project.names,
+        ...(project.issue && { issue: project.issue }), ticket: ticket.id, brief: ticket.brief, destination, loop: project.loop, decisions: project.decisions, decisionOutputs, names: project.names,
         projectRules: config.projectRules, openItems: config.openItems,
         files: { ...project.files, workflowUrl: url },
         memory: (_, signal) => config.curate.recall(ticket.brief, { signal }),

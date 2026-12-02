@@ -59,17 +59,20 @@ pnpm exec tsx ticket-workflow/run.ts
 
 Spec, Standards and Simplify review the checked build. The starter combines findings that ask for the same change. Each combined item keeps the IDs of its source findings in the run record. The verifier checks each item against the code. The reviewers and the person approving the landing see the builder’s report and the matching commit message when available. The approval shows reviewer contradictions and lists notes and rejected findings with reasons and cited lines.
 
-Run `pnpm exec tsx ticket-workflow/run.ts diagram` to see the decisions and their branches. The starter records Jev's proposals for eligibility, review routing and repair progress in observe mode. The rules shown on the chart still run the ticket. In `enforce` mode, a result below its bar waits for a typed answer.
+Run `pnpm exec tsx ticket-workflow/run.ts diagram` to see the build and its stop rule. After verification, a clean change goes to the outcome queue, a repair returns to the builder, and a stall opens a discussion. The optional decision examples in `optional-decisions.ts` show how to add model observations.
 
 The optional build `max` caps attempts. Without it, the hard token guard plus the workflow's progress rules can pause a ticket. A provider call already under way can cross the token limit.
 
-A pause exits with code 75. Open the saved diff and copy the approval command shown for it.
+Open the discussion for the ticket using the command printed when the run pauses (exit code 75).
 
 ```bash
-pnpm exec tsx ticket-workflow/run.ts approve TICKET REQUEST_ID
+pnpm exec tsx ticket-workflow/run.ts overview
+pnpm exec tsx ticket-workflow/run.ts session open TICKET REQUEST_ID
 ```
 
-Use `reject` if you want the author to address a finding before landing, then tell them what to change. Either command records a decision for the whole landing. Run the project again to continue. Other eligible tickets can proceed while one waits. GitHub confirms the approved commit landed before the tracker marks the ticket delivered. [Ticket delivery setup and recovery](https://obversa.ai/docs/packages/builtin-workflows#ticket-delivery)
+The overview lists the delivered change and a join command for each issue waiting for your review. Open any issue in the list. Skipped issues stay pending.
+
+Inside cmux, the discussion opens in its own pane. In another terminal, run the printed join command. Read the builder’s report and check results, then discuss them with Claude. Use `/exit` to return to the session prompt. Type `/finish approve` to accept this change, `/finish send-back` followed by your instructions to ask for a revision, or `/finish stop` to stop the ticket. Run the project again to act on your answer. Other eligible tickets can proceed while one waits. GitHub confirms the approved commit landed before the tracker marks the ticket delivered. [Ticket delivery setup and recovery](https://obversa.ai/docs/packages/builtin-workflows#ticket-delivery)
 
 ## What it does not do
 

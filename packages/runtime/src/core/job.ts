@@ -90,6 +90,8 @@ import { changeIn, changeTooLarge } from './review-input.js';
 import type { FeedbackFinding, ReviewInput } from './types.js';
 
 export interface AgentJobConfig {
+  /** Resume the primary engine's session, or retain a fresh one with null. */
+  readonly sessionHandle?: string | null;
   /** Opt in to requesting a rich interaction and continuing this same model. */
   readonly interaction?: InteractionBinding;
   /** Tag this job's engine answers with the review side and stage they
@@ -765,6 +767,7 @@ export function agentJob(config: AgentJobConfig): Job {
           result = await engine.run(
             {
               prompt,
+              ...(config.sessionHandle === undefined ? {} : { sessionHandle: i === 0 ? config.sessionHandle : null }),
               system,
               model: originalSelection?.model ?? routeModel,
               ...(route.effort === undefined ? {} : { effort: route.effort }),
@@ -831,6 +834,7 @@ export function agentJob(config: AgentJobConfig): Job {
             if (stallTimer !== undefined) clearTimeout(stallTimer);
           }
           logEngineTransportFailure(ctx, result, env);
+          if (i > 0 && config.sessionHandle !== undefined) result = { ...result, sessionFallback: 'substitute' };
           config.onResult?.(result);
           if (originalSelection && ['adapter', 'provider', 'modelFamily', 'model'].some((key) => originalSelection![key as keyof typeof originalSelection] !== result!.effective[key as keyof AgentResult['effective']])) {
             throw new LoopError({ code: 'CONFIG', message: 'the interaction requester engine or model changed while continuing its task' });

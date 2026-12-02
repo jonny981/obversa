@@ -33,6 +33,7 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./ticket/workflow": "./assets/ticket/workflow.ts",
     "./package.json": "./package.json"
   },
   "files": [

@@ -8,7 +8,7 @@ type Target = Host['target'];
 export interface ProductionProject {
   readonly linear: LinearSettings;
   readonly github: GitHubSettings;
-  approvals?(settings: ProjectSettings, destination: string, ticket: string): ReturnType<NonNullable<Host['approvals']>>;
+  approvals?(settings: ProjectSettings, destination: string, ticket: string, mode?: 'existing'): ReturnType<NonNullable<Host['approvals']>>;
   /** Connect the installed engine adapters, Curate, and a dedicated worktree host with stored approvals. */
   connect: ((settings: ProjectSettings, destination: string) => Promise<{
     readonly engines: ProjectBindings['engines'];
@@ -56,9 +56,9 @@ export function githubLinearBindings(project: ProductionProject): BindProject {
   };
   const openApprovals = project.approvals;
   return Object.assign(bind, { setupIssues, ...(openApprovals && {
-    approvals(settings: ProjectSettings, ticket: string) {
+    approvals(settings: ProjectSettings, ticket: string, mode?: 'existing') {
       if (!project.github.repository.trim()) throw new Error('Set OBVERSA_GITHUB_REPO to locate the stored ticket approval.');
-      return openApprovals(settings, githubDestination(project.github), ticket);
+      return openApprovals(settings, githubDestination(project.github), ticket, mode);
     },
   }) });
 }

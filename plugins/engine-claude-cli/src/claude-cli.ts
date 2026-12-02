@@ -35,6 +35,8 @@ import {
 /** Whether a run leaves out the person's own setup when `clean` is not set. */
 const CLEAN_BY_DEFAULT = true;
 
+const sessionId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export interface ClaudeCliEngineOptions {
   readonly defaultModel?: string;
   readonly cliBinary?: string;
@@ -278,7 +280,11 @@ export function buildClaudeArgs(
     throw new EngineError({ kind: 'invalid-config', message: 'Claude restricted workspace cannot use extra CLI arguments' });
   }
   const model = modelFor(req, opts);
+  if (req.sessionHandle != null && !sessionId.test(req.sessionHandle)) {
+    throw new EngineError({ kind: 'invalid-config', message: 'sessionHandle must be a CLI session UUID' });
+  }
   const args = ['-p', '--output-format', 'stream-json', '--verbose'];
+  if (req.sessionHandle) args.push('--resume', req.sessionHandle);
   if (model) args.push('--model', model);
   const effort = req.effort ?? opts.effort;
   if (effort !== undefined) args.push('--effort', effort);
@@ -488,11 +494,33 @@ export class ClaudeCliEngine implements Engine {
     const acc = newAccumulator(model);
     const decoder = new TextDecoder();
     let buffer = '';
+    let handle: string | undefined;
+    let usedTokens: number | undefined;
+    let limitTokens: number | undefined;
+    let lines = 0;
+    let missing = false;
     const flush = (line: string) => {
       const trimmed = line.trim();
       if (!trimmed) return;
+      lines++;
       try {
-        mapMessage(JSON.parse(trimmed), acc, onEvent);
+        const event = JSON.parse(trimmed);
+        mapMessage(event, acc, onEvent);
+        if (req.sessionHandle === undefined) return;
+        if (event.type === 'assistant') {
+          const usage = event.message?.usage;
+          const counts = [usage?.input_tokens, usage?.output_tokens, usage?.cache_read_input_tokens ?? 0, usage?.cache_creation_input_tokens ?? 0];
+          usedTokens = counts.every(count => Number.isSafeInteger(count) && count >= 0)
+            ? counts.reduce((total, count) => total + count, 0) : undefined;
+        }
+        if (event.type === 'result') {
+          if (typeof event.session_id === 'string' && sessionId.test(event.session_id)) handle = event.session_id;
+          const window = acc.model && event.modelUsage?.[acc.model]?.contextWindow;
+          limitTokens = Number.isSafeInteger(window) && window > 0 ? window : undefined;
+          missing = event.subtype === 'error_during_execution' && event.is_error === true &&
+            event.num_turns === 0 && event.session_id === req.sessionHandle &&
+            event.errors?.length === 1 && event.errors[0] === 'No conversation found with session ID: ' + req.sessionHandle;
+        }
       } catch {
         /* ignore non-JSON banner lines */
       }
@@ -530,6 +558,17 @@ export class ClaudeCliEngine implements Engine {
     if (buffer) flush(buffer);
 
     const aborted = result.aborted || signal.aborted;
+    if (req.sessionHandle && result.exitCode !== 0 && !aborted && !result.timedOut && lines === 1 && missing) {
+      const fresh = await this.run({ ...req, sessionHandle: null }, onEvent, signal);
+      return { ...fresh, sessionFallback: 'missing' };
+    }
+    if (req.sessionHandle && missing) {
+      throw new EngineError({ kind: 'unknown', message: 'Claude reported a missing session after other output; the turn was not repeated' });
+    }
+    const session = {
+      ...(handle ? { sessionHandle: handle } : {}),
+      ...(usedTokens !== undefined && limitTokens !== undefined ? { sessionContext: { usedTokens, limitTokens } } : {}),
+    };
     const completed = acc.terminal && acc.parts.some((part) => part.final);
     if (aborted && !completed) {
       // A cancelled call still spent the tokens it reported.
@@ -570,6 +609,7 @@ export class ClaudeCliEngine implements Engine {
           billing,
         });
         return validateAgentResult({
+          ...session,
           parts: acc.parts,
           usage: acc.usage,
           ...reportedCost(acc),
@@ -635,6 +675,7 @@ export class ClaudeCliEngine implements Engine {
       ...requested, model: acc.model, capabilities: claudeToolOptions(req).tools ?? [],
     });
     return validateAgentResult({
+      ...session,
       parts: acc.parts,
       usage: acc.usage,
       ...reportedCost(acc),

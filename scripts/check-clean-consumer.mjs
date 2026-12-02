@@ -1005,7 +1005,7 @@ async function main() {
     await cp(join(consumerDirectory, 'node_modules/@obversa/builtin-workflows/assets/ticket'), starter, { recursive: true });
     const chart = run(process.execPath, ['--import', 'tsx', join(starter, 'run.ts'), 'diagram'], { cwd: starterRepo });
     assert.match(chart, /flowchart TD/);
-    for (const name of ['ready', 'route', 'progress']) assert.match(chart, new RegExp(name + '.*observe'));
+    for (const [choice, target] of [['done', 'checkpoint'], ['repair', 'build'], ['stalled', 'repair_pause']]) assert.ok(chart.includes('stop_rule -->|' + choice + '| ' + target));
     await writeFile(join(starter, 'validate.ts'), [
       "import { validateProject } from '@obversa/builtin-workflows';",
       "import { settings } from './obversa.config.js';",

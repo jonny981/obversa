@@ -192,6 +192,8 @@ export const SUBAGENT_TOOLS = ['Task', 'Agent', 'task'];
 export const CLAUDE_SUBAGENT_TOOLS = ['Task', 'Agent'];
 
 export interface AgentRequest {
+  /** Resume this opaque handle, or pass null to open a fresh session for a later turn. */
+  sessionHandle?: string | null;
   prompt: string;
   purpose?: 'preflight';
   system?: string;
@@ -228,6 +230,10 @@ export function assertReadAccess(
 }
 
 export interface AgentResult {
+  readonly sessionHandle?: string;
+  readonly sessionFallback?: 'missing' | 'substitute';
+  /** Context used by the most recent exchange, when the provider reports the window size. */
+  readonly sessionContext?: { readonly usedTokens: number; readonly limitTokens: number };
   /** Ordered assistant continuations with exactly one marked final part. */
   readonly parts: readonly AgentResultPart[];
   readonly usage: UsageReceipt;

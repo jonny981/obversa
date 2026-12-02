@@ -25,7 +25,7 @@ export function renderTicketMermaid(declaration: TicketDiagram): string {
     body: { label: string };
     until: readonly ({ command: string; args: readonly string[]; script?: string } | { reason: string })[];
     review: { reviewers: readonly { name: string }[]; synthesise?: unknown; verify?: unknown };
-    commit?: boolean;
+    commit?: boolean; stop?: unknown;
   } | undefined;
   if (!build) throw new TypeError('The ticket graph needs a build loop');
   const { reviewers, synthesise, verify } = build.review;
@@ -37,6 +37,7 @@ export function renderTicketMermaid(declaration: TicketDiagram): string {
   const first = ready ? 'ready' : 'build';
   const done = build.commit ? 'checkpoint' : approve;
   const targets: Record<string, string> = { build: 'build', defer: 'defer', progress: progress ? 'progress' : 'continue_rule', done, repeat: 'build', pause: 'repair_pause' };
+  const stop = Boolean(build.stop && !route && !progress);
   const lines = [
     'flowchart TD',
     '    intake["Ticket intake"] --> ' + first,
@@ -46,12 +47,13 @@ export function renderTicketMermaid(declaration: TicketDiagram): string {
     '    checks -->|fail| build',
     '    checks -->|pass| review',
     '    review["' + ['Panel (' + reviewers.map(role => label(role.name)).join(', ') + ')', ...(synthesise ? ['synthesise'] : []), ...(verify ? ['verify'] : [])].join(' → ') + '"]',
-    '    review --> ' + (route ? 'route' : 'review_rule'),
+    '    review --> ' + (stop ? 'stop_rule' : route ? 'route' : 'review_rule'),
   ];
-  if (!route) lines.push('    review_rule{"Verified findings need work?"}',
+  if (stop) lines.push('    stop_rule{"After verification"}', '    stop_rule -->|done| ' + done, '    stop_rule -->|repair| build', '    stop_rule -->|stalled| repair_pause');
+  if (!stop && !route) lines.push('    review_rule{"Verified findings need work?"}',
     '    review_rule -->|send back| ' + (progress ? 'progress' : 'continue_rule'),
     '    review_rule -->|seek approval| ' + done);
-  if (!progress) lines.push('    continue_rule{"Repair stop rule"}',
+  if (!stop && !progress) lines.push('    continue_rule{"Repair stop rule"}',
     '    continue_rule -->|continue| build', '    continue_rule -->|stalled| repair_pause');
   for (const [id, stage] of [ready, route, progress].filter(entry => entry !== undefined)) {
     const questions = stage.questions as Record<string, { mode?: string; type?: string }>;
@@ -72,6 +74,6 @@ export function renderTicketMermaid(declaration: TicketDiagram): string {
     '    repair_pause -->|continue| build', '    repair_pause -->|stop| stopped');
   if (build.commit) lines.push('    checkpoint["Save reviewed commit"] --> ' + approve);
   lines.push('    ' + approve + '{"Person approves landing?"}', '    ' + approve + ' -->|approve| ' + ship,
-    '    ' + approve + ' -->|reject| stopped', '    ' + ship + '["Land after required checks"]', '    stopped["Stop ticket"]');
+    '    ' + approve + ' -->|send back| build', '    ' + approve + ' -->|stop| stopped', '    ' + ship + '["Land after required checks"]', '    stopped["Stop ticket"]');
   return lines.join('\n');
 }

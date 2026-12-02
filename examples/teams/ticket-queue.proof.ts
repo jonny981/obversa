@@ -155,6 +155,12 @@ export default function bind(settings: ProjectSettings): ProjectBindings {
   };
 }
 
+function withObservedDecisions(source: string) {
+  return "import { observedDecisions } from './optional-decisions.js';\n" + source
+    .replace("  stop: { done: 'checkpoint', repair: 'repeat', stalled: 'session' },\n", '')
+    .replace('  nodes: {', '  nodes: { ...observedDecisions,');
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   await fixture(async h => {
     await writeFile(join(h.workflow, 'proof-bindings.ts'), 'export { default } from ' + JSON.stringify(import.meta.url) + ';\n');
@@ -162,7 +168,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const source = await readFile(workflow, 'utf8');
     const seedChecks = "commandSucceeds('pnpm', ['typecheck']), commandSucceeds('pnpm', ['test']),\n    ";
     assert.ok(source.includes(seedChecks));
-    await writeFile(workflow, source.replace(seedChecks, ''));
+    await writeFile(workflow, withObservedDecisions(source.replace(seedChecks, '')));
     // This check lives in the operator directory and is run from each worktree.
     await writeFile(join(h.workflow, 'acceptance.cjs'), [
       'const assert = require("node:assert/strict");',
@@ -184,8 +190,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     assert.match(diagram.output, /-->|-->/);
     const first = h.start();
     assert.equal(first.status, 75, first.output);
-    assert.match(first.output, /Approve landing ticket DEMO-A/);
-    assert.match(first.output, /Approve landing ticket DEMO-B/);
+    assert.match(first.output, /Waiting for outcome review of DEMO-A/);
+    assert.match(first.output, /Waiting for outcome review of DEMO-B/);
     assert.equal(h.head(), h.base);
     const a = await inbox('DEMO-A');
     const b = await inbox('DEMO-B');
@@ -201,14 +207,13 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       [id, reviewer]), [['F1', 'spec'], ['F2', 'standards']]);
     const [unanswered] = await a.callbacks.listPending();
     assert.ok(unanswered && unanswered.decisionText.includes('DEMO-A'));
-    assert.match(unanswered.decisionText, /Builder report[\s\S]*Wrote the requested export for DEMO-A/);
+    assert.match(unanswered.decisionText, /What the builder delivered[\s\S]*Wrote the requested export for DEMO-A/);
     assert.match(unanswered.decisionText, /Commit message for the checked tree/);
     assert.match(unanswered.decisionText, /Preserve the expected fixture result for DEMO-A/);
     assert.doesNotMatch(unanswered.decisionText, /Description of a different tree/);
     assert.match(unanswered.decisionText, /Notes are for a later ticket and do not block this landing/);
     assert.match(unanswered.decisionText, /Rejected findings need no action unless you disagree/);
-    assert.match(unanswered.decisionText, /use the printed `reject` command/);
-    assert.match(unanswered.decisionText, /answer for the whole landing/);
+    assert.match(unanswered.decisionText, /session host records your instructions/);
     assert.match(unanswered.decisionText, /Contradictions between reviewers[\s\S]*The fixture exports the wrong value[\s\S]*Keep 42 as the export/);
     const noteHeading = 'Notes for another ticket';
     const refutedHeading = 'Rejected by the verifier';
@@ -226,14 +231,14 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     assert.match(pending.decisionText, /Notes for another ticket[\s\S]*A manual example belongs in a separate ticket/);
     const approved = pending.input.commit;
     assert.equal(typeof approved, 'string');
-    const confirmed = h.start('', false, ['approve', 'DEMO-B', pending.requestId]);
-    assert.equal(confirmed.status, 0, confirmed.output);
-    assert.match(confirmed.output, /Recorded approval for DEMO-B/);
+    const confirmed = await b.callbacks.claim(pending.requestId, 'offline outcome proof');
+    assert.ok(confirmed.ok);
+    assert.ok((await b.callbacks.submit(pending.requestId, confirmed.claimToken, 'offline outcome proof', pending.digest, { decision: 'approve' })).ok);
     assert.equal(h.head(), h.base);
 
     const resumed = h.start();
     assert.equal(resumed.status, 75, resumed.output);
-    assert.match(resumed.output, /Approve landing ticket DEMO-A/);
+    assert.match(resumed.output, /Waiting for outcome review of DEMO-A/);
     assert.equal(h.head(), approved);
     assert.equal(h.landed(), '1');
     const paths = execFileSync('git', ['-C', h.repo, 'ls-tree', '--name-only', 'main'], { encoding: 'utf8' });
@@ -251,15 +256,13 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       'build DEMO-B', 'reviewed large DEMO-B diff', 'observed review route', 'observed readiness DEMO-C',
       'open DEMO-A', 'open DEMO-B', 'delivered DEMO-B', 'observed readiness DEMO-C',
     ]);
-    const rejectCommand = resumed.output.split('\n').find(line =>
-      line.startsWith('To reject, run ') && line.includes(" reject 'DEMO-A'"));
-    assert.ok(rejectCommand?.includes(unanswered.requestId), resumed.output);
-    const rejection = h.start('', false, ['reject', 'DEMO-A', unanswered.requestId]);
-    assert.equal(rejection.status, 0, rejection.output);
-    assert.match(rejection.output, /Recorded rejection for DEMO-A/);
+    assert.ok(resumed.output.split('\n').some(line => line.includes('To discuss this issue') && line.includes(unanswered.requestId)));
+    const stop = await a.callbacks.claim(unanswered.requestId, 'offline outcome proof');
+    assert.ok(stop.ok);
+    assert.ok((await a.callbacks.submit(unanswered.requestId, stop.claimToken, 'offline outcome proof', unanswered.digest, { decision: 'stop' })).ok);
     const declined = h.start();
     assert.equal(declined.status, 1, declined.output);
-    assert.match(declined.output, /refused: Approve landing ticket DEMO-A/i);
+    assert.match(declined.output, /Stopped outcome review of DEMO-A/i);
     assert.equal(h.head(), approved);
     assert.equal(h.landed(), '1');
     const diffBytes = execFileSync('git', ['-C', h.repo, 'diff', h.base, 'main']).length;
@@ -269,6 +272,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
 
   await fixture(async h => {
     await writeFile(join(h.workflow, 'proof-bindings.ts'), 'export { default } from ' + JSON.stringify(import.meta.url) + ';\n');
+    const file = join(h.workflow, 'workflow.ts');
+    await writeFile(file, withObservedDecisions(await readFile(file, 'utf8')));
     const ready = join(h.workflow, 'questions', 'ready.ts');
     const question = await readFile(ready, 'utf8');
     const observing = "mode: 'observe', bar: null";

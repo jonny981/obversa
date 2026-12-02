@@ -96,6 +96,14 @@ Copy the ticket workflow to build and review ready tickets from a Linear project
 
 The starter combines findings that ask for the same change, then checks each combined item against the code. The runner sends items marked for repair back to the builder.
 
+### Connect blocks
+
+A block accepts one value and returns another. Run it alone with `block.run(savedInput)`, or connect blocks with `dag`. TypeScript checks that each output fits the next input. A branch uses a named field from an earlier block and requires an arm for every possible value. `pass` carries the input through.
+
+For a design spike, `dag(pick, design)` ends when the design is ready. A longer issue workflow can use the same two blocks, read the ticket’s involvement setting with `pick.output('involvement')`, and branch to a discussion when the owner’s input is needed. Use `renderBlockMermaid` to draw either workflow without running it.
+
+The installed ticket starter's `issue.ts` connects a checked build to the private queue. For a standalone build, `reviewedBuild(bindings, runOptions).run({ ticket, brief })` returns the local commit, base, brief version, checks and rendered evidence after review.
+
 ### Set up the project
 
 Run from a Git checkout with Node.js 22.20 or later and signed-in Claude and Codex CLIs. Install the runner and its engine adapters, prepare Curate, and copy the workflow into an operator-controlled directory. Use `claude auth login` and `codex login` to sign in.
@@ -107,6 +115,7 @@ curate setup
 cp -R node_modules/@obversa/builtin-workflows/assets/ticket ./ticket-workflow
 ```
 
+- **`issue.ts`** connects the checked build to its private outcome queue. The queue receives the reviewed commit, brief version, checks and evidence.
 - **`workflow.ts`** names the Linear project and ready state, the base branch, the builder, its checks, the three reviewers, the synthesis and verification steps and the human gate. Use the Linear project UUID and the exact name of its ready state. Match the worktree and pull request base to the branch in `obversa.config.ts`.
 - **`acceptance.cjs`** is the operator's acceptance check. Replace the sample with a check of the outcome your project requires. Keep the file outside the builder's worktree and give the builder no write access to the operator directory. The three starter checks are `pnpm typecheck`, `pnpm test` and this independent check.
 - **`prompts/*.md`** holds the wording for the builder, Spec, Standards, Simplify, the step that combines findings, the verifier and approval. Set `projectRules` and `openItems` in the config for the template's matching placeholders. Keep `{{milestone}}` in the approval prompt when the build loop uses `commit: true`. The template also uses `{{reviewedDiff}}` to show the saved diff. An unknown or missing placeholder reports its file and line.
@@ -148,7 +157,7 @@ Start or resume the project with the same command each time.
 pnpm exec tsx ticket-workflow/run.ts
 ```
 
-The starter names any remaining `PROJECT-ID`, example acceptance assertion or example required check or sample App ID before taking the first ticket. With `intake.excludeBlocked` enabled, the starter reads Linear blocker IDs and states for the readiness decision. An unresolved blocker keeps the ticket out of the worktree queue. Set it to false to use the ready state alone. An empty `openItems` is valid. Set the field whenever a prompt uses `{{openItems}}`.
+The starter names any remaining `PROJECT-ID`, example acceptance assertion or example required check or sample App ID before taking the first ticket. With `intake.excludeBlocked` enabled, the starter reads Linear blocker IDs and states before opening a ticket worktree. An unresolved blocker keeps the ticket out of the worktree queue. Set it to false to use the ready state alone. An empty `openItems` is valid. Set the field whenever a prompt uses `{{openItems}}`.
 
 ### Draw the workflow
 
@@ -158,7 +167,7 @@ Run this command to print Mermaid from the copied declaration. Each decision sho
 pnpm exec tsx ticket-workflow/run.ts diagram
 ```
 
-The question files under `questions/` declare named properties. Noul gives yes or no, Choice gives a named option, and Score gives the numeric index of the most likely level, starting at zero. The `on` property selects a branch. A later decision can use an earlier property as a named fact. A dependent job can read a property with `decisionValue(ctx, reference)`. The starter observes whether to start a ticket, send work back, or keep repairing. Its eligibility, verified-review, and repair-stop rules still control those steps. Observations record Jev's proposal and the value the run used.
+The question files under `questions/` declare named properties. Noul gives yes or no, Choice gives a named option, and Score gives the numeric index of the most likely level, starting at zero. The `on` property selects a branch. A later decision can use an earlier property as a named fact. A dependent job can read a property with `decisionValue(ctx, reference)`. The starter runs one stop rule after verification. A clean change goes to the outcome queue, a repair returns to the builder, and a stall opens a discussion. To add an optional observation, see `optional-decisions.ts`.
 
 Use `decisionJob({ name, seat, questions }, facts)` to run a decision on its own. Pass a pinned Jev seat and a JSON object with named facts. The job returns the declared properties even when there is no branch.
 
@@ -172,23 +181,27 @@ Restarting uses the recorded answer. Open blockers, failed checks and the repair
 
 ### Follow a ticket
 
-1. **Intake and checks.** Linear supplies ready candidates and their blocker states. The readiness step records its proposal before the runner defers candidates with unresolved blockers. Each build runs the declared checks on its candidate. With `commandSucceeds('node', ['--eval'], { script: './acceptance.cjs' })`, the runtime passes the saved script contents to Node in the candidate worktree. Replacing a test in the worktree therefore cannot replace that check. A failed check sends its output to the builder before review.
+1. **Intake and checks.** Linear supplies ready candidates and their blocker states. The runner defers candidates with unresolved blockers. Each build runs the declared checks on its candidate. With `commandSucceeds('node', ['--eval'], { script: './acceptance.cjs' })`, the runtime passes the saved script contents to Node in the candidate worktree. Replacing a test in the worktree therefore cannot replace that check. A failed check sends its output to the builder before review.
 2. **Independent review.** Spec checks the result against the brief. Standards checks what breaks in use and what project rules the change violates. Simplify looks for changes that remove code without weakening a requirement or protection. Each role reads the same checked tree in a separate turn and uses a different model family from the builder. The roles also see the builder’s report and the commit message when the report names a commit with the checked tree. A restart after a reviewer failure can reuse the checked build and any earlier reviews that finished on that tree.
 3. **Combine findings.** The panel asks Claude Sonnet once per round with findings to merge requests for the same change and identify contradictions. The runner checks that each source finding ID belongs to exactly one item. It retries an invalid result once. If the second result is invalid, the verifier checks the original findings individually. The run record links each combined item to its source finding IDs, so you can trace it to the reviewers.
 4. **Verify each item.** Claude verifies independently from the Codex reviewers. It reads the checked tree, the item and the titles of the other items in the round. It can send an item back, leave a note for another ticket or refute it. The runner checks that each answer cites lines on the checked tree. If an answer is missing or a citation is invalid, the finding stays eligible to go back. A cut can go back even when it changes one line without reducing the line count. Cut suggestions without a range also stay visible. When a finding names a check that passed on the reviewed tree, the builder also receives the check name and tree ID.
-5. **Approve the exact change.** The approval shows the checked tree, its starting commit, the retained milestone commit and a link to the reviewed diff beside the local run record. Approval includes the builder’s report, the matching commit message when available, and both sides of reviewer contradictions. Notes and rejected findings have their own sections with reasons and cited lines. Notes belong in a later ticket. Rejected findings need no action unless you disagree. If you want a finding addressed before landing, use the printed reject command for that request and tell the author what to change. With no answer, the ticket waits and the destination stays unchanged.
+5. **Approve the exact change.** The approval shows the checked tree, its starting commit, the retained milestone commit and a link to the reviewed diff beside the local run record. Approval includes the builder’s report, the matching commit message when available, and both sides of reviewer contradictions. Notes and rejected findings have their own sections with reasons and cited lines. Notes belong in a later ticket. Rejected findings need no action unless you disagree. If you want a finding addressed before landing, send it back from the discussion with instructions for the builder. With no answer, the ticket waits and the destination stays unchanged.
 6. **Confirm delivery.** GitHub must report green required checks on the approved commit from the configured publishers. The merge request names that exact head. An open PR or a merge request accepted for later processing leaves the ticket pending. The tracker updates only after GitHub confirms the merge and the approved commit is in the protected branch's history.
 
-To answer an approval, copy the command from the pause. It has this form.
+Open the discussion for the ticket using the command printed when the run pauses (exit code 75).
 
 ```bash
-pnpm exec tsx ticket-workflow/run.ts approve TICKET REQUEST_ID
+pnpm exec tsx ticket-workflow/run.ts overview
+pnpm exec tsx ticket-workflow/run.ts session open TICKET REQUEST_ID
 ```
 
-Use `reject` in place of `approve` to refuse the whole landing. The command records the answer for that exact request. Run the project again to continue.
+The overview lists the delivered change and a join command for each issue waiting for your review. Open any issue in the list. Skipped issues stay pending.
+
+Inside cmux, the discussion opens in its own pane. Run the same command again to focus that pane. Set `sessionOpener: 'terminal'` in the project settings to always print the join command. In another terminal, run the printed join command. Read the builder’s report and check results, then discuss them with Claude. Use `/exit` to return to the session prompt. Type `/finish approve` to accept this change, `/finish send-back` followed by your instructions to ask for a revision, or `/finish stop` to stop the ticket. Run the project again to act on your answer.
 
 ### Limits and recovery
 
+- **Builder conversation.** Repairs continue the same issue’s conversation when its engine supplies a session handle. A missing session or a nearly full context starts a fresh conversation with the repair instructions. A stalled loop can try one fresh conversation within its limits. Each review, synthesis and verification starts fresh.
 - **Build limit.** Set the optional build `max` to count the initial attempt and each revision. Without it, the runner requires a positive hard token budget. Two defect rounds without a new low in the number of defects sent back pause for review. A finding already sent back twice is held. The runner allows at most two consecutive rounds that only request cuts. With no build `max`, the same check still failing after two repairs pauses the ticket.
 - **Time and usage.** The starter applies a deadline to each ticket invocation and stops starting engine calls when recorded usage reaches the hard budget or becomes unknown. A call already in progress can cross the budget. This token check does not reserve provider capacity or guarantee a billing ceiling.
 - **Project queue.** The outer `max` counts completed and pending tickets in the project record. A run tries saved tickets first, then can work on other eligible tickets while one waits for approval or CI. It skips tickets that depend on unfinished work. Reuse the same local records when you restart. The project record allows one worker at a time on that machine.

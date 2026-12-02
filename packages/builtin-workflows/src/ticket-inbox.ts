@@ -3,7 +3,7 @@ import { mkdirSync, realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import {
-  compileGraph, createStoredCallbackClient, dagGraphType, persistRunDefinition, resolveGraphPlan,
+  compileGraph, createCallbackClient, createStoredCallbackClient, dagGraphType, persistRunDefinition, resolveGraphPlan,
 } from '@obversa/runtime';
 import { createLocalRunStorage } from '@obversa/runtime/storage/local';
 
@@ -20,11 +20,13 @@ export function ticketInbox(records: string, destination: string) {
       sensitiveContent: { marked: 'reject', exact: 'reject', freeText: 'redact-before-hash' },
     },
   });
-  return async (ticket: string) => {
+  return async (ticket: string, initialize = true) => {
     const runId = createHash('sha256').update(JSON.stringify([destination, ticket])).digest('hex');
     const stream = storage.eventStore.read({ namespace: storage.record.namespace, streamId: runId });
     let initialized = false;
     for await (const _event of stream) { initialized = true; break; }
+    const recordTo = resolve(records, runId + '.jsonl');
+    if (!initialized && !initialize) return { runId, callbacks: createCallbackClient(), recordTo };
     if (!initialized) {
       const graph = compileGraph(dagGraphType, {
         id: 'ticket-approval', definitionVersion: 1,
@@ -41,6 +43,6 @@ export function ticketInbox(records: string, destination: string) {
         resolvedInputs: { ticket, destination }, workspaceBinding: null, hostBinding: null,
       });
     }
-    return { runId, callbacks: await createStoredCallbackClient(storage, runId), recordTo: resolve(records, runId + '.jsonl') };
+    return { runId, callbacks: await createStoredCallbackClient(storage, runId), recordTo };
   };
 }

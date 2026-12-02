@@ -7,7 +7,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 
 import type { TicketCandidate } from './ticket-delivery.js';
-import { approval, type JobContext, type Outcome } from '@obversa/runtime';
+import { reviewTicketOutcome } from './ticket-session.js';
+import { type JobContext, type Outcome } from '@obversa/runtime';
 
 const exec = promisify(execFile);
 const fullOid = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
@@ -132,7 +133,7 @@ export function ticketRepository(root: string, ref: string, destination: string,
       if (commit !== undefined && !await isCheckpoint(candidate, ctx.signal)) {
         return { status: 'fail', summary: 'The candidate does not match the saved ticket commit.' };
       }
-      return approval(gateName, { question, input: { ticket, destination, base, tree, ...(commit === undefined ? {} : { commit }) } })(ctx);
+      return reviewTicketOutcome({ ticket, destination, base, tree, ...(commit === undefined ? {} : { commit }) }, question, gateName, ctx);
     },
     async land(candidate: TicketCandidate, ctx: JobContext): Promise<Outcome> {
       const error = candidateError(candidate);

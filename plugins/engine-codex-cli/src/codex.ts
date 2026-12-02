@@ -38,6 +38,8 @@ import {
   runOwnedCommand,
 } from '@obversa/core/command';
 
+const sessionId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 const DIAGNOSTIC_MAX = 700;
 const DIAGNOSTIC_HEAD = 180;
 /** Whether a run leaves out the person's own setup when `clean` is not set. */
@@ -201,9 +203,12 @@ export function buildCodexArgs(
     });
   }
   const model = req.model ?? opts.defaultModel;
+  if (req.sessionHandle != null && !sessionId.test(req.sessionHandle)) {
+    throw new EngineError({ kind: 'invalid-config', message: 'sessionHandle must be a CLI session UUID' });
+  }
   const args = [
     'exec',
-    '--ephemeral',
+    ...(req.sessionHandle === undefined ? ['--ephemeral'] : []),
     '--skip-git-repo-check',
     '--color',
     'never',
@@ -228,7 +233,9 @@ export function buildCodexArgs(
   const effort = req.effort ?? opts.effort;
   if (effort !== undefined) args.push('-c', `model_reasoning_effort=${effort}`);
   if (opts.cliArgs?.length) args.push(...opts.cliArgs);
-  args.push('-o', outFile, '-');
+  args.push('-o', outFile);
+  if (req.sessionHandle) args.push('resume', req.sessionHandle);
+  args.push('-');
   return args;
 }
 
@@ -468,6 +475,12 @@ export class CodexEngine implements Engine {
       const aborted = sub.aborted || signal.aborted;
       const timedOut = sub.timedOut;
       const failed = aborted || timedOut || sub.exitCode !== 0;
+      // An empty stdout and this CLI startup diagnostic prove that no turn began.
+      if (req.sessionHandle && failed && !aborted && !timedOut && !text && !stdout.trim() &&
+          stderr.trim() === 'Error: thread/resume: thread/resume failed: no rollout found for thread id ' + req.sessionHandle + ' (code -32600)') {
+        const fresh = await this.run({ ...req, sessionHandle: null }, onEvent, signal);
+        return { ...fresh, sessionFallback: 'missing' };
+      }
       // A call that ends with no answer still spent the tokens it reported.
       if (failed && !text) onEvent({ type: 'usage', usage, model: model ?? 'codex', billing });
       if (aborted && !text)
@@ -497,7 +510,20 @@ export class CodexEngine implements Engine {
 
       if (text) onEvent({ type: 'text', delta: text });
       onEvent({ type: 'usage', usage, model: model ?? 'codex', billing });
+      let handle: string | undefined;
+      if (req.sessionHandle !== undefined) {
+        for (const line of stdout.split('\n')) {
+          try {
+            const event = JSON.parse(line);
+            if (event.type === 'thread.started' && typeof event.thread_id === 'string' && sessionId.test(event.thread_id)) {
+              handle = event.thread_id;
+              break;
+            }
+          } catch { /* CLI output may include plain-text diagnostics. */ }
+        }
+      }
       return assistantResult({
+        sessionHandle: handle,
         text,
         usage,
         billing,
