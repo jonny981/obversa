@@ -85,9 +85,11 @@ export function fallbackEngine(
       onEvent: EngineEventSink,
       signal: AbortSignal,
     ): Promise<AgentResult> {
+      // A substitute engine cannot resume another engine's session.
+      const eligible = req.requireSessionContinuation ? lanes.slice(0, 1) : lanes;
       let lastError: unknown;
-      for (let i = 0; i < lanes.length; i++) {
-        const lane = lanes[i]!;
+      for (let i = 0; i < eligible.length; i++) {
+        const lane = eligible[i]!;
         if (lane.dead) continue;
         // A lane's usage waits for its call to end, so a failed lane's usage
         // can be marked failed.
@@ -109,7 +111,7 @@ export function fallbackEngine(
           const failure = classifyEngineFailure(error);
           if (!triggers.has(failure)) throw error;
           lane.dead = true; // latched: a dead lane is not retried this run
-          const next = lanes.slice(i + 1).find((candidate) => !candidate.dead);
+          const next = eligible.slice(i + 1).find((candidate) => !candidate.dead);
           options.onFallback?.({
             from: lane.engine.name,
             to: next?.engine.name,

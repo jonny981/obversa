@@ -559,8 +559,20 @@ export async function workTree(opts: GitOpts): Promise<string | undefined> {
     const excluded = await unignored(opts, (opts.excludePaths ?? [])
       .map((p) => relative(opts.cwd, resolve(opts.cwd, p)).replace(/\\/g, '/'))
       .filter((p) => p && !p.startsWith('..') && p !== '.'));
+    // Keep deliberately tracked files that a fresh index would skip as ignored.
+    // Only their object IDs and modes are copied, never cached file times.
+    const ignored = await git(['ls-files', '--cached', '--ignored', '--exclude-standard', '--stage', '-z'], opts);
+    if (ignored.exitCode !== 0) return undefined;
+    if (ignored.stdout) {
+      const seeded = await git(['update-index', '-z', '--index-info'], opts, ignored.stdout, env);
+      if (seeded.exitCode !== 0) return undefined;
+    }
     const added = await git(['add', '-A', '--', '.', ...excluded.map((p) => `:(exclude)${p}`)], opts, undefined, env);
     if (added.exitCode !== 0) return undefined;
+    if (ignored.stdout && excluded.length) {
+      const removed = await git(['rm', '--cached', '-f', '-r', '--ignore-unmatch', '--', ...excluded], opts, undefined, env);
+      if (removed.exitCode !== 0) return undefined;
+    }
     const tree = await git(['write-tree'], opts, undefined, env);
     return tree.exitCode === 0 ? tree.stdout.trim() || undefined : undefined;
   } catch {

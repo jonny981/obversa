@@ -982,6 +982,8 @@ export function commandJob(
     env?: Record<string, string>;
     target?: string;
     capture?: boolean;
+    /** Inspect this failed attempt before another attempt can run. */
+    afterFailedAttempt?: (result: ConditionResult) => Promise<void>;
     /**
      * The most characters a failed run's send-back may take: its reason and
      * its output together, the line that names the file with the whole
@@ -1019,6 +1021,7 @@ export function commandJob(
         output: `${excerpt}${note}`,
       };
       ctx.emit({ kind: 'condition:result', ts: Date.now(), path, label, iteration: ctx.iteration, result });
+      if (!result.met) await opts.afterFailedAttempt?.(result);
       return { ...run, result, ...(file === undefined ? {} : { file }) };
     };
     // The writer answered the last failure of this check with no change and

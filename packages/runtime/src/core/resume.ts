@@ -324,6 +324,15 @@ export function resumeGuard(
         const pending = ctx.callbacks === undefined
           ? []
           : await ctx.callbacks.listPending();
+        if (retrySafe && !isolated && request?.resumeReconciliation === true
+            && request.input?.missing === undefined && request.requestId !== undefined
+            && pending.some(candidate => candidate.requestId === request.requestId)) {
+          // An operator opted this step into re-running after this question was posted.
+          restoreRecordedUsage(ctx);
+          startAgain(ctx, label);
+          await ctx.callbacks!.supersede(request.requestId, request.requestId + ':retry');
+          return delegateNodeJob(ctx, guarded, job, rebuilding(ctx, request.input?.rebuilds));
+        }
         if (ctx.onCallback !== 'wait' && request?.requestId !== undefined
             && pending.some((candidate) => candidate.requestId === request.requestId)) {
           return recorded.outcome;

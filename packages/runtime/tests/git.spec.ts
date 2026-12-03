@@ -1,4 +1,5 @@
 import { describe, it, expect, afterAll, vi } from 'vitest';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, realpathSync } from 'node:fs';
 
 import {
@@ -7,6 +8,7 @@ import {
   gitRoot,
   headSha,
   stageAll,
+  workTree,
   hasStagedChanges,
   isDirty,
   commit,
@@ -26,6 +28,22 @@ describe('git substrate', () => {
     expect(await isRepo({ cwd: repo })).toBe(true);
     expect(await currentBranch({ cwd: repo })).toBe('main');
     expect(await headSha({ cwd: repo })).toBeTruthy();
+  });
+
+  it('includes tracked files even when their paths match an ignore rule', async () => {
+    const repo = await tmpRepo();
+    const git = (...args:string[]) => execFileSync('git',['-C',repo,...args],{encoding:'utf8'}).trim();
+    write(repo,'.gitignore','*.generated\n');
+    write(repo,'keep.generated','abcd');
+    write(repo,'other.generated','outside the candidate');
+    git('add','-f','.gitignore','keep.generated');
+    git('commit','-qm','track one ignored file');
+    expect(await workTree({cwd:repo})).toBe(git('rev-parse','HEAD^{tree}'));
+    write(repo,'keep.generated','ABCD');
+    const changed = await workTree({cwd:repo});
+    expect(git('show',changed+':keep.generated')).toBe('ABCD');
+    expect(git('ls-tree','--name-only',changed!)).not.toContain('other.generated');
+    expect(git('ls-tree','--name-only',(await workTree({cwd:repo,excludePaths:['keep.generated']}))!)).not.toContain('keep.generated');
   });
 
   it('reports a non-repo directory as not a repo', async () => {

@@ -75,6 +75,17 @@ const req: AgentRequest = { prompt: 'work' };
 const signal = new AbortController().signal;
 
 describe('fallbackEngine', () => {
+  it('keeps a required session on the original engine when that engine fails', async () => {
+    let substituteCalls = 0;
+    const primary = engineThat('primary', async () => { throw new Error('401 Unauthorized'); });
+    const substitute = engineThat('substitute', async () => { substituteCalls++; return 'fresh'; });
+    const chain = fallbackEngine([primary, substitute]);
+    const request = { ...req, sessionHandle: 'saved', requireSessionContinuation: true };
+    await expect(chain.run(request, () => {}, signal)).rejects.toThrow('Unauthorized');
+    await expect(chain.run(request, () => {}, signal)).rejects.toThrow();
+    expect(substituteCalls).toBe(0);
+  });
+
   it('falls over to the next lane on a lane-dead failure, and latches', async () => {
     let deadCalls = 0;
     const reroutes: FallbackInfo[] = [];

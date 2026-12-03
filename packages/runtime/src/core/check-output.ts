@@ -29,7 +29,7 @@ const TEST_NAME = [
 ];
 
 function lines(text: string): string[] {
-  return text.replace(ANSI, '').split(/\r?\n/);
+  return text.replace(ANSI, '').split(/\r?\n/).map(line => line.replace(/^\s*(?:@[\w.-]+\/)?[\w.-]+:[\w.-]+:\s*/, ''));
 }
 
 /** The lines of `text` that report a failure, each once, in order. */

@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { agentJob, loop, run } from '../src/api.ts';
 import type { Engine } from '../src/api.ts';
 import { Budget } from '../src/core/budget.ts';
-import { tokenBudgetSnapshot } from '../src/workflow-support.ts';
+import { assertBudget, tokenBudgetSnapshot } from '../src/workflow-support.ts';
 import { fixtureResult, fixtureUsage } from './engine-fixture.ts';
 
 function usageEngine(perCall = 200): Engine {
@@ -29,6 +29,23 @@ function failingAgent() {
 }
 
 describe('Budget', () => {
+  it('checks headroom and unknown usage for host-managed engine calls', () => {
+    const log=()=>{};
+    const headroom=new Budget({limit:100,headroom:40});
+    headroom.add(60);
+    expect(()=>assertBudget({budget:headroom,log})).toThrow(expect.objectContaining({code:'BUDGET'}));
+    const unknown=new Budget({limit:100});
+    unknown.addUsage({kind:'unknown'});
+    expect(()=>assertBudget({budget:unknown,log})).toThrow(expect.objectContaining({code:'BUDGET'}));
+  });
+
+  it('counts newly read input and output when a continued session reuses cached input', () => {
+    const budget = new Budget({ limit: 100 });
+    budget.addUsage({ kind: 'reported', inputTokens: 120, cacheReadInputTokens: 90, outputTokens: 5 });
+    expect(budget.spent()).toBe(35);
+    expect(budget.exceeded()).toBe(false);
+  });
+
   it('gives workflow facts a read-only view of the run’s token spend', async () => {
     const job = async (ctx: Parameters<ReturnType<typeof agentJob>>[0]) =>
       ({ status: 'pass' as const, data: tokenBudgetSnapshot(ctx) });

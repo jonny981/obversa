@@ -92,6 +92,8 @@ import type { FeedbackFinding, ReviewInput } from './types.js';
 export interface AgentJobConfig {
   /** Resume the primary engine's session, or retain a fresh one with null. */
   readonly sessionHandle?: string | null;
+  /** Use this session only. A missing session ends the turn. */
+  readonly requireSessionContinuation?: boolean;
   /** Opt in to requesting a rich interaction and continuing this same model. */
   readonly interaction?: InteractionBinding;
   /** Tag this job's engine answers with the review side and stage they
@@ -143,6 +145,8 @@ export interface AgentJobConfig {
    * the workspace as it was fails: it returned the reviewed work unchanged.
    */
   workspaceMode?: AgentRequest['workspaceMode'];
+  /** A surrounding workflow rechecks the unchanged tree and charges its own bounded repair allowance. */
+  allowUnchangedRepair?: boolean;
   /**
    * Files the turn is declared to write. When given, the check for unchanged
    * work reads only these files, even when Git ignores them: a change to any
@@ -481,6 +485,9 @@ function unwatched(value: unknown): boolean {
 
 /** Run one fresh agent turn through whichever engine is selected. */
 export function agentJob(config: AgentJobConfig): Job {
+  if (config.requireSessionContinuation && !config.sessionHandle) {
+    throw new TypeError('Continuing a session requires its handle.');
+  }
   if (config.candidates !== undefined) {
     if (!Array.isArray(config.candidates) || config.candidates.length === 0) {
       throw new TypeError('agentJob candidates must be a non-empty list of seats');
@@ -535,7 +542,7 @@ export function agentJob(config: AgentJobConfig): Job {
     // repaired the work but replied in prose must not fail its valid retry
     // on files it already changed.
     let reviewed: string | undefined;
-    if (config.workspaceMode === 'write' && ctx.lastReview !== undefined && ctx.lastReview.status !== 'pass') {
+    if (config.workspaceMode === 'write' && !config.allowUnchangedRepair && ctx.lastReview !== undefined && ctx.lastReview.status !== 'pass') {
       const slot = ctx as JobContext & { [REVIEWED_CONTENT]?: ReviewedContent };
       const held = slot[REVIEWED_CONTENT];
       const pathsKey = JSON.stringify(paths ?? null);
@@ -614,13 +621,13 @@ export function agentJob(config: AgentJobConfig): Job {
         timeoutGraceMs: defaultTimeoutGraceMs,
         ...(config.identity === undefined ? {} : { identity: config.identity }),
       },
-      ...(candidates ?? []).map((candidate) => ({
+      ...(config.requireSessionContinuation ? [] : candidates ?? []).map((candidate) => ({
         engine: candidate.engine,
         model: candidate.identity.model,
         identity: candidate.identity,
         candidate,
       })),
-      ...fallbacks,
+      ...(config.requireSessionContinuation ? [] : fallbacks),
     ];
     // A seat with candidates consults the run's availability store; a single
     // seat never reads it and never writes it.
@@ -768,6 +775,7 @@ export function agentJob(config: AgentJobConfig): Job {
             {
               prompt,
               ...(config.sessionHandle === undefined ? {} : { sessionHandle: i === 0 ? config.sessionHandle : null }),
+              ...(config.requireSessionContinuation && { requireSessionContinuation: true }),
               system,
               model: originalSelection?.model ?? routeModel,
               ...(route.effort === undefined ? {} : { effort: route.effort }),
@@ -835,6 +843,9 @@ export function agentJob(config: AgentJobConfig): Job {
           }
           logEngineTransportFailure(ctx, result, env);
           if (i > 0 && config.sessionHandle !== undefined) result = { ...result, sessionFallback: 'substitute' };
+          if (config.requireSessionContinuation && (result.sessionFallback || result.sessionHandle !== config.sessionHandle)) {
+            throw new LoopError({ code: 'CONFIG', message: 'The engine did not continue the requested session.' });
+          }
           config.onResult?.(result);
           if (originalSelection && ['adapter', 'provider', 'modelFamily', 'model'].some((key) => originalSelection![key as keyof typeof originalSelection] !== result!.effective[key as keyof AgentResult['effective']])) {
             throw new LoopError({ code: 'CONFIG', message: 'the interaction requester engine or model changed while continuing its task' });
@@ -889,7 +900,7 @@ export function agentJob(config: AgentJobConfig): Job {
         });
         const kind = stalledMs !== undefined ? 'timeout' : classifyEngineFailure(error.cause ?? error);
         // A seat that could not answer runs once more, then its next candidate.
-        const failedSeat = ctx.signal.aborted || originalSelection !== undefined || kind === 'billing' || kind === 'quota'
+        const failedSeat = config.requireSessionContinuation || ctx.signal.aborted || originalSelection !== undefined || kind === 'billing' || kind === 'quota'
           ? undefined
           : seatFailure(error, kind, stalledMs);
         if (failedSeat !== undefined && !retried.has(i)) {

@@ -194,6 +194,8 @@ export const CLAUDE_SUBAGENT_TOOLS = ['Task', 'Agent'];
 export interface AgentRequest {
   /** Resume this opaque handle, or pass null to open a fresh session for a later turn. */
   sessionHandle?: string | null;
+  /** Use this session only. A missing session ends the turn. */
+  requireSessionContinuation?: boolean;
   prompt: string;
   purpose?: 'preflight';
   system?: string;

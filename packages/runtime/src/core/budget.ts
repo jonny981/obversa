@@ -18,7 +18,7 @@ interface BudgetContext {
 }
 
 export interface BudgetConfig {
-  /** Cap on total tokens (input + output) for the whole run. */
+  /** Cap on uncached input tokens plus output tokens for the whole run. */
   limit: number;
   /**
    * Refuse a new engine call once `spent + headroom >= limit`, i.e. stop with
@@ -63,7 +63,7 @@ export class Budget {
       this.unknownCalls += 1;
       return;
     }
-    this.add(usage.inputTokens + usage.outputTokens);
+    this.add(Math.max(0, usage.inputTokens - (usage.cacheReadInputTokens ?? 0)) + usage.outputTokens);
   }
 
   unknownUsageCalls(): number {
