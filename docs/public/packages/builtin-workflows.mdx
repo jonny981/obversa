@@ -139,6 +139,24 @@ Configure a Git author name and email. The included `operator-bindings.ts` opens
 
 When using `obligationReview`, a host can supply `browserVerification`. Its `affected` function checks the full change for user-facing screens, including shared UI dependencies. Its `verify` function opens the affected screens and returns the exact Git tree, what it clicked and saw, and paths to screenshots saved with the ticket. A verified flow supplies proof. An observed defect goes to the builder. If an app cannot run, the owner sees the reason and any evidence from screens the host could open.
 
+### Check a screen in a browser
+
+For a Playwright project, install `playwright-core` as a development dependency and supply a Chromium executable. Ordinary ticket workflows can run without either.
+
+Supply `browserVerificationFor` with the ticket brief, a directory for evidence, and the screens affected by the change. Start your app on loopback with its local test data. Pass the running browser and the app URL to `playwrightBrowserSession`. The session captures screenshots, applies clicks and keystrokes, and restricts navigation to that origin.
+
+Give the screenshot bytes to your visual reader on every turn. The reader returns an action and an observation. A successful check requires an interaction on each selected path. The ticket records the screenshots and the actions that produced the result.
+
+```ts examples/browser-verification.ts (excerpt)
+      select: paths => paths.includes('panel.html') ? [{ name: 'colour panel', paths: ['/'] }] : [],
+      open: async () => {
+        if (!browser) throw Error('Chromium is missing from the fixture.');
+        return playwrightBrowserSession(browser, baseURL);
+      },
+```
+
+The runnable [browser example](https://github.com/jonny981/obversa/blob/main/examples/browser-verification.ts) opens a local page, activates a button and checks the changed colour in its screenshot.
+
 ### Verify ticket evidence
 
 Use `obligationProofReview` when a ticket needs proof for each agreed requirement. The project supplies the list of requirements, a reader that locates evidence, and a runner for named tests. The workflow checks the reader's evidence against the Git tree that passed the ticket checks.

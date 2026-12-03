@@ -48,3 +48,4 @@ export { openSessionFinish } from './session-finish.js';
 export { obligationProofReview, type ObligationProofOptions, type ObligationProofPart, type ProofInspection, type ProofObligation } from './obligation-proof.js';
 export { builderEvidence, type BuilderEvidenceRow, type NamedTestEvidence } from './builder-evidence.js';
 export { resolveTestPaths, concreteCases, isEvidencePath, isReportedCase, type TestEvidenceLayout } from './test-evidence-paths.js';
+export { browserVerificationFor, playwrightBrowserSession, type BrowserAction, type BrowserSession, type BrowserScreen, type BrowserVerificationOptions } from './browser-verification.js';

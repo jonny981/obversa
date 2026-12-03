@@ -45,6 +45,7 @@
   "scripts": {
     "build": "tsup && tsc -p tsconfig.build.json",
     "test": "vitest run",
+    "test:browser": "OBVERSA_BROWSER_REQUIRED=1 vitest run tests/browser-verification.spec.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "typecheck:ts6": "tsc6 --noEmit -p tsconfig.json",
     "prepack": "node ../../scripts/check-publish-allowlist.mjs --build-proof",
@@ -56,7 +57,8 @@
     "jsonc-parser": "3.3.1"
   },
   "devDependencies": {
-    "@types/node": "22.12.0"
+    "@types/node": "22.12.0",
+    "playwright-core": "1.56.1"
   },
   "repository": {
     "type": "git",

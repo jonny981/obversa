@@ -876,6 +876,7 @@ async function main() {
       join(consumerDirectory, 'proof-bound-approval.ts'),
     );
     await copyFile(storageExamplePath, join(consumerDirectory, 'durable-storage.ts'));
+    await copyFile(join(root, 'examples', 'browser-verification.ts'), join(consumerDirectory, 'browser-verification.ts'));
     await copyFile(join(root, 'examples', 'obligation-proof.proof.ts'), join(consumerDirectory, 'obligation-proof.proof.ts'));
     await copyFile(proofCacheExamplePath, join(consumerDirectory, 'proof-cache.ts'));
     await copyFile(attemptExamplePath, join(consumerDirectory, 'safe-node-attempt.ts'));
@@ -951,6 +952,17 @@ async function main() {
       cwd: consumerDirectory,
       env: { CI: 'true', COREPACK_ENABLE_DOWNLOAD_PROMPT: '0' },
     });
+
+    run(process.execPath, ['--input-type=module', '-e', `
+      import assert from 'node:assert/strict';
+      import { createRequire } from 'node:module';
+      const require = createRequire(import.meta.url);
+      for (const from of [require, createRequire(import.meta.resolve('@obversa/builtin-workflows'))]) {
+        assert.throws(() => from.resolve('playwright-core'), { code: 'MODULE_NOT_FOUND' });
+      }
+      const workflows = await import('@obversa/builtin-workflows');
+      assert.equal(typeof workflows.browserVerificationFor, 'function');
+    `], { cwd: consumerDirectory });
 
     for (const name of archives.keys()) {
       const installed = JSON.parse(
@@ -1411,6 +1423,15 @@ async function main() {
     console.log(
       'Clean offline consumer passed with TypeScript 7 and 6, offline-review.ts, described-team.ts, safe-change.ts, the compiled feature-delivery.ts real-engine example, the three packed team examples, forge-helper.ts, the outside graph, the pipeline executor example, the review loop, the callback gate, proof-bound approval, the turn-taking executor example, durable storage, safe node attempts, the supervised runner, both preflight examples, 17 memory cases, both memory adapters, and an RDC pick over packed Markdown sources.',
     );
+
+    if (process.env.OBVERSA_PACKED_BROWSER === '1') {
+      run('pnpm', ['add', '--offline', '--ignore-scripts', '--save-dev', '--save-exact', 'playwright-core@1.56.1'], { cwd: consumerDirectory });
+      const report = JSON.parse(run(process.execPath, ['dist/browser-verification.js'], {
+        cwd: consumerDirectory, env: { OBVERSA_BROWSER_REQUIRED: '1' },
+      }));
+      assert.equal(report.status, 'verified');
+      console.log('The packed browser example verified the changed screen in Chromium.');
+    }
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

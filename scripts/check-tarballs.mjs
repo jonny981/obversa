@@ -565,6 +565,7 @@ export const EXPECTED_FILES = {
     'package/assets/ticket/questions/review.ts',
     'package/assets/ticket/run.ts',
     'package/assets/ticket/workflow.ts',
+    'package/dist/browser-verification.d.ts',
     'package/dist/builder-evidence.d.ts',
     'package/dist/obligation-proof.d.ts',
     'package/dist/test-evidence-paths.d.ts',
