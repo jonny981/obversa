@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createCallbackGate, kickback, type JobContext, type Outcome } from '@obversa/runtime';
+import { openSessionFinish } from './session-finish.js';
 import type { TicketCandidate } from './ticket-delivery.js';
 
 type Answer = { decision: 'approve' | 'stop' } | { decision: 'send_back'; instructions: string };
@@ -60,7 +61,7 @@ export function ticketSessionCommand(runner: string, ticket: string, request: st
   return ['pnpm', '--dir', process.cwd(), 'exec', 'tsx', runner, 'session', verb, ticket, request].map(quote).join(' ');
 }
 
-export async function openTicketSession(command: string, directory: string, opener: 'cmux' | 'terminal' = 'cmux'): Promise<string> {
+export async function openTicketSession(command: string, directory: string, opener: 'cmux' | 'terminal' = 'cmux', focus = true): Promise<string> {
   const fallback = 'Open the outcome session in a terminal:\n' + command;
   const parent = process.env.CMUX_SURFACE_ID;
   if (opener === 'terminal' || !parent) return fallback;
@@ -74,7 +75,7 @@ export async function openTicketSession(command: string, directory: string, open
     return 'Reopened the outcome review in ' + previous;
   }
 
-  const result = spawnSync('cmux', ['--id-format', 'uuids', 'new-split', 'right', '--surface', parent, '--focus', 'true'], { encoding: 'utf8' });
+  const result = spawnSync('cmux', ['--id-format', 'uuids', 'new-split', 'right', '--surface', parent, '--focus', String(focus)], { encoding: 'utf8' });
   const surface = /^OK ([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\b/i.exec(result.stdout ?? '')?.[1];
   if (!surface) return fallback;
   try {
@@ -91,11 +92,14 @@ export async function openTicketSession(command: string, directory: string, open
   return fallback;
 }
 
-/** Only the host reads the finish command. The interactive agent receives no submission tool. */
-export async function joinTicketSession(directory: string, evidence: string, finish: (answer: Answer) => Promise<void>): Promise<void> {
+/** The session host validates and saves a decision before closing the discussion. */
+export async function joinTicketSession(directory: string, evidence: string, finish: (answer: Answer) => Promise<void>, promptUrl = new URL('../assets/ticket/prompts/session.md',import.meta.url), reviewedDiff?: string, ownerPage?: string): Promise<'pending' | void> {
   if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error('Open the session in an interactive terminal.');
   await mkdir(directory, { recursive: true, mode: 0o700 });
-  await writeFile(join(directory, 'outcome.md'), evidence, { mode: 0o600 });
+  const sessionEvidence = ownerPage ?? (reviewedDiff === undefined ? evidence :
+    '# Read the reviewed patch in reviewed.diff\n\nUse the session copy of the patch.\n\n' + evidence);
+  if (reviewedDiff !== undefined) await writeFile(join(directory,'reviewed.diff'), reviewedDiff, { mode: 0o600 });
+  await writeFile(join(directory, 'outcome.md'), sessionEvidence, { mode: 0o600 });
   const identityFile = join(directory, 'claude-session');
   let session: string;
   let resume = true;
@@ -106,13 +110,36 @@ export async function joinTicketSession(directory: string, evidence: string, fin
     await writeFile(identityFile, session, { flag: 'wx', mode: 0o600 });
     resume = false;
   }
-  console.log(evidence + '\n\nDiscuss this outcome with Claude. Leave the chat with /exit to return here. ' + guidance);
+  const instructions = (await readFile(promptUrl,'utf8')).trim();
+  const prompt = reviewedDiff === undefined ? instructions : instructions +
+    '\n\nUse the reviewed.diff file in this session folder for the exact reviewed change.';
+  if (!instructions) throw new Error('The session prompt is empty: ' + promptUrl);
+  const command = await readFile(new URL('../assets/runtime/finish-outcome.md', import.meta.url), 'utf8');
+  console.log(sessionEvidence);
+  console.log('\nDiscuss the outcome with Claude. Type /finish in the chat to choose a decision.');
+  let recorded: Answer | undefined;
+  const commit = async (answer: Answer) => { await finish(answer); recorded = answer; };
   for (;;) {
     const args = resume ? ['--resume', session] : ['--session-id', session];
-    const agent = spawn('claude', [...args, '--tools', 'Read', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
-      '--permission-mode', 'dontAsk', 'Read outcome.md. Discuss the customer outcome and evidence with the owner. The host records their decision after /exit.'],
-    { cwd: directory, stdio: 'inherit' });
-    const code = await new Promise<number | null>((resolve, reject) => { agent.once('error', reject); agent.once('exit', resolve); });
+    const host = await openSessionFinish({ cwd: directory, sessionId: session, command,
+      parse: args => finishOutcome('/finish ' + args), commit });
+    console.log(host.notice);
+    let code: number | null;
+    try {
+      const agent = spawn('claude', [...args, '--setting-sources', 'project', '--settings', host.statusLineSettings, '--tools', 'Read', '--allowedTools', 'Read,mcp__session_finish__finish',
+        '--strict-mcp-config', '--mcp-config', host.mcpConfig, '--permission-mode', 'dontAsk', prompt],
+      { cwd: directory, stdio: 'inherit' });
+      const closed = new Promise<number | null>((ok, fail) => { agent.once('error', fail); agent.once('close', ok); });
+      const result = await Promise.race([closed.then(code => ({ code })), host.finished.then(() => 'recorded' as const)]);
+      if (result === 'recorded') {
+        agent.kill('SIGTERM');
+        const timeout = setTimeout(() => agent.kill('SIGKILL'), 3000);
+        try { await closed; } finally { clearTimeout(timeout); }
+        break;
+      }
+      code = result.code;
+    } finally { await host.close(); }
+    if (recorded) break;
     if (code !== 0) {
       if (resume && code !== null) {
         const terminal = createInterface({ input: process.stdin, output: process.stdout });
@@ -127,23 +154,12 @@ export async function joinTicketSession(directory: string, evidence: string, fin
       }
       throw new Error('Interactive Claude exited before the review finished. The issue is still waiting.');
     }
-    resume = true;
-    const terminal = createInterface({ input: process.stdin, output: process.stdout });
-    let answer: Answer | undefined;
-    try {
-      for (;;) {
-        const line = await terminal.question(guidance + ' Type /chat to continue discussing.\n> ');
-        if (line.trim() === '/chat') break;
-        try { answer = finishOutcome(line); break; }
-        catch (error) { console.error((error as Error).message); }
-      }
-    } finally { terminal.close(); }
-    if (!answer) continue;
-    await finish(answer);
-    console.log('Recorded ' + answer.decision + ' for this outcome.');
-    if (process.env.OBVERSA_REVIEW_SURFACE && process.env.OBVERSA_REVIEW_SURFACE.toLowerCase() === process.env.CMUX_SURFACE_ID?.toLowerCase()) {
-      spawnSync('cmux', ['close-surface', '--surface', process.env.OBVERSA_REVIEW_SURFACE]);
-    }
-    return;
+    console.log('Outcome still pending. Reopen the discussion to finish.');
+    return 'pending';
+  }
+  if (!recorded) throw new Error('No decision was recorded. Reopen the outcome session.');
+  console.log(recorded.decision === 'send_back' ? 'Recorded send-back: ' + recorded.instructions : 'Recorded ' + recorded.decision + ' for this outcome.');
+  if (process.env.OBVERSA_REVIEW_SURFACE && process.env.OBVERSA_REVIEW_SURFACE.toLowerCase() === process.env.CMUX_SURFACE_ID?.toLowerCase()) {
+    spawnSync('cmux', ['close-surface', '--surface', process.env.OBVERSA_REVIEW_SURFACE]);
   }
 }

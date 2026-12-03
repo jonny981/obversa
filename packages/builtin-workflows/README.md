@@ -72,7 +72,13 @@ pnpm exec tsx ticket-workflow/run.ts session open TICKET REQUEST_ID
 
 The overview lists the delivered change and a join command for each issue waiting for your review. Open any issue in the list. Skipped issues stay pending.
 
-Inside cmux, the discussion opens in its own pane. In another terminal, run the printed join command. Read the builder’s report and check results, then discuss them with Claude. Use `/exit` to return to the session prompt. Type `/finish approve` to accept this change, `/finish send-back` followed by your instructions to ask for a revision, or `/finish stop` to stop the ticket. Run the project again to act on your answer. Other eligible tickets can proceed while one waits. GitHub confirms the approved commit landed before the tracker marks the ticket delivered. [Ticket delivery setup and recovery](https://obversa.ai/docs/packages/builtin-workflows#ticket-delivery)
+Inside cmux, the discussion opens in its own pane. In another terminal, run the printed join command. Read the builder’s report and check results, then discuss them with Claude. Type one command in the chat to record your decision and close the session.
+
+- **Accept the change** with `/finish approve`.
+- **Request a revision** with `/finish send-back` followed by what you want changed.
+- **Stop the ticket** with `/finish stop`.
+
+Typing `/finish` on its own shows the choices. Run the project again to act on your answer. Other eligible tickets can proceed while one waits. GitHub confirms the approved commit landed before the tracker marks the ticket delivered. [Ticket delivery setup and recovery](https://obversa.ai/docs/packages/builtin-workflows#ticket-delivery)
 
 ## What it does not do
 

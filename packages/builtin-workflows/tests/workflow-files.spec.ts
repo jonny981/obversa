@@ -154,5 +154,7 @@ it('references each copied prompt from the workflow and each optional question f
     expect(Object.values(observedDecisions).some(node => node.questions === questions)).toBe(true);
     files.add(path);
   }
+  const { settings } = await import('../assets/ticket/obversa.config.js');
+  files.add(settings.sessionPrompt);
   expect(copied.sort()).toEqual([...files].sort());
 });

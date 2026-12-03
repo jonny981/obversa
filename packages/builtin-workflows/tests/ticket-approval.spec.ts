@@ -20,17 +20,19 @@ it.each(['approve', 'stop'] as const)('records %s against the requested approval
   await callbacks.post(ask);
   const open = vi.fn();
   const approvals = vi.fn(() => Promise.resolve(callbacks));
-  const settings = settingsFor({ approvals, open });
+  const sessionOutcome=vi.fn(async()=> 'The verified owner page.');
+  const settings = { ...settingsFor({ approvals, open }), sessionOutcome };
   const bindings = vi.spyOn(settings, 'bindings');
   const declaration = {} as Parameters<typeof projectMain>[1];
   const messages = vi.spyOn(console, 'log').mockImplementation(() => {});
-  const session = vi.spyOn(sessions, 'joinTicketSession').mockImplementation(async (_dir, _question, finish) => finish({ decision }));
+  const session = vi.spyOn(sessions, 'joinTicketSession').mockImplementation(async (_dir, _question, finish, _prompt, _patch, page) => {expect(page).toBe('The verified owner page.'); return finish({ decision });});
   try {
     expect(await projectMain(workflow, declaration, settings, ['session', 'join', 'A & B', ask.requestId])).toBe(0);
   } finally {
     messages.mockRestore();
     session.mockRestore();
   }
+  expect(sessionOutcome).toHaveBeenCalledWith(ask);
   expect(bindings).toHaveBeenCalledWith(expect.objectContaining({ records: '/tmp/an operator folder/records' }));
   expect(approvals).toHaveBeenCalledWith('A & B');
   expect(open).not.toHaveBeenCalled();
@@ -157,4 +159,42 @@ it('lists saved outcomes across issues without starting workers, claiming reques
     log.mockRestore();
     await rm(root, { recursive: true, force: true });
   }
+});
+
+it('passes a host-verified diff to the exact pending outcome session', async () => {
+  const callbacks = createCallbackClient();
+  const ask = request('approved commit');
+  await callbacks.post(ask);
+  const sessionDiff = vi.fn(async () => 'diff --git a/result b/result\n+approved bytes\n');
+  const settings = { ...settingsFor({ approvals: async () => callbacks }), sessionDiff };
+  const join = vi.spyOn(sessions, 'joinTicketSession').mockResolvedValue();
+  try {
+    expect(await projectMain(workflow, {} as Parameters<typeof projectMain>[1], settings,
+      ['session', 'join', 'A & B', ask.requestId])).toBe(0);
+    expect(sessionDiff).toHaveBeenCalledWith(ask);
+    expect(join).toHaveBeenCalledWith(expect.stringContaining('/sessions/'), ask.decisionText,
+      expect.any(Function), undefined, 'diff --git a/result b/result\n+approved bytes\n', undefined);
+    expect(await callbacks.listPending()).toEqual([ask]);
+  } finally { join.mockRestore(); }
+});
+
+it.each([
+  ['continue ticket repairs','approve',{approved:true,note:'Check the returned finding against AC-8.'}],
+  ['continue ticket repairs','send_back',{approved:true,note:'My own instruction.'}],
+  ['continue ticket repairs','stop',{approved:false}],
+  ['outcome','approve',{approved:true}],
+] as const)('records the supplied repair note only for plain approve (%s, %s)',async(gateId,decision,expected)=>{
+  const callbacks=createCallbackClient();
+  const ask=createCallbackGate({gateId,gateVersion:1,decisionText:'Decision?',input:{ticket:'A'},
+    responseSchema:{type:'object',required:['approved'],properties:{approved:{type:'boolean'},note:{type:'string'}}}});
+  await callbacks.post(ask);
+  const sessionApprovalNote=vi.fn(()=> 'Check the returned finding against AC-8.');
+  const settings={...settingsFor({approvals:async()=>callbacks}),sessionApprovalNote};
+  const session=vi.spyOn(sessions,'joinTicketSession').mockImplementation(async(_dir,_question,finish)=>
+    finish(decision==='send_back'?{decision,instructions:'My own instruction.'}:{decision}));
+  try {
+    expect(await projectMain(workflow,{} as Parameters<typeof projectMain>[1],settings,['session','join','A',ask.requestId])).toBe(0);
+  } finally {session.mockRestore();}
+  expect((await callbacks.history(ask.requestId)).at(-1)).toMatchObject({kind:'callback-submitted',response:expected});
+  expect(sessionApprovalNote).toHaveBeenCalledTimes(gateId==='continue ticket repairs' && decision==='approve'?1:0);
 });

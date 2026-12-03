@@ -41,3 +41,7 @@ export { renderTicketMermaid } from './ticket-mermaid.js';
 export { decisionJob, evaluateDecision, validateDecisionQuestions, validateDecisionSeat, type DecisionQuestions, type DecisionValues } from './typed-decision.js';
 export { block, branch, pass, renderBlockMermaid, type Block } from './factory-block.js';
 export type { IssueComposition, TicketBrief } from './ticket-issue.js';
+
+export { openTicketSession } from './ticket-session.js';
+
+export { openSessionFinish } from './session-finish.js';

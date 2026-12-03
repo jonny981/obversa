@@ -19,6 +19,7 @@ const deployment = {
 } satisfies ProductionProject;
 
 export const settings = {
+  sessionPrompt: './prompts/session.md',
   engines: {
     claude: { adapter: 'claude-cli', model: 'claude-sonnet-4-5' },
     codex: { adapter: 'codex-cli', model: 'gpt-5.6-luna' },

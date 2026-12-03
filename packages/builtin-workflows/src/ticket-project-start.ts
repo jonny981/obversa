@@ -233,12 +233,16 @@ export async function projectMain(workflow: URL, declaration: Declaration, setti
       if (mode === 'open') {
         console.log(await openTicketSession(ticketSessionCommand(resolve(process.argv[1]!), issue, id, 'join'), directory, settings.sessionOpener));
       } else {
-        await joinTicketSession(directory, request.decisionText, async answer => {
+        const result = await joinTicketSession(directory, request.decisionText, async answer => {
+          const repairGate = request.gateId === 'continue ticket repairs';
+          const note = answer.decision === 'send_back' ? answer.instructions
+            : repairGate && answer.decision === 'approve' ? settings.sessionApprovalNote?.(request) : undefined;
           const response = validateCallbackResponse({ approved: true }, request.responseSchema).ok
-            ? { approved: answer.decision === 'approve' || (request.gateId === 'continue ticket repairs' && answer.decision === 'send_back'), ...(answer.decision === 'send_back' && { note: answer.instructions }) }
+            ? { approved: answer.decision === 'approve' || (repairGate && answer.decision === 'send_back'), ...(note && { note }) }
             : answer;
           await answerTicketRequest(workflow, settings, issue, id, response, false);
-        });
+        }, settings.sessionPrompt ? new URL(settings.sessionPrompt, workflow) : undefined, await settings.sessionDiff?.(request), await settings.sessionOutcome?.(request));
+        if (result === 'pending') return 75;
       }
       return 0;
     }

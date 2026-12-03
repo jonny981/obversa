@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { digestJson, type JsonValue } from '@obversa/api';
-import { fnJob, pipeline, run, type JobContext, type Outcome, type RunCallbacks, type RunOptions, type TeamSeat } from '@obversa/runtime';
+import { fnJob, pipeline, run, type CallbackRequest, type JobContext, type Outcome, type RunCallbacks, type RunOptions, type TeamSeat } from '@obversa/runtime';
 
 import { ticketDelivery, type TicketDeliveryConfig } from './ticket-delivery.js';
 import { readContinuePrompt, readPrompt, renderPrompt } from './workflow-files.js';
@@ -74,6 +74,11 @@ export function dag(first: Ticket | Block<never, unknown>, ...rest: Block<never,
 export const defineJob = (job: Project & { readonly kind: 'loop' }) => job;
 
 export interface ProjectSettings {
+  /** Load the already-reviewed patch for this pending outcome, when the host has it. */
+  readonly sessionDiff?: (request: CallbackRequest) => Promise<string | undefined>;
+  readonly sessionPrompt?: string;
+  readonly sessionOutcome?: (request: CallbackRequest) => Promise<string | undefined>;
+  readonly sessionApprovalNote?: (request: CallbackRequest) => string | undefined;
   readonly sessionOpener?: 'cmux' | 'terminal';
   readonly engines: Readonly<Record<string, { readonly adapter: string; readonly model: string }>>;
   readonly intake?: { readonly excludeBlocked: boolean };
