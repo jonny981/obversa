@@ -91,7 +91,7 @@ it.skipIf(!executablePath && !process.env.OBVERSA_BROWSER_REQUIRED)('drives a re
       finally { await session.close(); }
     });
   } finally { await browser.close(); await new Promise<void>(resolve => server.close(() => resolve())); }
-});
+}, 60_000); // a real browser start is slow on a cold machine
 
 it('preserves the observed defect when another screen cannot start', async () => {
   await fixture(async (records, candidate, ctx) => {
