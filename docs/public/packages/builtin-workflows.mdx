@@ -139,6 +139,27 @@ Configure a Git author name and email. The included `operator-bindings.ts` opens
 
 When using `obligationReview`, a host can supply `browserVerification`. Its `affected` function checks the full change for user-facing screens, including shared UI dependencies. Its `verify` function opens the affected screens and returns the exact Git tree, what it clicked and saw, and paths to screenshots saved with the ticket. A verified flow supplies proof. An observed defect goes to the builder. If an app cannot run, the owner sees the reason and any evidence from screens the host could open.
 
+### Verify ticket evidence
+
+Use `obligationProofReview` when a ticket needs proof for each agreed requirement. The project supplies the list of requirements, a reader that locates evidence, and a runner for named tests. The workflow checks the reader's evidence against the Git tree that passed the ticket checks.
+
+Choose the files your runner may execute. In this project, only files under `test/unit` in a workspace package qualify. `resolveTestPaths` reads the given Git tree and rejects unsafe paths, links and ambiguous short names. A package hint can disambiguate two files with the same suffix.
+
+This example accepts full repository paths in builder reports. When your project accepts short names, resolve them before passing a file to the verifier. For example, `resolveTestPaths(cwd, tree, layout)('test/unit/example.test.ts', 'packages/example')` returns the matching tracked path when the package hint identifies one eligible file. An unresolved path receives no credit.
+
+```ts examples/obligation-proof.proof.ts (excerpt)
+    checkBuilderReport: (text, obligations) => builderEvidence(text, obligations, layout).problems,
+    async runTests(request, ctx) {
+      assert.equal(resolveTestPaths(ctx.workspace.dir, request.tree, layout)(request.file), file);
+      assert.deepEqual(request.cases, [title]);
+```
+
+The project invokes a project-approved runner in the checked worktree. It returns the checked `tree`, the repository-relative `file`, and one `{ title, status, output }` receipt for each requested case that ran. Count a case only when the runner reports that exact title. A command that exits zero without running the requested case supplies no proof. Give the test process the same permissions and environment as your normal trusted checks.
+
+`checkBuilderReport` checks one fenced `requirement-evidence` JSON table. Each required row has an `id` and exactly one evidence field. Use `tests` for named cases, `existing` for an exact file quote, `manual` for a human check, or `open` when evidence is missing. The parser returns row-specific problems and can map test rows to the `criterion-tests` format. This is a format check. The workflow still needs independent evidence to credit the requirement. With `reportCorrectionPrompt` configured, the workflow can request a read-only correction from the same builder session while the session is available.
+
+`concreteCases` expands single `%s` and `%j` substitutions in literal Vitest tables. It leaves dynamic declarations and unsupported title formats for the runner. The runner's observed titles determine what passed.
+
 ### Validate and run
 
 From the project root, run validation with `tsx` installed. It reads the declaration and its files, then calls the binding function with the resolved directories. Validation leaves ticket polling, worktrees and model calls to the run. The binding function can check the integrations it opens.

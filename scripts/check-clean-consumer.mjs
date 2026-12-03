@@ -876,6 +876,7 @@ async function main() {
       join(consumerDirectory, 'proof-bound-approval.ts'),
     );
     await copyFile(storageExamplePath, join(consumerDirectory, 'durable-storage.ts'));
+    await copyFile(join(root, 'examples', 'obligation-proof.proof.ts'), join(consumerDirectory, 'obligation-proof.proof.ts'));
     await copyFile(proofCacheExamplePath, join(consumerDirectory, 'proof-cache.ts'));
     await copyFile(attemptExamplePath, join(consumerDirectory, 'safe-node-attempt.ts'));
     await copyFile(turnTakingExamplePath, join(consumerDirectory, 'turn-taking.ts'));
@@ -1096,6 +1097,7 @@ async function main() {
     const directRunChild = run('pnpm', ['exec', 'tsx', 'run-child.ts'], {
       cwd: consumerDirectory,
     }).trim();
+    assert.deepEqual(JSON.parse(run(process.execPath, ['dist/obligation-proof.proof.js'], { cwd: consumerDirectory })), { status: 'pass', executedCases: 1 });
     const compiledTeamPair = JSON.parse(
       run(process.execPath, ['dist/teams/writer-reviewer-pair.proof.js'], { cwd: consumerDirectory }),
     );

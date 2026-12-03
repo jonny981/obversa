@@ -45,3 +45,6 @@ export type { IssueComposition, TicketBrief } from './ticket-issue.js';
 export { openTicketSession } from './ticket-session.js';
 
 export { openSessionFinish } from './session-finish.js';
+export { obligationProofReview, type ObligationProofOptions, type ObligationProofPart, type ProofInspection, type ProofObligation } from './obligation-proof.js';
+export { builderEvidence, type BuilderEvidenceRow, type NamedTestEvidence } from './builder-evidence.js';
+export { resolveTestPaths, concreteCases, isEvidencePath, isReportedCase, type TestEvidenceLayout } from './test-evidence-paths.js';

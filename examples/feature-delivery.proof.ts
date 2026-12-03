@@ -151,6 +151,7 @@ try {
     cwd: workspace,
     env: {
       ...process.env,
+      GROK_HOME: join(bin, 'grok-home'),
       PATH: `${bin}:${process.env.PATH ?? ''}`,
     },
     timeoutMs: 120_000,

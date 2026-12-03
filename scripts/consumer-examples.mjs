@@ -8,6 +8,7 @@
  * than a claim in prose. Add a file here when a page quotes it.
  */
 export const CONSUMER_EXAMPLES = Object.freeze([
+  'obligation-proof.proof.ts',
   'offline-review.ts',
   'feature-delivery.ts',
   'feature-team.ts',

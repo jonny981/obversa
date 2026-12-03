@@ -1858,3 +1858,29 @@ it.each(['backend','verified','unavailable','partial','selector failure','stale'
   statusOf(await run(ticketDelivery(config),{cwd:f.cwd,recordTo,resume:true})).toBe('pass');
   expect(trees).toHaveLength(mode==='backend'||mode==='selector failure'?0:mode==='stale after repair'?2:1);
 });
+
+it('freezes the proof parts once, repairs an omitted report entry and resumes the same checked approval',async()=>{
+  const {obligationProofReview}=await import('../src/obligation-proof.js');
+  const f=await fixture();
+  const body=scriptedEngine('writer',[async(req,round)=>{
+    await writeFile(join(req.cwd!,'result.txt'),'ready '+round);
+    return round===1?'Checked mail.':'Checked mail and pickup.';
+  }]);
+  const doneList=vi.fn(async()=>[{id:'AC-1',text:'Show supported methods and save a result.',parts:[
+    {id:'result',kind:'source' as const,description:'The result is ready.',paths:['result.txt']},
+    {id:'methods',kind:'report' as const,description:'Name the checked methods.',names:['mail','pickup']},
+  ]}]);
+  const review=obligationProofReview({doneList,expectedCriteria:1,inspect:async input=>[{verdict:'met',id:'AC-1',parts:{
+    result:{kind:'source',path:'result.txt',quote:'ready'},methods:{kind:'report',quote:input.builderReport},
+  }}]});
+  const options={cwd:f.cwd,recordTo:join(f.dir,'record.jsonl')};
+  const config={...f.config,loop:{...f.config.loop,body:seat(body,'writer')},obligationReview:review};
+  f.signoff.mockResolvedValueOnce({status:'paused'});
+  statusOf(await run(ticketDelivery(config),options)).toBe('paused');
+  expect(body.calls).toHaveLength(2);
+  expect(body.calls[1]!.prompt).toContain('pickup');
+  expect(f.signoff.mock.calls[0]![1]).toContain('All obligations met in 1 repair round');
+  expect(await readFile(options.recordTo,'utf8')).toContain('Name the checked methods.');
+  statusOf(await run(ticketDelivery(config),{...options,resume:true})).toBe('pass');
+  expect(doneList).toHaveBeenCalledOnce();expect(body.calls).toHaveLength(2);
+});

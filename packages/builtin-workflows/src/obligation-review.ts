@@ -1,6 +1,20 @@
 import type { JobContext } from '@obversa/runtime';
 
-interface Obligation { id: string; text: string }
+type Search = {path:string; literal:string};
+type Part = {
+  id:string; description:string;
+  /** The part applies when this literal occurs in the specified checked file or directory. */
+  when?:Search;
+  /** Each entry must occur in the supporting evidence. */
+  names?:readonly string[];
+};
+export type ObligationProofPart = Part & (
+  | {kind:'source'|'test'; paths:readonly string[]}
+  | {kind:'report'}
+  | ({kind:'absence'} & Search)
+);
+
+interface Obligation { id: string; text: string; parts?: readonly ObligationProofPart[] }
 type Evidence = Readonly<Record<string, readonly string[]>>;
 interface ReviewSource { ticket: string; brief: string; projectRules: string }
 export interface CheckReceipt { command: string; status: 'pass' | 'fail'; output: string }
@@ -71,7 +85,7 @@ export function checkedDoneList(rows: readonly Obligation[], expected?:number): 
       throw Error('The prepared done list must contain exactly AC-1 through AC-'+expected+' from the agreed brief.');
     }
   }
-  return rows.map(({id,text}) => ({id,text}));
+  return rows.map(({id,text,parts}) => parts === undefined ? {id,text} : {id,text,parts:structuredClone(parts)});
 }
 
 export function collectAssessment(ledger: ObligationLedger, answer: Awaited<ReturnType<ObligationReview['assess']>>, discovery: boolean) {
