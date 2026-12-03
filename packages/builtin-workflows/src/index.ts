@@ -25,7 +25,7 @@ export type {
   TeamInput,
   TestCommand,
 } from './types.js';
-export { reviewedBuild, ticketBuild, ticketDelivery, type ReviewedCommit, type TicketCandidate, type TicketDeliveryConfig } from './ticket-delivery.js';
+export { reviewedBuild, ticketBuild, ticketDelivery, type BrowserProof, type ReviewedCommit, type TicketCandidate, type TicketDeliveryConfig } from './ticket-delivery.js';
 export { readPrompt, renderPrompt, loadPrompt, loadQuestion, type WorkflowFile } from './workflow-files.js';
 export {
   agentCheck, agentJob, commandSucceeds, curate, dag, defineJob, humanGate,

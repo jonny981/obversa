@@ -39,7 +39,8 @@ export function ticketProgress(ticket: string, writer: string, report?: (line: s
         const ran = started.delete(node);
         if (outcome.status === 'pass') {
           if (node.startsWith('review-') && node !== 'review-change') reviewers.add(role);
-          report?.(prefix + (ran ? ' · passed' : ' · reused'));
+          const detail = node === 'checks' && outcome.summary ? outcome.summary : ran ? 'passed' : 'reused';
+          report?.(prefix + ' · ' + detail);
         } else if (outcome.revision?.target) {
           report?.(prefix + ' · sent back to ' + outcome.revision.target);
         } else if (wasEntered || outcome.status === 'paused') {
@@ -52,7 +53,7 @@ export function ticketProgress(ticket: string, writer: string, report?: (line: s
             else action = ' Restart retries ' + role + (node.startsWith('review-') && reuse ? ' and reuses ' + reuse : '') + '.';
           }
           stopped = { ...outcome, summary: prefix + ' · ' + reason + action };
-          report?.(prefix + ' · ' + outcome.status);
+          report?.(prefix + ' · ' + (outcome.status==='paused' && reason.startsWith('Host check stopped:') ? reason : outcome.status));
         }
       }
     },

@@ -14,7 +14,8 @@ const exec = promisify(execFile);
 const fullOid = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
 
 /** Keep reviewed commits and detached ticket worktrees in Git. A remote host supplies the base ref on first open. */
-export function ticketRepository(root: string, ref: string, destination: string, fetchBase?: () => Promise<void>) {
+export function ticketRepository(root: string, ref: string, destination: string, fetchBase?: () => Promise<void>,
+  createCheckpoint?: (candidate: TicketCandidate, signal: AbortSignal) => Promise<string>) {
   const repository = realpathSync(root);
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
 
@@ -112,7 +113,10 @@ export function ticketRepository(root: string, ref: string, destination: string,
       if (candidate.commit !== undefined) throw new Error('The candidate commit has no checkpoint.');
       if (tip !== candidate.base) throw new Error('The target branch moved after the candidate was built.');
 
-      const commit = await createCommit(candidate, digest, signal);
+      const commit = createCheckpoint ? await createCheckpoint(candidate, signal) : await createCommit(candidate, digest, signal);
+      if (createCheckpoint && (!fullOid.test(commit) || !await matchesCandidate(commit, candidate, signal))) {
+        throw new Error('The checkpoint hook changed the reviewed tree or parent. Run the checks again.');
+      }
       try {
         await updateRefs([`verify ${ref} ${candidate.base}`, `create ${saved} ${commit}`], signal);
       } catch (cause) {

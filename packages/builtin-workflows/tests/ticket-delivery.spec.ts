@@ -4,8 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, expect, it, vi } from 'vitest';
-import { createCallbackClient, run, type Outcome } from '@obversa/runtime';
+import { approval, createCallbackClient, kickback, run, type Outcome } from '@obversa/runtime';
 import { ticketDelivery, type TicketCandidate, type TicketDeliveryConfig } from '../src/ticket-delivery.js';
+import { ticketProgress } from '../src/ticket-progress.js';
 import { scriptedEngine, seat } from './scripted-engine.js';
 
 // These integration cases create linked worktrees and run real commands across several rounds.
@@ -78,6 +79,18 @@ it('stops red checks before review, signoff and landing', async () => {
   expect(f.land).not.toHaveBeenCalled();
 });
 
+it.each([true,false])('asks the owner only for a diagnosed check blocker (%s)',async blocked=>{
+  const f=await fixture();
+  const callbacks=createCallbackClient();
+  const review=seat(scriptedEngine('reader',[()=> '{"findings":[]}']), 'reader');
+  const reason='settings.spec.ts did not run because apps/api/.env is missing. Remaining suites are unverified.';
+  const job=ticketDelivery({...f.config, checkBlocker:async()=>blocked ? reason : undefined,
+    loop:{...f.config.loop,review,until:[{command:process.execPath,args:['-e','process.exit(Number(require("fs").readFileSync("result.txt"))===1 ? 1 : 0)']}]}});
+  statusOf(await run(job,{cwd:f.cwd,callbacks})).toBe(blocked?'paused':'pass');
+  expect(f.builder.calls.length).toBe(blocked?1:2);
+  if(blocked) expect((await callbacks.listPending())[0]?.decisionText).toContain(reason);
+});
+
 it('resumes pending signoff without asking the team again and refuses changed bytes', async () => {
   const f = await fixture();
   f.signoff.mockResolvedValueOnce({ status: 'paused', summary: 'Waiting for a person' });
@@ -110,6 +123,64 @@ it.each([[false, false], [true, false], [false, true], [true, true]])('replays i
   statusOf(result).toBe(retrySafe ? 'pass' : 'paused');
   expect(f.land).toHaveBeenCalledTimes(retrySafe ? 2 : 1);
   expect(f.signoff).toHaveBeenCalledTimes(1);
+});
+
+it.each([false, true])('reruns interrupted checks on the saved build after opt-in (already waiting %s)', async waiting => {
+  const f = await fixture();
+  const reader = scriptedEngine('reader', [() => '{"findings":[]}']);
+  const checkLog = join(f.dir, 'check-calls.txt');
+  const until = [{ command: process.execPath, args: ['-e',
+    'require("fs").accessSync("result.txt"); require("fs").appendFileSync(process.argv[1], "checked\\n")',
+    checkLog] }];
+  const config = { ...f.config, loop: { ...f.config.loop, until, review: seat(reader, 'reader') } };
+  const callbacks = createCallbackClient();
+  const options = { cwd: f.cwd, callbacks, recordTo: join(f.dir, 'checks.jsonl') };
+  statusOf(await run(ticketDelivery(config), options)).toBe('pass');
+  const lines = (await readFile(options.recordTo, 'utf8')).trimEnd().split('\n');
+  const start = lines.findIndex(line => {
+    const event = JSON.parse(line);
+    return event.kind === 'dag:node' && event.node === 'checks' && event.phase === 'start';
+  });
+  expect(start).toBeGreaterThan(0);
+  await writeFile(options.recordTo, lines.slice(0, start + 1).join('\n') + '\n');
+  if (waiting) {
+    statusOf(await run(ticketDelivery(config), { ...options, resume: true })).toBe('paused');
+    expect(await callbacks.listPending()).toHaveLength(1);
+  }
+  statusOf(await run(ticketDelivery({ ...config, checksRetrySafe: true }), { ...options, resume: true })).toBe('pass');
+  expect(await callbacks.listPending()).toHaveLength(0);
+  expect(f.builder.calls).toHaveLength(1);
+  expect(reader.calls).toHaveLength(2);
+  expect(await readFile(checkLog, 'utf8')).toBe('checked\nchecked\n');
+});
+
+it.each(['build','review','criteria','signoff'])('recovers interrupted isolated ticket work at %s only after the host opts in', async stage => {
+  const f = await fixture();
+  const reader = scriptedEngine('reader',[()=> '{"findings":[]}']);
+  const builder = scriptedEngine('builder',[async (request,call) => {
+    if (call===2) expect(await readFile(join(request.cwd!,'result.txt'),'utf8')).toBe('partial');
+    await writeFile(join(request.cwd!,'result.txt'),'completed');
+    return 'built';
+  }]);
+  const criteria = vi.fn(async (): Promise<Outcome> => ({status:'pass'}));
+  const config = {...f.config,verifyCriteria:criteria,loop:{...f.config.loop,body:seat(builder,'builder'),review:seat(reader,'reader')}};
+  const callbacks=createCallbackClient();
+  const options={cwd:f.cwd,callbacks,recordTo:join(f.dir,'interrupted.jsonl')};
+  f.signoff.mockResolvedValue({status:'paused'});
+  statusOf(await run(ticketDelivery(config),options)).toBe('paused');
+  const lines=(await readFile(options.recordTo,'utf8')).trimEnd().split('\n');
+  const start=lines.findIndex(line=>{const e=JSON.parse(line); return e.kind==='dag:node' && e.node===stage && e.phase==='start';});
+  expect(start).toBeGreaterThan(0);
+  await writeFile(options.recordTo,lines.slice(0,start+1).join('\n')+'\n');
+  if (stage==='build') await writeFile(join(f.cwd,'result.txt'),'partial');
+  statusOf(await run(ticketDelivery(config),{...options,resume:true})).toBe('paused');
+  expect(await callbacks.listPending()).toHaveLength(1);
+  statusOf(await run(ticketDelivery({...config,isolatedWorkRetrySafe:true}),{...options,resume:true})).toBe('paused');
+  expect(await callbacks.listPending()).toHaveLength(0);
+  expect(builder.calls).toHaveLength(stage==='build'?2:1);
+  expect(await readFile(join(f.cwd,'result.txt'),'utf8')).toBe('completed');
+  expect(f.land).not.toHaveBeenCalled();
+  expect(f.signoff).toHaveBeenCalledTimes(2);
 });
 
 it('refuses a shared checkout and matching model families', async () => {
@@ -177,6 +248,23 @@ it('reopens the same approval wording after workflow files change', async () => 
   expect(f.memory).toHaveBeenCalledTimes(1);
 });
 
+it('uses and records edited operator wording on the next unfinished review while preserving the partial worktree',async()=>{
+  const f=await fixture();
+  const dir=join(f.dir,'templates');
+  await cp(new URL('../assets/ticket',import.meta.url),dir,{recursive:true});
+  await writeFile(join(dir,'review.md'),'Original {{projectRules}}');
+  const files={workflowUrl:pathToFileURL(join(dir,'workflow.ts')),build:'prompts/implement.md',approve:'prompts/approve.md',review:'review.md'};
+  const reader=scriptedEngine('reader',[()=> 'invalid',()=> '{"findings":[]}']);
+  const config={...f.config,projectRules:'initial rules',files,loop:{...f.config.loop,review:seat(reader,'reader')}};
+  const options={cwd:f.cwd,recordTo:join(f.dir,'edits.jsonl')};
+  statusOf(await run(ticketDelivery({...config,editablePrompts:{projectRules:'initial rules'}}),options)).toBe('fail');
+  await writeFile(join(dir,'review.md'),'Revised instructions: {{projectRules}}');
+  statusOf(await run(ticketDelivery({...config,editablePrompts:{projectRules:'revised rules'}}),{...options,resume:true})).toBe('pass');
+  expect(f.builder.calls).toHaveLength(1);
+  expect(reader.calls.at(-1)?.prompt).toContain('Revised instructions: revised rules');
+  expect(await readFile(options.recordTo,'utf8')).toContain('Operator updated review.md');
+});
+
 const safeCut = {
   check: 'cut', cut: 'Remove the duplicate formatting step.', path: 'result.txt', startLine: 1, endLine: 1, linesRemoved: 1,
   confidence: 'high', safety: 'The same value is written either way.', unused: true,
@@ -191,16 +279,19 @@ it('gives the writer the cut evidence and the person the full review summary', a
   const f = await fixture();
   const reader = scriptedEngine('reader', [() => JSON.stringify({ ...simplifyReport, findings: [{ ...safeCut, severity: 'block' }] })]);
   const { reviewKind: _kind, ...config } = f.config;
+  const callbacks=createCallbackClient();
   const result = await run(ticketDelivery({ ...config, projectRules: 'Keep input validation.', openItems: 'Check the exported name.',
     loop: { ...f.config.loop, review: seat(reader, 'reader') },
-  }), { cwd: f.cwd });
-  statusOf(result).toBe('pass');
+  }), { cwd: f.cwd, callbacks, onCallback:'exit' });
+  statusOf(result).toBe('paused');
+  const [request]=await callbacks.listPending();
+  expect(f.signoff).not.toHaveBeenCalled();
   expect(reader.calls[0]!.prompt).toContain('Keep input validation.');
   expect(reader.calls[0]!.prompt).toContain('Check the exported name.');
   expect(f.builder.calls[1]!.prompt).toContain(safeCut.safety);
-  expect(f.signoff.mock.calls[0]![1]).toContain('Keep the output contract.');
-  expect(f.signoff.mock.calls[0]![1]).toContain('Move the unrelated rename.');
-  expect(f.signoff.mock.calls[0]![1]).toContain(safeCut.searches[0]);
+  expect(request!.decisionText).toContain('Keep the output contract.');
+  expect(request!.decisionText).toContain('Move the unrelated rename.');
+  expect(request!.decisionText).toContain(safeCut.searches[0]);
 });
 
 it.each([
@@ -434,6 +525,7 @@ it('resumes the same builder and leads with the saved owner instruction after a 
   expect(prompt.indexOf(instructions)).toBeGreaterThanOrEqual(0);
   expect(prompt.indexOf(instructions)).toBeLessThan(prompt.indexOf('Work in the assigned worktree'));
   expect(reviewer.calls).toHaveLength(2);
+  expect(reviewer.calls[1]!.prompt).toContain(instructions);
   expect((await restart.callbacks.listPending())[0]!.digest).not.toEqual(request!.digest);
   expect(f.land).not.toHaveBeenCalled();
 });
@@ -584,6 +676,8 @@ it.each(['result.txt:1-1', 'result.txt:1-500', 'missing:1-1'])('holds only a ref
   statusOf(await run(ticketDelivery(wire), options)).toBe('paused');
   expect(verifier.calls).toHaveLength(2);
   expect(verifier.calls.every(call => call.workspaceMode === 'read' && !call.tools?.includes('edit'))).toBe(true);
+  expect(verifier.calls[0]!.prompt).toMatch(/Checked tree [a-f0-9]{40}/u);
+  expect(verifier.calls[0]!.prompt).toContain('pass: ' + process.execPath + ' -e require("fs").accessSync("result.txt")');
   expect(verifier.calls[0]!.prompt).toContain('First fault');
   expect(verifier.calls[0]!.prompt).not.toContain('Second fault');
   expect(f.builder.calls[1]!.prompt).toContain('Second fault');
@@ -760,6 +854,7 @@ it.each([false, true])('verifies each finding before comparing only the send-bac
     expect(prompt).toContain(longReport);
     expect(prompt).toContain('The comment explains the chosen value.');
   }
+  expect(verifier.calls[0]!.prompt).toContain('pass: ' + process.execPath + ' -e require("fs").accessSync("result.txt")');
   expect(verifier.calls[0]!.prompt).not.toContain(longReport);
   expect(verifier.calls[0]!.prompt).not.toContain('The comment explains the chosen value.');
   expect(builder.calls[1]!.prompt).toContain('Required repair');
@@ -767,6 +862,105 @@ it.each([false, true])('verifies each finding before comparing only the send-bac
   expect(builder.calls[1]!.prompt).toContain('Competing bare answer');
   expect(builder.calls[1]!.prompt).not.toContain('Earlier note');
   expect(builder.calls[1]!.prompt).not.toContain('Repeated repair');
+});
+
+it('checks acceptance criteria and reuses their evidence on restart even with zero reviewer findings', async () => {
+  const f = await fixture();
+  const reader = scriptedEngine('reader',[()=> '{"findings":[]}']);
+  const verifyCriteria = vi.fn(async (candidate: TicketCandidate): Promise<Outcome> => ({
+    status:'pass', summary:'All numbered requirements were checked on '+candidate.commit, data:{commit:candidate.commit},
+  }));
+  const job = ticketDelivery({...f.config, verifyCriteria,
+    loop:{...f.config.loop,review:seat(reader,'reader'),commit:true},checkpoint:async c=>commitTree(f,c.tree,[c.base])});
+  f.signoff.mockResolvedValueOnce({status:'paused'});
+  const options={cwd:f.cwd,recordTo:join(f.dir,'criteria.jsonl')};
+  statusOf(await run(job,options)).toBe('paused');
+  expect(verifyCriteria).toHaveBeenCalledTimes(1);
+  expect(verifyCriteria).toHaveBeenCalledWith(expect.anything(),expect.anything(),'built');
+  expect(f.signoff.mock.calls[0]![1]).toContain('All numbered requirements were checked on '+f.signoff.mock.calls[0]![0].commit);
+  statusOf(await run(job,{...options,resume:true})).toBe('pass');
+  expect(verifyCriteria).toHaveBeenCalledTimes(1);
+});
+
+it('holds the second proposed send-back on the same file with both findings and the builder reply', async () => {
+  const f = await fixture();
+  const reader = scriptedEngine('reader', [(_,n) => JSON.stringify({ ...simplifyReport, highConfidenceLines:0, findings:[{
+    check:'quality',path:'result.txt',startLine:1,endLine:1,
+    issue:n===1?'Wrong format':'Formatting still violates this constraint',
+    rule:'Use the approved `export.schema` format for all exports.',
+    evidence:'observed problem '+n, fix:n===1?'Change the output format':'Keep the schema-compliant output',
+  }] })]);
+  const job=ticketDelivery({...f.config,reviewKind:'delivery',loop:{...f.config.loop,review:seat(reader,'reader')}});
+  const callbacks=createCallbackClient();
+  const options={cwd:f.cwd,callbacks,recordTo:join(f.dir,'repeat-review.jsonl'),onCallback:'exit' as const};
+  statusOf(await run(job,options)).toBe('paused');
+  expect(f.builder.calls).toHaveLength(2);
+  expect(f.signoff).not.toHaveBeenCalled();
+  const [request]=await callbacks.listPending();
+  expect(request!.decisionText).toContain('observed problem 1');
+  expect(request!.decisionText).toContain('observed problem 2');
+  expect(request!.decisionText).toContain('built');
+  statusOf(await run(job,{...options,resume:true})).toBe('paused');
+  expect(await callbacks.listPending()).toHaveLength(1);
+  expect(f.builder.calls).toHaveLength(2);
+});
+
+it('starts all custom reviewers together, saves the successful reads and synthesises only after the failed read recovers', async () => {
+  const f=await fixture();
+  let started=0, released=false;
+  let release!:()=>void;
+  const allStarted=new Promise<void>(resolve=>{release=resolve;});
+  const calls=[0,0,0];
+  const roles=['one','two','three'].map((name,index)=>({
+    name,format:'findings' as const,prompt:'../assets/ticket/prompts/review-standards.md',
+    seat:seat(scriptedEngine(name,[async()=>{
+      calls[index]!++;
+      if (++started===3) { released=true;release(); }
+      await Promise.race([allStarted, new Promise<void>(resolve=>setTimeout(resolve, 3_000).unref())]);
+      if (!released) throw Error('Peer reviewers did not start');
+      if(index===1 && calls[index]===1) return 'invalid';
+      return JSON.stringify({findings:[{check:'quality',issue:name,fix:name,evidence:name,path:'result.txt',startLine:1,endLine:1}]});
+    }]),name),
+  }));
+  const synthesis=scriptedEngine('synth',[()=>JSON.stringify({items:roles.map(({name},i)=>({
+    sources:['F'+(i+1)],title:name,check:'quality',path:'result.txt',startLine:1,endLine:1,issue:name,evidence:name,fix:name,contradicts:[],
+  }))})]);
+  const verifier=scriptedEngine('verifier',[()=>JSON.stringify(verifierAnswer('refuted'))]);
+  const job=ticketDelivery({...f.config,reviewKind:'delivery',loop:{...f.config.loop,review:roles,
+    synthesise:{seat:seat(synthesis,'synth'),prompt:'../assets/ticket/prompts/synthesise-findings.md'},
+    verify:{seat:seat(verifier,'verifier'),prompt:'../assets/ticket/prompts/verify-item.md'}}});
+  const options={cwd:f.cwd,recordTo:join(f.dir,'parallel.jsonl')};
+  statusOf(await run(job,options)).toBe('fail');
+  expect(released).toBe(true);
+  expect(calls).toEqual([1,1,1]);
+  expect(synthesis.calls).toHaveLength(0);
+  statusOf(await run(job,{...options,resume:true})).toBe('pass');
+  expect(calls).toEqual([1,2,1]);
+  expect(synthesis.calls).toHaveLength(1);
+  expect(verifier.calls).toHaveLength(3);
+});
+
+it('attributes verified findings and both sides of a contradiction to their custom reviewers', async () => {
+  const f = await fixture();
+  const names = ['delivery', 'language', 'design'];
+  const reviewers = names.map((name, index) => ({
+    name, format: 'findings' as const, prompt: '../assets/ticket/prompts/review-standards.md',
+    seat: seat(scriptedEngine(name, [() => JSON.stringify({ findings: index < 2 ? [{ check: 'quality', path: 'result.txt', startLine: 1, endLine: 1, issue: name, evidence: 'At line one', fix: 'Requested by ' + name }] : [] })]), name),
+  }));
+  const synth = scriptedEngine('synth', [() => JSON.stringify({ items: names.slice(0,2).map((name,index) => ({
+    sources: ['F' + (index + 1)], title: name, check: 'quality', path: 'result.txt', startLine: 1, endLine: 1,
+    issue: name, evidence: 'At line one', fix: name, contradicts: ['F' + (2-index)],
+  })) })]);
+  const verifier = scriptedEngine('verifier', [(_, n) => JSON.stringify(verifierAnswer(n === 1 ? 'note_for_later' : 'refuted'))]);
+  const recordTo = join(f.dir,'panel.jsonl');
+  statusOf(await run(ticketDelivery({ ...f.config, reviewKind: 'delivery', loop: { ...f.config.loop, review: reviewers,
+    synthesise: {seat:seat(synth,'synth'),prompt:'../assets/ticket/prompts/synthesise-findings.md'},
+    verify: {seat:seat(verifier,'verifier'),prompt:'../assets/ticket/prompts/verify-item.md'},
+  } }), {cwd:f.cwd,recordTo})).toBe('pass');
+  const events = (await readFile(recordTo,'utf8')).trim().split('\n').map(line=>JSON.parse(line));
+  const audit = events.find(event=>event.node==='route-findings' && event.phase==='done').outcome.data;
+  expect(audit.reviewerVerdicts).toMatchObject({delivery:{note_for_later:1},language:{refuted:1},design:{send_back:0,note_for_later:0,refuted:0}});
+  expect(f.signoff.mock.calls[0]![1]).toMatch(/F1 \(delivery\)[\s\S]*F2 \(language\)/);
 });
 
 it.each([0, 1, 2])('retries invalid synthesis, verifies every source, and saves contradictions (%s invalid replies)', async failures => {
@@ -856,7 +1050,7 @@ it.each([['reader-model', true], ['unrelated-model', false], [null, false]] as c
 
 it.each([false, true])('shows the full builder report to all three reviewers and the exact commit message to the person (builder noted commit %s)', async namedCommit => {
   const f = await fixture();
-  const report = 'Keep the public contract. '.repeat(20) + 'This report ends here.';
+  const report = 'The builder claims checks were skipped. '.repeat(20) + 'This report ends here.';
   const writer = scriptedEngine('writer', [async req => {
     await writeFile(join(req.cwd!, 'result.txt'), 'verified');
     if (!namedCommit) return report;
@@ -875,6 +1069,8 @@ it.each([false, true])('shows the full builder report to all three reviewers and
   expect(readers.calls).toHaveLength(3);
   for (const call of readers.calls) {
     expect(call.prompt).toContain(report);
+    expect(call.prompt).toContain('Checked tree ' + f.signoff.mock.calls[0]![0].tree);
+    expect(call.prompt).toContain('pass: ' + process.execPath + ' -e require("fs").accessSync("result.txt")');
     expect(call.prompt).toContain(namedCommit ? 'The builder explains the change' : 'No commit message is available for this checked tree.');
   }
   expect(f.signoff.mock.calls[0]![1]).toContain(report);
@@ -1119,4 +1315,546 @@ it('keeps a substituted builder fresh and counts both providers in the repair', 
     usage: { kind: 'reported', inputTokens: 5, outputTokens: 3 },
   });
   expect(reader.calls.every((call) => !Object.hasOwn(call, 'sessionHandle'))).toBe(true);
+});
+
+it.each(['local','broader','new file','existing file','incomplete answer'] as const)('uses the previous full review for a repair and widens when needed (%s)',async mode=>{
+  const f=await fixture();
+  if(mode==='existing file') {
+    await writeFile(join(f.cwd,'untouched.txt'),'base');
+    f.git('-C',f.cwd,'add','untouched.txt');
+    f.git('-C',f.cwd,'-c','user.name=Test','-c','user.email=test@example.com','-c','commit.gpgsign=false','commit','-qm','base file');
+  }
+  const builder=scriptedEngine('builder',[async (req,call)=>{
+    if(mode==='existing file' && call===2) await writeFile(join(req.cwd!,'untouched.txt'),'wider change');
+    await writeFile(join(req.cwd!,'result.txt'),call===1?'old line':'repaired line');
+    if(mode==='new file' && call===2) await writeFile(join(req.cwd!,'extra.txt'),'extra');
+    return 'built';
+  }]);
+  const reviewRepair=vi.fn<NonNullable<TicketDeliveryConfig['reviewRepair']>>(async input=>{
+    expect(input.diff).toContain('-old line');
+    expect(input.diff).toContain('+repaired line');
+    expect(input.findings.map(f=>f.text)).toEqual(['First fault','Second fault']);
+    expect(input.brief).toContain('Write the result.');
+    return {status:'pass',data:{scope:mode==='broader'?'full':'local',resolved:mode==='incomplete answer'?[]:input.findings.map(f=>f.id),unresolved:[],blockers:[],notes:['Clarify the example later.']}};
+  });
+  const config={...f.config,reviewRepair,loop:{...f.config.loop,body:seat(builder,'builder')}};
+  f.signoff.mockResolvedValueOnce({status:'paused'});
+  const options={cwd:f.cwd,recordTo:join(f.dir,'scoped.jsonl')};
+  statusOf(await run(ticketDelivery(config),options)).toBe('paused');
+  statusOf(await run(ticketDelivery(config),{...options,resume:true})).toBe('pass');
+  expect(builder.calls.length).toBe(2);
+  expect(reviewRepair.mock.calls.length).toBe(mode==='new file'||mode==='existing file'?0:1);
+  expect(f.reader.calls.length).toBe(mode==='local'?1:2);
+  if(mode==='local') expect(f.signoff.mock.calls[1]![1]).toContain('Clarify the example later.');
+});
+
+it('resumes the second scoped repair against the original full panel tree',async()=>{
+  const f=await fixture();
+  let paused=false;
+  const reviewRepair=vi.fn<NonNullable<TicketDeliveryConfig['reviewRepair']>>(async input=>{
+    const ids=input.findings.map(f=>f.id);
+    if(input.findings.length===2) return {status:'pass',data:{scope:'local',resolved:[ids[0]],unresolved:[ids[1]],blockers:[],notes:['First repair note.']}};
+    if(!paused) {paused=true; return {status:'paused',summary:'Verifier unavailable'};}
+    return {status:'pass',data:{scope:'local',resolved:ids,unresolved:[],blockers:[],notes:['Final repair note.']}};
+  });
+  const config={...f.config,reviewRepair};
+  const opts={cwd:f.cwd,recordTo:join(f.dir,'repair.jsonl')};
+  statusOf(await run(ticketDelivery(config),opts)).toBe('paused');
+  statusOf(await run(ticketDelivery(config),{...opts,resume:true})).toBe('pass');
+  const calls=reviewRepair.mock.calls.map(([input])=>input);
+  expect(calls.map(c=>c.lastFullTree)).toEqual([calls[0]!.lastFullTree,calls[0]!.lastFullTree,calls[0]!.lastFullTree]);
+  expect(calls[1]).toEqual(calls[2]);
+  expect(calls[2]!.diff).toContain('-1');
+  expect(calls[2]!.diff).toContain('+3');
+  expect(f.builder.calls).toHaveLength(3);
+  expect(f.reader.calls).toHaveLength(1);
+  for(const note of ['First repair note.','Final repair note.']) expect(f.signoff.mock.calls[0]![1]).toContain(note);
+});
+
+it('runs the three seats once and carries the panel summary and scoped notes into signoff',async()=>{
+  const f=await panelFixture();
+  f.responses.simplify={...simplifyReport,keep:cleanReport.keep};
+  const config:TicketDeliveryConfig={...f.config,reviewRepair:async input=>({status:'pass',
+    data:{scope:'local',resolved:input.findings.map(f=>f.id),unresolved:[],blockers:[],notes:['Minor wording note.']}})};
+  statusOf(await run(ticketDelivery(config),{cwd:f.cwd})).toBe('pass');
+  expect(f.calls).toEqual(reviewNames);
+  expect(f.builder.calls.length).toBe(2);
+  expect(f.signoff.mock.calls[0]![1]).toContain('Minor wording note.');
+  expect(f.signoff.mock.calls[0]![1]).toContain('Keep the public contract.');
+});
+
+it.each(['handoff','different note','different tree','decline'] as const)('binds an operator handoff to the saved review pause (%s)', async action=>{
+  const f=await fixture();
+  const callbacks=createCallbackClient();
+  const options={cwd:f.cwd,callbacks,recordTo:join(f.dir,'handoff.jsonl')};
+  const reader=scriptedEngine('reader',[()=>JSON.stringify(simplifyReport)]);
+  const criteria=vi.fn(async ():Promise<Outcome>=>({status:'pass'}));
+  const checkpoint=vi.fn(async (c:TicketCandidate)=>commitTree(f,c.tree,[c.base]));
+  const config:TicketDeliveryConfig={...f.config,reviewKind:'delivery',loop:{...f.config.loop,commit:true,review:seat(reader,'reader')},
+    checkpoint,verifyCriteria:criteria, signoff:(candidate,question,ctx)=>approval('final owner approval',{question,input:{...candidate}})(ctx)};
+  statusOf(await run(ticketDelivery(config),options)).toBe('paused');
+  const [gate]=await callbacks.listPending();
+  expect(gate!.gateId).toBe('continue ticket repairs');
+  const checkedTree=(gate!.input as {tree:string}).tree;
+  const counts=[f.builder.calls.length,reader.calls.length];
+  const claimed=await callbacks.claim(gate!.requestId,'operator');
+  if(!claimed.ok) throw Error(claimed.kind);
+  const response={approved:action!=='decline',note:action==='different note'?'Retry the repair.':'Hand this checked candidate to its owner with the remaining review findings.'};
+  expect((await callbacks.submit(gate!.requestId,claimed.claimToken,'operator',gate!.digest,response)).ok).toBe(true);
+  const confirm=vi.fn(async(candidate:{tree:string;ticket:string})=>candidate.tree===checkedTree && candidate.ticket===config.ticket && action!=='different tree');
+  const resumed=await run(ticketDelivery({...config,approveReviewHandoff:confirm}),{...options,resume:true});
+  if(action==='handoff'){
+    statusOf(resumed).toBe('paused');
+    expect([f.builder.calls.length,reader.calls.length]).toEqual(counts);
+    expect(checkpoint).toHaveBeenCalledOnce();expect(criteria).toHaveBeenCalledOnce();
+    const [final]=await callbacks.listPending();
+    expect(final!.gateId).toBe('final owner approval');
+    expect(final!.requestId).not.toBe(gate!.requestId);
+    expect(final!.decisionText).toContain(safeCut.cut);
+    expect((final!.input as {tree:string}).tree).toBe(checkedTree);
+  }else{
+    expect(checkpoint).not.toHaveBeenCalled();expect(criteria).not.toHaveBeenCalled();
+    if(action==='decline') {statusOf(resumed).toBe('fail');expect(confirm).not.toHaveBeenCalled();}
+    else expect(f.builder.calls.length).toBeGreaterThan(counts[0]!);
+  }
+  expect(f.land).not.toHaveBeenCalled();
+});
+
+it.each([false,true])('puts a final review in front of the owner before any further build (blocker %s)',async blocker=>{
+  const f=await fixture();
+  const callbacks=createCallbackClient();
+  const options={cwd:f.cwd,callbacks,recordTo:join(f.dir,'final-review.jsonl')};
+  const finalReview=vi.fn<NonNullable<TicketDeliveryConfig['finalReview']>>(async ({findings})=>{
+    expect(findings).toEqual(['First fault','Second fault']);
+    return {blockers:blocker?['AC-1 requires an export. The change removes that export.']:[],notes:['The remaining observation was unverified.']};
+  });
+  const signoff:TicketDeliveryConfig['signoff']=(c,q,ctx)=>approval('confirm delivery',{question:q,input:{...c}})(ctx);
+  const config={...f.config,finalReview,signoff};
+  statusOf(await run(ticketDelivery(config),options)).toBe('paused');
+  const [asked]=await callbacks.listPending();
+  expect(asked!.gateId).toBe(blocker?'continue ticket repairs':'confirm delivery');
+  expect(asked!.decisionText).toContain('The remaining observation was unverified.');
+  expect(asked!.decisionText).toContain(blocker?'AC-1 requires an export':'Second fault');
+  statusOf(await run(ticketDelivery(config),{...options,resume:true})).toBe('paused');
+  expect((await callbacks.listPending())[0]!.requestId).toBe(asked!.requestId);
+  expect(finalReview).toHaveBeenCalledOnce();expect(f.builder.calls).toHaveLength(1);expect(f.reader.calls).toHaveLength(1);
+  expect(f.land).not.toHaveBeenCalled();
+});
+
+it.each([false,true])('discovers before repairing and ends with measured obligations (unfixable %s)',async stuck=>{
+  const f=await fixture();
+  const order:string[]=[];
+  const reader=scriptedEngine('reader',[()=>{order.push('panel');return '{"findings":["inspect the documented scenarios"]}';}]);
+  const review:NonNullable<TicketDeliveryConfig['obligationReview']>={
+    async doneList(){order.push('done');return [{id:'scenario',text:'Cover the missing scenario'},{id:'release',text:'Add the release note'}];},
+    async assess(input){
+      order.push(input.phase);
+      const tree=(id:string)=>({id,evidence:'Missing '+id+' on tree '+input.tree});
+      if(input.phase==='discovery')return {defects:order.filter(s=>s==='discovery').length===1?[tree('scenario')]:[tree('release')],notes:[]};
+      return {defects:stuck?[tree('release')]:[],evidence:{scenario:['positive scenario test'],release:['release notes']},notes:['Unrelated wording stays with the owner.']};
+    }
+  };
+  const body=seat({...f.builder,async run(...args){return {...await f.builder.run(...args),sessionHandle:'builder-'+f.builder.calls.length};}},'builder');
+  const config={...f.config,obligationReview:review,loop:{...f.config.loop,body,review:seat(reader,'reader'),max:undefined}};
+  const opts={cwd:f.cwd,budget:10000,recordTo:join(f.dir,'obligations.jsonl')};
+  f.signoff.mockResolvedValueOnce({status:'paused'});
+  statusOf(await run(ticketDelivery(config),opts)).toBe('paused');
+  const count=stuck?4:2;
+  expect(f.builder.calls.length).toBe(count);
+  expect(reader.calls.length).toBe(3);
+  expect(order.slice(0,7)).toEqual(['done','panel','discovery','panel','discovery','panel','discovery']);
+  expect(f.builder.calls[0]!.prompt).toContain('Cover the missing scenario');
+  expect(f.builder.calls[1]!.prompt).toContain('Missing scenario');
+  expect(f.builder.calls[1]!.prompt).toContain('Missing release');
+  if(stuck)expect(f.builder.calls.map(c=>c.sessionHandle)).toEqual([null,'builder-1','builder-2',null]);
+  expect(f.signoff.mock.calls[0]![1].split('\n')[0]).toBe(stuck?'1 obligation unresolved':'All obligations met in 1 repair round');
+  expect(f.signoff.mock.calls[0]![1]).toContain('Unrelated wording');
+  statusOf(await run(ticketDelivery(config),{...opts,resume:true})).toBe('pass');
+  expect(f.builder.calls.length).toBe(count);
+  expect(reader.calls.length).toBe(3);
+});
+
+it('charges a regressed green check and reports the last failure beside unresolved independent proof',async()=>{
+  const f=await fixture();
+  const verifyCriteria=vi.fn(async():Promise<Outcome>=>kickback('build','AC-1 is missing its receipt'));
+  const job=ticketDelivery({...f.config,verifyCriteria,obligationReview:{
+    async doneList(){return [{id:'AC-1',text:'Provide an export'}];},
+    async assess(input){return {defects: input.phase==='discovery'?[{id:'AC-1',evidence:'Missing export'}]:[],evidence:{'AC-1':['Export present']},notes:[]};}},
+    loop:{...f.config.loop,until:[{command:process.execPath,args:['-e','process.exit(Number(require("node:fs").readFileSync("result.txt"))===1 ? 0 : 1)']}]}
+  });
+  f.signoff.mockResolvedValue({status:'paused'});
+  statusOf(await run(job,{cwd:f.cwd,budget:50000})).toBe('paused');
+  expect(verifyCriteria).toHaveBeenCalledOnce();
+  expect(f.builder.calls).toHaveLength(5);
+  const question=f.signoff.mock.calls[0]![1];
+  expect(question.split('\n')[0]).toBe('2 obligations unresolved');
+  expect(question).toContain(' failed');
+  expect(question).toContain('AC-1 is missing its receipt');
+});
+
+it('asks for missing proof three times before sending it to the owner',async()=>{
+  const f=await fixture();
+  const job=ticketDelivery({...f.config,obligationReview:{async doneList(){return [{id:'release',text:'Include a version entry'}];},
+    async assess(){return {defects:[],notes:[],examined:['release'],missingEvidence:[{id:'release',evidence:'No release entry in the checked file'}]};}}});
+  f.signoff.mockResolvedValue({status:'paused'});
+  statusOf(await run(job,{cwd:f.cwd})).toBe('paused');
+  expect(f.builder.calls).toHaveLength(4);
+  const [checked,question]=f.signoff.mock.calls[0]!;
+  expect(question.split('\n')[0]).toBe('1 obligation unresolved');
+  expect(question).toContain('Missing evidence on tree '+checked.tree);
+});
+
+it('refuses a prepared list missing an agreed criterion before any build',async()=>{
+  const f=await fixture();
+  const config={...f.config,obligationReview:{expectedCriteria:2,async doneList(){return [{id:'AC-1',text:'First'},{id:'rules:1',text:'Use the project conventions'}];},async assess(){throw Error('unexpected read');}}};
+  statusOf(await run(ticketDelivery(config),{cwd:f.cwd})).toBe('fail');
+  expect(f.builder.calls).toHaveLength(0);
+});
+
+it('recovers a discovery pass without replaying its panel or previous assessment',async()=>{
+  const f=await fixture();
+  const reader=scriptedEngine('reader',[()=> '{"findings":[]}']);
+  let stopped=false;
+  const assess=vi.fn<NonNullable<TicketDeliveryConfig['obligationReview']>['assess']>(async input=>{
+    if(input.phase==='discovery' && input.open['AC-1'] && !stopped){stopped=true;throw Error('provider unavailable');}
+    return {defects:input.phase==='discovery'?[{id:'AC-1',evidence:'Scenario pending'}]:[],notes:[],evidence:{'AC-1':['Scenario passed']}};
+  });
+  const config={...f.config,obligationReview:{expectedCriteria:1,async doneList(){return [{id:'AC-1',text:'Test the scenario'}];},assess},
+    loop:{...f.config.loop,review:seat(reader,'reader')}};
+  const opts={cwd:f.cwd,recordTo:join(f.dir,'discover.jsonl')};
+  statusOf(await run(ticketDelivery(config),opts)).toBe('fail');
+  expect(reader.calls).toHaveLength(2);
+  statusOf(await run(ticketDelivery(config),{...opts,resume:true})).toBe('pass');
+  expect(reader.calls).toHaveLength(2);
+  expect(f.builder.calls).toHaveLength(2);
+  expect(assess.mock.calls.map(([input])=>input.phase)).toEqual(['discovery','discovery','discovery','repair']);
+});
+
+it('runs all three actual panel turns on every discovery pass before any repair starts',async()=>{
+  const f=await panelFixture();
+  const turns:string[]=[];
+  const config={...f.config,obligationReview:{async doneList(){return [{id:'AC-1',text:'Provide scenario'}];},
+    async assess(input:Parameters<NonNullable<TicketDeliveryConfig['obligationReview']>['assess']>[0]){
+      turns.push(input.phase+':'+f.calls.length+':'+f.builder.calls.length);
+      return {defects:input.phase==='discovery'?[{id:'AC-1',evidence:'Tracked scenario is pending.'}]:[],notes:[],evidence:{'AC-1':['Scenario now passes.']}};
+    }}};
+  statusOf(await run(ticketDelivery(config),{cwd:f.cwd})).toBe('pass');
+  expect(f.calls).toEqual([...reviewNames,...reviewNames]);
+  expect(turns).toEqual(['discovery:3:1','discovery:6:1','repair:6:2']);
+});
+
+it('queues a persistent initial check failure without suggesting a green tree existed',async()=>{
+  const f=await fixture();
+  await writeFile(join(f.dir,'failed-check.cjs'),"require('node:fs').writeFileSync(1,'@repo/api:test:  FAIL  src/pipeline.spec.ts > honors retry cap\\n@repo/api:test: AssertionError: expected 1 to be 3\\n'+'ordinary test output\\n'.repeat(110000)); process.exit(1)");
+  const job=ticketDelivery({...f.config,obligationReview:{async doneList(){return [{id:'AC-1',text:'Working build'}];},checkBuilderReport(){return [{id:'AC-1',reason:'Report needs a named test for AC-1'}];},async assess(){throw Error('No green tree');}},
+    loop:{...f.config.loop,until:[{command:process.execPath,args:[join(f.dir,'failed-check.cjs')]}]}
+  });
+  f.signoff.mockResolvedValue({status:'paused'});
+  const lines:string[]=[];
+  const progress=ticketProgress('test','implement',line=>lines.push(line));
+  statusOf(await run(job,{cwd:f.cwd,recordTo:join(f.dir,'run.jsonl'),onEvent:event=>progress.observe(event)})).toBe('paused');
+  expect(lines.filter(line=>line.endsWith('Checks · 1 check failed'))).toHaveLength(4);
+  expect(lines.some(line=>line.endsWith('Checks · passed'))).toBe(false);
+  expect(f.builder.calls).toHaveLength(4);
+  for (const receipt of [f.builder.calls[1]!.prompt,f.signoff.mock.calls[0]![1]]) {
+    expect(receipt).toContain('src/pipeline.spec.ts > honors retry cap');
+    expect(receipt).toContain('AssertionError: expected 1 to be 3');
+    expect(receipt).toContain('the whole output is in ');
+    expect(receipt.length).toBeLessThan(25_000);
+  }
+  expect(f.builder.calls[1]!.prompt).not.toContain('Report needs a named test for AC-1');
+  expect(f.reader.calls).toHaveLength(0);
+  expect(f.signoff.mock.calls[0]![1]).toMatch(/^2 obligations unresolved\nNo first green tree/);
+});
+
+it('charges unchanged repair attempts and queues an external witness the builder cannot supply',async()=>{
+  const f=await fixture();
+  const body=scriptedEngine('builder',[async(req,n)=>{if(n===1)await writeFile(join(req.cwd!,'result.txt'),'one checked change');return 'The external witness is unavailable.';}]);
+  const treeIds:string[]=[];
+  const config={...f.config,loop:{...f.config.loop,body:seat(body,'builder')},obligationReview:{
+    async doneList(){return [{id:'AC-1',text:'Provide the independent witness'}];},
+    async assess(input:Parameters<NonNullable<TicketDeliveryConfig['obligationReview']>['assess']>[0]){
+      treeIds.push(input.tree);return {defects:[{id:'AC-1',evidence:'The required witness is absent on '+input.tree}],notes:[]};}
+  }};
+  f.signoff.mockResolvedValue({status:'paused'});
+  statusOf(await run(ticketDelivery(config),{cwd:f.cwd})).toBe('paused');
+  expect(body.calls).toHaveLength(4);
+  expect(new Set(treeIds).size).toBe(1);
+  expect(f.signoff.mock.calls[0]![1]).toMatch(/^1 obligation unresolved/);
+});
+
+it('normalizes before checks, compares to the last green tree, then proves the exact signoff tree once',async()=>{
+  const f=await fixture();
+  const bases:string[]=[],checkBases:string[]=[],green:string[]=[];
+  const wide=vi.fn<NonNullable<TicketDeliveryConfig['finalWideCheck']>>(async(c,ctx)=>{
+    expect(await readFile(join(ctx.workspace.dir,'generated.txt'),'utf8')).toBe('normalized 3');
+    expect(c.tree).toBe(green.at(-1));return {status:'pass',summary:'Boundary lint ran; tooling cache hit.'};
+  });
+  const config:TicketDeliveryConfig={...f.config,normalizeWorktree:async(ctx,base)=>{
+    bases.push(base);
+    const content=await readFile(join(ctx.workspace.dir,'result.txt'),'utf8');
+    await writeFile(join(ctx.workspace.dir,'generated.txt'),'normalized '+content);
+    return {status:'pass',summary:'Generated the derived file.'};
+  },checkEnvironment:base=>{checkBases.push(base);return {CHECK_BASE:base};},finalWideCheck:wide,
+  loop:{...f.config.loop,until:[{command:process.execPath,args:['-e','const fs=require("fs");process.exit(!process.env.CHECK_BASE || fs.readFileSync("generated.txt","utf8")==="normalized 2"?1:0)']}]},
+  obligationReview:{async doneList(){return [{id:'AC-1',text:'Provide an export'}];},async assess(input){
+    if(input.checks.every(c=>c.status==='pass')) green.push(input.tree);
+    return {defects:input.phase==='discovery'?[{id:'AC-1',evidence:'Missing export'}]:[],notes:[],evidence:{'AC-1':['Export present']}};
+  }}};
+  const opts={cwd:f.cwd,recordTo:join(f.dir,'normalization.jsonl')};
+  f.signoff.mockResolvedValueOnce({status:'paused'});
+  statusOf(await run(ticketDelivery(config),opts)).toBe('paused');
+  statusOf(await run(ticketDelivery(config),{...opts,resume:true})).toBe('pass');
+  expect(bases).toEqual([f.git('-C',f.cwd,'rev-parse','HEAD'),green[0],green[0]]);
+  expect(checkBases).toEqual(bases);
+  expect(wide).toHaveBeenCalledOnce();
+  expect(f.signoff.mock.calls[0]![1]).toContain('Boundary lint ran; tooling cache hit.');
+  expect(f.signoff.mock.calls[0]![1]).toContain('Generated or formatted: generated.txt');
+  expect(f.signoff.mock.calls[0]![0].tree).toBe(wide.mock.calls[0]![0].tree);
+});
+
+it.each(['failed','missing','modified'] as const)('keeps final check evidence honest (%s)',async mode=>{
+  const f=await fixture();
+  const config:TicketDeliveryConfig={...f.config,obligationReview:{async doneList(){return [{id:'AC-1',text:'Expose value'}];},
+    async assess(){return {defects:[],notes:[],evidence:{'AC-1':['The export exists.']}};}},
+    finalWideCheck:async(_candidate,ctx)=>{
+      if(mode==='modified') await writeFile(join(ctx.workspace.dir,'after-check.txt'),'different');
+      return mode==='failed'?{status:'fail',summary:'Repository boundary test failed.'}:{status:'pass'};
+    }};
+  f.signoff.mockResolvedValue({status:'paused'});
+  statusOf(await run(ticketDelivery(config),{cwd:f.cwd})).toBe(mode==='modified'?'fail':'paused');
+  if(mode==='modified')expect(f.signoff).not.toHaveBeenCalled();
+  else expect(f.signoff.mock.calls[0]![1].split('\n').slice(0,2)).toEqual(['1 obligation unresolved',
+    'Final checks unresolved: '+(mode==='failed'?'Repository boundary test failed.':'No proof returned.')]);
+});
+
+it.each([false,true])('resumes completed discovery roles in declaration order (serial %s)',async serialReviews=>{
+  const f=await panelFixture();
+  const started:string[]=[];
+  let active=0,peak=0,broken=true;
+  const roles=f.review.map(role=>{
+    const engine=scriptedEngine('panel',[async()=>{
+      started.push(role.name);
+      peak=Math.max(peak,++active);
+      await new Promise(resolve=>setTimeout(resolve,100));
+      active--;
+      if(broken && role.name==='standards') return 'invalid report';
+      return JSON.stringify({findings:[{check:'quality',issue:role.name+' finding',path:'result.txt',startLine:1,endLine:1,evidence:'Observed',fix:'Address it'}]});
+    }]);
+    return {...role,seat:seat(engine,'panel'),format:'findings' as const};
+  });
+  const assess=vi.fn(async()=>({defects:[],evidence:{'AC-1':['Checked.']},notes:[]}));
+  const cfg={...f.config,serialReviews,loop:{...f.config.loop,review:roles},
+    obligationReview:{async doneList(){return [{id:'AC-1',text:'Check scenario'}];},assess}};
+  const opts={cwd:f.cwd,recordTo:join(f.dir,'overlap.jsonl')};
+  statusOf(await run(ticketDelivery(cfg),opts)).toBe('fail');
+  expect(peak).toBe(serialReviews?1:3);
+  broken=false;
+  statusOf(await run(ticketDelivery(cfg),{...opts,resume:true})).toBe('pass');
+  expect(started.filter(role=>role==='simplify')).toHaveLength(1);
+  expect(started.filter(role=>role==='spec')).toHaveLength(1);
+  expect(started.filter(role=>role==='standards')).toHaveLength(2);
+  expect(assess).toHaveBeenCalledWith(expect.objectContaining({findings:reviewNames.map(role=>expect.stringContaining(role+': '))}),expect.anything());
+});
+
+it('batches ten missing proofs and keeps the allowance when evidence changes kind or reopens',async()=>{
+  const f=await fixture();
+  const ids=[...Array.from({length:8},(_,i)=>'AC-'+(i+1)),'rules:9','rules:10'];
+  const opens:string[][]=[];
+  let checks=0;
+  const body=seat({...f.builder,async run(...args){return {...await f.builder.run(...args),sessionHandle:'session-'+f.builder.calls.length};}},'builder');
+  const job=ticketDelivery({...f.config,loop:{...f.config.loop,body},obligationReview:{
+    expectedCriteria:8,
+    async doneList(){return ids.map(id=>({id,text:'Provide evidence for '+id}));},
+    checkBuilderReport(_report,obligations){checks++;expect(obligations.map(o=>o.id)).toEqual(ids);return [];},
+    async assess(input){
+      opens.push(Object.keys(input.open));
+      const n=opens.length;
+      const evidence=Object.fromEntries(ids.filter(id=>n>1 || id==='rules:10').map(id=>[id,['Proof '+id]]));
+      const missingEvidence=(n===1?ids.slice(0,9):n===3?['AC-1','AC-2']:[]).map(id=>({id,evidence:'Missing witness '+n+' '+id}));
+      missingEvidence.push({id:'rules:10',evidence:'Missing actual witness for rules:10'});
+      return {examined:ids,defects:n===2||n===4?[{id:'AC-1',evidence:'Observed AC-1 on '+input.tree}]:[],missingEvidence,evidence,notes:[]};
+    }
+  }});
+  f.signoff.mockResolvedValue({status:'paused'});
+  statusOf(await run(job,{cwd:f.cwd})).toBe('paused');
+  expect(opens[1]).toEqual(expect.arrayContaining(ids));
+  expect(checks).toBe(4);
+  expect(f.builder.calls.map(req=>req.sessionHandle)).toEqual([null,'session-1','session-2',null]);
+  const question=f.signoff.mock.calls[0]![1];
+  expect(question.split('\n')[0]).toBe('2 obligations unresolved');
+  expect(question).toContain('Missing actual witness for rules:10');
+  expect(question).toContain('1 discovery pass, 3 post-discovery repair rounds');
+});
+
+it.each(['valid','invalid','different model'] as const)('corrects only the table in the same builder session without losing proven obligations (%s)',async mode=>{
+  const f=await fixture();
+  const validTable='requirement-evidence: AC-1, AC-2';
+  const malformed='[{"id":"AC-1","type":"test","refs":["case title"]}]';
+  let writes=0;
+  const engine=scriptedEngine('builder',[async req=>{
+    if(req.workspaceMode==='read') return mode==='invalid'?malformed:validTable;
+    await writeFile(join(req.cwd!,'result.txt'),String(++writes));
+    return writes===1?validTable:malformed;
+  }]);
+  const body=seat({...engine,async run(...args){
+    const answer=await engine.run(...args);
+    const model=mode==='different model' && args[0].workspaceMode==='read'?'different-pinned-build':'writer-pinned-build';
+    return {...answer,effective:{...answer.effective,model},sessionHandle:'writer-session'};
+  }},'builder');
+  const reports:string[]=[];
+  const config={...f.config,loop:{...f.config.loop,body},obligationReview:{
+    reportCorrectionPrompt:'Return the edited table alone.',
+    async doneList(){return [{id:'AC-1',text:'Keep export'},{id:'AC-2',text:'Add witness'}];},
+    checkBuilderReport(report:string){return report===validTable?[]:[{id:'AC-2',reason:'Use the test and evidence fields; refs is invalid.'}];},
+    async assess(input:Parameters<NonNullable<TicketDeliveryConfig['obligationReview']>['assess']>[0]){
+      reports.push(input.builderReport);
+      return input.phase==='discovery'?{defects:[],notes:[],missingEvidence:[{id:'AC-2',evidence:'Witness absent'}],evidence:Object.fromEntries([['AC-1',['export present']]]),examined:['AC-2']}
+        :{defects:[],notes:[],evidence:Object.fromEntries([['AC-2',['witness present']]]),examined:['AC-2']};
+    }
+  }};
+  const recordTo=join(f.dir,'table.jsonl');
+  statusOf(await run(ticketDelivery(config),{cwd:f.cwd,recordTo})).toBe('pass');
+  expect(engine.calls.map(c=>c.workspaceMode)).toEqual(['write','write','read']);
+  const correction=engine.calls[2]!;
+  expect(correction.sessionHandle).toBe('writer-session');
+  expect(correction.requireSessionContinuation).toBe(true);
+  expect(correction.tools).toEqual(['read']);
+  expect(correction.prompt).toContain('Return the edited table alone.');
+  expect(correction.prompt).toContain('refs is invalid');
+  expect(correction.prompt).toContain('AC-1');
+  expect(reports).toEqual([validTable,mode==='valid'?validTable:'']);
+  const events=(await readFile(recordTo,'utf8')).trim().split('\n').map(line=>JSON.parse(line));
+  expect(events.filter(e=>e.kind==='job:end'&&e.label==='checks')).toHaveLength(2);
+  const ledger=events.filter(e=>e.kind==='job:end'&&e.label==='review the frozen obligations').at(-1).outcome.data.history.obligations;
+  expect(ledger.attempts['AC-2']??0).toBe(0);
+  expect(ledger.evidence).toEqual({'AC-1':['export present']});
+  expect(ledger.currentEvidence).toEqual({'AC-1':['export present'],'AC-2':['witness present']});
+  expect(f.signoff.mock.calls[0]![1]).toMatch(/^All obligations met in 1 repair round/);
+});
+
+it('records a skipped independent repair examination without charging a repair or reopening a proven ID',async()=>{
+  const f=await fixture();
+  const recordTo=join(f.dir,'unexamined.jsonl');
+  const job=ticketDelivery({...f.config,obligationReview:{
+    async doneList(){return [{id:'AC-1',text:'Real export'},{id:'AC-2',text:'Named proof'}];},
+    async assess(input){return input.phase==='discovery'
+      ?{defects:[],examined:['AC-1','AC-2'],evidence:Object.fromEntries([['AC-1',['Real export verified']]]),missingEvidence:[{id:'AC-2',evidence:'Absent named proof'}],notes:[]}
+      :{defects:[],examined:[],missingEvidence:[{id:'AC-1',evidence:'Did not revisit'},{id:'AC-2',evidence:'Independent examination unavailable'}],notes:[]};}
+  }});
+  statusOf(await run(job,{cwd:f.cwd,recordTo})).toBe('pass');
+  const events=(await readFile(recordTo,'utf8')).trim().split('\n').map(line=>JSON.parse(line));
+  const ledger=events.filter(e=>e.kind==='job:end'&&e.label==='review the frozen obligations').at(-1).outcome.data.history.obligations;
+  expect(ledger.attempts).toEqual({});
+  expect(Object.keys(ledger.missing)).toEqual(['AC-2']);
+  expect(f.builder.calls).toHaveLength(2);
+  expect(f.signoff.mock.calls[0]![1]).toContain('Independent examination unavailable');
+});
+
+it('bounds repair batches when each repair clears its target but reopens a different obligation',async()=>{
+  const f=await fixture();
+  let round=0;
+  const job=ticketDelivery({...f.config,obligationReview:{
+    async doneList(){return [{id:'A',text:'First check'},{id:'B',text:'Second check'}];},
+    async assess(input){
+      if(input.phase==='repair' && ++round>9) throw Error('A tenth repair exceeds the nine-batch bound.');
+      const open=round%2===0?'A':'B'; const clear=open==='A'?'B':'A';
+      return {defects:[{id:open,evidence:'Observed '+open+' regression on '+input.tree}],notes:[],examined:[open,clear],evidence:{[clear]:['Verified '+clear]}};
+    }
+  }});
+  const recordTo=join(f.dir,'alternating.jsonl');
+  f.signoff.mockResolvedValue({status:'paused'});
+  statusOf(await run(job,{cwd:f.cwd,recordTo,budget:500})).toBe('paused');
+  expect(f.builder.calls).toHaveLength(10); // Three batches for each of two authored obligations and one check.
+  expect(f.signoff.mock.calls[0]![1]).toContain('Repair batch limit reached');
+  const events=(await readFile(recordTo,'utf8')).trim().split('\n').map(line=>JSON.parse(line));
+  const ledger=events.filter(e=>e.kind==='job:end'&&e.label==='review the frozen obligations').at(-1).outcome.data.history.obligations;
+  expect(Object.values(ledger.attempts).every(count=>count===0)).toBe(true);
+});
+
+it.each(['host','assertion','different errors','transient'] as const)('routes a repeated check on one candidate without blaming an unrelated path (%s)',async failure=>{
+  const f=await fixture();
+  const counter=join(f.dir,'count');
+  const script=join(f.dir,'verify.cjs');
+  await writeFile(script,`const fs=require('fs'),file=${JSON.stringify(counter)};
+    const n=fs.existsSync(file)?Number(fs.readFileSync(file))+1:1;fs.writeFileSync(file,String(n));
+    if (n<=${failure==='transient'?1:2}) {
+      console.error(${failure==='assertion'?"'FAIL unchanged/downstream.spec.ts: expected new export, got undefined'":failure==='different errors'?"(n===1?'EACCES':'ECONNREFUSED')+' installation unavailable'":"'EACCES installation unavailable'"}+' elapsed='+n);
+      process.exitCode=1;
+    }`);
+  const diagnoses:string[]=[];
+  const config:TicketDeliveryConfig={...f.config,loop:{...f.config.loop,until:[{command:process.execPath,args:[script]}]},
+    obligationReview:{async doneList(){return [{id:'AC-1',text:'Working export'}];},async assess(){return {defects:[],evidence:{'AC-1':['Export verified']},notes:[]};}},
+    async classifyCheckFailure(candidate,receipt){
+      diagnoses.push(candidate.tree);
+      const fingerprint=receipt.output.match(/EACCES|ECONNREFUSED/)?.[0];
+      return fingerprint?{fingerprint,action:'Restore the host installation and restart this ticket.'}:undefined;
+    }};
+  const recordTo=join(f.dir,'host.jsonl');
+  const lines:string[]=[];
+  const progress=ticketProgress('ticket','implement',line=>lines.push(line));
+  const first=await run(ticketDelivery(config),{cwd:f.cwd,recordTo,onEvent:event=>progress.observe(event)});
+  statusOf(first).toBe(failure==='host'?'paused':'pass');
+  if(failure==='host'){
+    expect(f.builder.calls).toHaveLength(1);
+    expect(f.reader.calls).toHaveLength(0);
+    expect(await readFile(counter,'utf8')).toBe('2');
+    expect(lines).toContain('ticket · build 1 · Checks · Host check stopped: Restore the host installation and restart this ticket.');
+    expect(diagnoses).toHaveLength(2);
+    expect(diagnoses[0]).toBe(diagnoses[1]);
+    expect(first.outcome.summary).toContain('Restore the host installation and restart this ticket.');
+    const events=(await readFile(recordTo,'utf8')).trim().split('\n').map(l=>JSON.parse(l));
+    expect(events.some(e=>e.kind==='dag:kickback')).toBe(false);
+    statusOf(await run(ticketDelivery(config),{cwd:f.cwd,recordTo,resume:true})).toBe('pass');
+    expect(f.builder.calls).toHaveLength(1);
+  }else{
+    expect(f.builder.calls).toHaveLength(failure==='transient'?1:2);
+    if(failure==='assertion')expect(f.builder.calls[1]!.prompt).toContain('unchanged/downstream.spec.ts');
+  }
+});
+
+it.each(['backend','verified','unavailable','partial','selector failure','stale','stale after repair','introduced','reverted'] as const)('verifies only the affected UI on the exact tree (%s)',async mode=>{
+  const f=await fixture();
+  const trees:string[]=[];
+  const paths:string[]=[];
+  const body=scriptedEngine('builder',[async(req,n)=>{
+    await writeFile(join(req.cwd!,'result.txt'),String(n));
+    const screen=join(req.cwd!,'screen.html');
+    const affected=mode!=='backend' && !(mode==='introduced'&&n===1) && !(mode==='reverted'&&n>1);
+    if(affected)await writeFile(screen,'<button>Save</button>');
+    else await rm(screen,{force:true});
+    return 'Built the ticket.';
+  }]);
+  const verification:NonNullable<TicketDeliveryConfig['browserVerification']>={
+    async affected(c){if(mode==='selector failure')throw Error('Turbo graph incomplete');return f.git('-C',f.cwd,'diff','--name-only',c.base,c.tree).split('\n').includes('screen.html');},
+    async verify(c){
+      trees.push(c.tree);
+      const screenshot='records/screenshots/'+c.tree+'/save.png';paths.push(screenshot);
+      if(mode==='partial')return {tree:c.tree,status:'unavailable',reason:'Second app requires the backend',screenshots:[screenshot],observations:['First app saved successfully']};
+      if(mode==='unavailable')return {tree:c.tree,status:'unavailable',reason:'Local app requires a sign-in service'};
+      return {tree:mode==='stale'?c.base:mode==='stale after repair'?trees[0]!:c.tree,status:mode==='reverted'?'defect':'verified',observations:['Clicked Save and saw confirmation'],screenshots:[screenshot]};
+    },
+  };
+  const config:TicketDeliveryConfig={...f.config,loop:{...f.config.loop,body:seat(body,'builder')},browserVerification:verification,obligationReview:{
+    async doneList(){return [{id:'AC-1',text:'Provide export'}];},
+    async assess(input){return (mode==='introduced'||mode==='stale after repair')&&input.phase==='discovery'?{defects:[{id:'AC-1',evidence:'Export missing'}],notes:[]}
+      :{defects:[],evidence:{'AC-1':['Export present']},notes:[]};}
+  }};
+  const recordTo=join(f.dir,'browser.jsonl');f.signoff.mockResolvedValueOnce({status:'paused'});
+  statusOf(await run(ticketDelivery(config),{cwd:f.cwd,recordTo})).toBe('paused');
+  const [candidate,question]=f.signoff.mock.calls[0]!;
+  expect(trees).toHaveLength(mode==='backend'||mode==='selector failure'?0:mode==='stale after repair'?2:1);
+  expect(body.calls).toHaveLength(mode==='introduced'||mode==='reverted'||mode==='stale after repair'?2:1);
+  if(mode==='unavailable'||mode==='partial'||mode==='selector failure'||mode==='stale'||mode==='stale after repair'){
+    expect(question.split('\n')[0]).toBe('1 obligation unresolved');
+    expect(question).toContain(mode==='unavailable'?'Local app requires a sign-in service':mode==='partial'?'Second app requires the backend':mode==='selector failure'?'Turbo graph incomplete':'different tree');
+    if(mode==='partial'){expect(question).toContain(paths[0]);expect(question).toContain('First app saved successfully');}
+  }else{
+    expect(question).toMatch(/^All obligations met/);
+    if(mode==='verified'||mode==='introduced'){
+      expect(trees).toEqual([candidate.tree]);expect(question).toContain(paths[0]);expect(question).toContain('Clicked Save');
+    }else expect(question).not.toContain('screenshots/');
+  }
+  statusOf(await run(ticketDelivery(config),{cwd:f.cwd,recordTo,resume:true})).toBe('pass');
+  expect(trees).toHaveLength(mode==='backend'||mode==='selector failure'?0:mode==='stale after repair'?2:1);
 });

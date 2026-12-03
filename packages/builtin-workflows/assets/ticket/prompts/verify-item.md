@@ -71,3 +71,7 @@ What each answer means:
   - `refuted`: the item is not true of the code.
   - `note_for_later`: it is true, but beside the ticket, speculative, or small enough to ship without, unless there is a very strong case to do it here.
   - `send_back`: it is true, and either the ticket needs it, or it is a fault or unneeded code in lines this change added.
+
+## Checks recorded by the workflow
+
+{{checkEvidence}}

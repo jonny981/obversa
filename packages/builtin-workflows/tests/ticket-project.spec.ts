@@ -214,7 +214,7 @@ it('records the declared actor and loop labels and asks the named human gate abo
   await writeFile(join(records, 'write.md'), 'Act on {{projectRules}} and {{openItems}}.');
   await writeFile(join(records, 'approve.md'), 'Ship {{tree}} to {{destination}}? {{report}}');
   const writer = scriptedEngine('writer', [async req => { await writeFile(join(req.cwd!, 'report'), 'ready'); return 'Written'; }]);
-  const reader = scriptedEngine('reader', [req => JSON.stringify(req.prompt === 'simplify'
+  const reader = scriptedEngine('reader', [req => JSON.stringify(req.prompt.startsWith('simplify\n')
     ? { findings: [], highConfidenceLines: 0, wins: [], defer: [], keep: ['Keep the report.'] } : { findings: [] })]);
   const callbacks = runtime.createCallbackClient();
   const recordTo = join(records, 'run.jsonl');

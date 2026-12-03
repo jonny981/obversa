@@ -39,3 +39,7 @@ Report only. Read the checked diff and use read-only file searches. Leave edits,
 ## Checked change
 
 {{diff}}
+
+## Checks recorded by the workflow
+
+{{checkEvidence}}

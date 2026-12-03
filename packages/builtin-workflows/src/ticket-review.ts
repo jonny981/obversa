@@ -58,7 +58,7 @@ function searchNote(value: unknown): string {
 }
 
 const priority = { brief: 0, quality: 1, cut: 2 };
-export function readTicketReview(response: string, kind: 'delivery' | 'correctness' | ReviewName): TicketReview {
+export function readTicketReview(response: string, kind: 'delivery' | 'correctness' | 'findings' | ReviewName): TicketReview {
   const report = JSON.parse(response);
   if (!Array.isArray(report?.findings)) throw new Error('Reviewer must return a findings array');
   if (kind === 'correctness') {
@@ -68,7 +68,7 @@ export function readTicketReview(response: string, kind: 'delivery' | 'correctne
   const findings = report.findings as (Issue | Cut)[];
   let total = 0;
   for (const finding of findings) {
-    if (kind !== 'delivery' && finding && typeof finding === 'object' && !Object.hasOwn(finding, 'check')) {
+    if (kind !== 'delivery' && kind !== 'findings' && finding && typeof finding === 'object' && !Object.hasOwn(finding, 'check')) {
       Object.assign(finding, { check: reviewChecks[kind] });
     }
     if (!finding || !Object.hasOwn(priority, finding.check)) throw new Error('Each finding needs its review check');
@@ -79,7 +79,7 @@ export function readTicketReview(response: string, kind: 'delivery' | 'correctne
         startLine < 1 || !Number.isSafeInteger(endLine) || endLine < startLine)) {
       throw new Error('Each located finding needs a repository path and a valid line range');
     }
-    if (kind !== 'delivery' && finding.check !== reviewChecks[kind]) {
+    if (kind !== 'delivery' && kind !== 'findings' && finding.check !== reviewChecks[kind]) {
       throw new Error(kind + ' reviewer must return only ' + reviewChecks[kind] + ' findings');
     }
     if (finding.check === 'cut') {
@@ -96,7 +96,7 @@ export function readTicketReview(response: string, kind: 'delivery' | 'correctne
       throw new Error('Brief and quality findings must name the issue, evidence and fix');
     }
   }
-  if (kind === 'spec' || kind === 'standards') return { findings };
+  if (kind === 'spec' || kind === 'standards' || kind === 'findings') return { findings };
   const { highConfidenceLines, wins, defer } = report;
   const keep = text(report.keep) ? report.keep.split(/\r?\n/u).filter(text) : report.keep;
   if (highConfidenceLines !== total || !lines(wins) || wins.length > 5 || !lines(defer) ||

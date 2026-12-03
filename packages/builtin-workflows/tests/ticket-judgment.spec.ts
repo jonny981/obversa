@@ -3,12 +3,14 @@ import { readTicketReview, readReviewItems, singletonItem } from '../src/ticket-
 import { nextRound, emptyHistory } from '../src/ticket-judgment.js';
 
 const defect = { check: 'quality', issue: 'Wrong header', evidence: 'It prints 42', fix: 'Print 43', path: 'main.ts', startLine: 4, endLine: 4 } as const;
-it('holds a third repeat, stops cuts after two cuts-only rounds and pauses when defects stop reaching new lows', () => {
+it('flags a second return on the same file, stops cuts after two cuts-only rounds and pauses when defects stop reaching new lows', () => {
   const finding = { finding: defect, note: 'The header is wrong.' };
   const one = nextRound(emptyHistory(), [finding]);
   const two = nextRound(one.history, [finding]);
-  expect(nextRound(two.history, [finding]).held.join(' ')).toContain('twice');
-  expect(nextRound(two.history, [{ finding: { ...defect, startLine: 16, endLine: 17 }, note: 'Moved down' }]).held.join(' ')).toContain('twice');
+  expect(two.repeatedRequests).toHaveLength(1);
+  expect(nextRound(one.history, [{finding:{...defect,path:'other.ts'},note:'Another file.'}]).repeatedRequests).toEqual([]);
+  expect(nextRound(one.history, [{finding:{...defect,issue:'Output truncated',fix:'Avoid clipping the body'},note:'Unrelated issue.'}]).repeatedRequests).toEqual([]);
+  expect(nextRound(two.history, [{ finding: { ...defect, startLine: 16, endLine: 17 }, note: 'Moved down' }]).repeatedRequests).toHaveLength(1);
   expect(nextRound(two.history, [{ finding: { ...defect, fix: 'Use a different implementation' }, note: 'Different repair' }]).revise).toEqual(['Different repair']);
   const distinct = (issue: string) => ({ finding: { ...defect, issue, fix: issue }, note: issue });
   expect(nextRound(nextRound(one.history, [distinct('Other')]).history, [distinct('Third')]).pause).toMatch(/two rounds/);

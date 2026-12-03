@@ -588,6 +588,7 @@ export const EXPECTED_FILES = {
     'package/dist/ticket-repository.d.ts',
     'package/dist/ticket-review.d.ts',
     'package/dist/ticket-issue.d.ts',
+    'package/dist/obligation-review.d.ts',
     'package/dist/ticket-session.d.ts',
     'package/dist/types.d.ts',
     'package/dist/workflow-files.d.ts',

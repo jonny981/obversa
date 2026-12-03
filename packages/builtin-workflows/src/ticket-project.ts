@@ -38,9 +38,9 @@ export const predicate = (test: (ctx: JobContext, last: Outcome | undefined) => 
 export const humanGate = (options: { readonly name: string; readonly prompt: File<'prompt'> }) =>
   ({ ...options, kind: 'human-gate' } as const);
 export const pullRequestJob = (options: { readonly base: string }) => ({ ...options, kind: 'pull-request' } as const);
-type ReviewerName = 'spec' | 'standards' | 'simplify';
+
 export const reviewPanel = (options: {
-  readonly reviewers: readonly { readonly name: ReviewerName; readonly review: ReturnType<typeof agentCheck> }[];
+  readonly reviewers: readonly { readonly name: string; readonly format?: 'findings'; readonly review: ReturnType<typeof agentCheck> }[];
   readonly synthesise?: ReturnType<typeof agentCheck>;
   readonly verify?: ReturnType<typeof agentCheck>;
 }) => ({ ...options, kind: 'review-panel' } as const);
@@ -79,6 +79,8 @@ export interface ProjectSettings {
   readonly sessionPrompt?: string;
   readonly sessionOutcome?: (request: CallbackRequest) => Promise<string | undefined>;
   readonly sessionApprovalNote?: (request: CallbackRequest) => string | undefined;
+  /** Set only when every configured check can safely run again after interruption. */
+  readonly checksRetrySafe?: boolean;
   readonly sessionOpener?: 'cmux' | 'terminal';
   readonly engines: Readonly<Record<string, { readonly adapter: string; readonly model: string }>>;
   readonly intake?: { readonly excludeBlocked: boolean };
@@ -108,6 +110,22 @@ export type BindProject = {
 };
 
 export interface ProjectConfig {
+  readonly serialReviews?: boolean;
+  readonly editablePrompts?: { readonly projectRules: string };
+  readonly isolatedWorkRetrySafe?: TicketDeliveryConfig['isolatedWorkRetrySafe'];
+  readonly approveReviewHandoff?: TicketDeliveryConfig['approveReviewHandoff'];
+  readonly finalReview?: TicketDeliveryConfig['finalReview'];
+  readonly normalizeWorktree?: TicketDeliveryConfig['normalizeWorktree'];
+  readonly checkEnvironment?: TicketDeliveryConfig['checkEnvironment'];
+  readonly finalWideCheck?: TicketDeliveryConfig['finalWideCheck'];
+  readonly browserVerification?: TicketDeliveryConfig['browserVerification'];
+  readonly obligationReview?: TicketDeliveryConfig['obligationReview'];
+  readonly reviewRepair?: TicketDeliveryConfig['reviewRepair'];
+  readonly classifyCheckFailure?: TicketDeliveryConfig['classifyCheckFailure'];
+  readonly checkBlocker?: TicketDeliveryConfig['checkBlocker'];
+  readonly verifyCriteria?: TicketDeliveryConfig['verifyCriteria'];
+  /** Set only when every configured check can safely run again after interruption. */
+  readonly checksRetrySafe?: boolean;
   readonly decisionBudget?: number;
   readonly decisionTimeoutMs?: number;
   readonly onDecisionWait?: (ticket: string, outcome: Outcome) => void;
@@ -301,14 +319,16 @@ function compileProject<Seat>(value: unknown, config: {
   const writerSeat = config.engine(writer.engine, 'build.body.engine');
   const panel = fields(build.review, 'build.review', ['reviewers', 'synthesise', 'verify'], 'review-panel');
   if (!Array.isArray(panel.reviewers) || panel.reviewers.length !== 3) throw new TypeError('build.review must declare spec, standards and simplify reviewers');
-  const roles = new Set<unknown>(['spec', 'standards', 'simplify']);
+  const roles = new Set<string>();
   const review = panel.reviewers.map((entry: unknown) => {
-    const { name, review } = fields(entry, 'reviewer', ['name', 'review']);
-    if (!roles.delete(name)) throw new TypeError('Reviewer must have a unique name: spec, standards or simplify');
+    const { name, review, format } = fields(entry, 'reviewer', ['name', 'review', 'format']);
+    if (typeof name !== 'string' || !/^[a-z][a-z0-9-]*$/.test(name) || roles.has(name) ||
+        !(format === 'findings' || (format === undefined && ['spec', 'standards', 'simplify'].includes(name)))) throw new TypeError('Reviewer must have a unique name: spec, standards or simplify');
+    roles.add(name);
     const spec = fields(review, String(name) + '.review', ['engine', 'prompt'], 'agent-check');
     const seat = config.engine(spec.engine, String(name) + '.review.engine');
     if (config.family(seat) === config.family(writerSeat)) throw new TypeError(String(name) + ' reviewer must use a different model family from the builder');
-    return { name: name as ReviewerName, seat, prompt: file(spec.prompt, 'prompt', String(name) + '.review.prompt') };
+    return { name, ...(format === 'findings' && { format: 'findings' as const }), seat, prompt: file(spec.prompt, 'prompt', String(name) + '.review.prompt') };
   });
 
   function panelCheck(name: 'synthesise' | 'verify') {
@@ -392,9 +412,9 @@ function validateProjectFiles(url: URL, config: Pick<ProjectConfig, 'projectRule
     ...(typeof config.openItems === 'string' && { openItems: config.openItems }),
   };
   renderPrompt(readPrompt(url, project.files.build), { ...common, feedback: '' });
-  for (const role of project.loop.review) renderPrompt(readPrompt(url, role.prompt), { ...common, diff: '', builderReport: '', commitMessage: '' });
+  for (const role of project.loop.review) renderPrompt(readPrompt(url, role.prompt), { ...common, diff: '', checkEvidence: '', builderReport: '', commitMessage: '' });
   if (project.loop.synthesise) renderPrompt(readPrompt(url, project.loop.synthesise.prompt), { brief: '', findings: '' });
-  if (project.loop.verify) renderPrompt(readPrompt(url, project.loop.verify.prompt), { brief: '', others: '', finding: '', diff: '', builderReport: '', commitMessage: '' });
+  if (project.loop.verify) renderPrompt(readPrompt(url, project.loop.verify.prompt), { brief: '', others: '', finding: '', diff: '', checkEvidence: '', memory: '', builderReport: '', commitMessage: '', projectRules: '' });
   const approve = readPrompt(url, project.files.approve);
   renderPrompt(approve, { ticket: '', destination: '', brief: '', checks: '', base: '', tree: '', held: '', report: '', milestone: '', reviewedDiff: '', builderReport: '', commitMessage: '' });
   if (project.loop.commit && !/\{\{\s*milestone\s*\}\}/u.test(approve.source)) {
@@ -495,6 +515,7 @@ export async function runProject(workflowUrl: string | URL, config: ProjectConfi
     decisionSeats: Object.values(project.decisions).map(stage => stage.seat.identity),
     ...(project.loop.synthesise && { synthesise: project.loop.synthesise.seat.identity }),
     ...(project.loop.verify && { verify: project.loop.verify.seat.identity }),
+    ...(config.obligationReview ? { obligationReview: true, ...(config.browserVerification && {browserVerification:true}), ...(config.normalizeWorktree && { normalizeWorktree:true }), ...(config.checkEnvironment && {checkEnvironment:true}), ...(config.finalWideCheck && {finalWideCheck:true}) } : config.reviewRepair && { reviewRepair: true }),
     ...(landingRetrySafe && { landingRetrySafe: true }),
     seats: [project.loop.body, ...project.loop.review.map(entry => entry.seat)].map(seat => seat.identity),
   }, (_, value) => typeof value === 'function' ? value.toString() : value)));
@@ -598,10 +619,25 @@ export async function runProject(workflowUrl: string | URL, config: ProjectConfi
         ...(project.issue && { issue: project.issue }), ticket: ticket.id, brief: ticket.brief, destination, loop: project.loop, decisions: project.decisions, decisionOutputs, names: project.names,
         projectRules: config.projectRules, openItems: config.openItems,
         files: { ...project.files, workflowUrl: url },
+        approveReviewHandoff: config.approveReviewHandoff,
+        finalReview: config.finalReview,
+        normalizeWorktree: config.normalizeWorktree,
+        checkEnvironment: config.checkEnvironment,
+        finalWideCheck: config.finalWideCheck,
+        browserVerification: config.browserVerification,
+        obligationReview: config.obligationReview,
+        reviewRepair: config.reviewRepair,
+        classifyCheckFailure: config.classifyCheckFailure,
+        checkBlocker: config.checkBlocker,
+        verifyCriteria: config.verifyCriteria,
         memory: (_, signal) => config.curate.recall(ticket.brief, { signal }),
         checkpoint: target.checkpoint && ((candidate, ctx) => target.checkpoint!(candidate, ctx)),
         signoff: (candidate, question, ctx, gateName) => target.signoff(candidate, question, ctx, gateName),
         landingRetrySafe: retrySafe || undefined,
+        checksRetrySafe: config.checksRetrySafe === true,
+        isolatedWorkRetrySafe: config.isolatedWorkRetrySafe === true,
+        serialReviews: config.serialReviews,
+        editablePrompts: config.editablePrompts,
         land: (candidate, ctx) => target.land(candidate, ctx),
       });
       if (pending === undefined) await record.start({ ...ticket, declaration: declarationId, ...(decisionOutputs && { decisionOutputs }) });

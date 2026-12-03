@@ -149,6 +149,7 @@ export async function startProject(workflowUrl: string | URL, settings: ProjectS
     } catch { /* Only callback-shaped pauses carry a request. */ }
   }
   return runProject(workflow, {
+    checksRetrySafe: settings.checksRetrySafe,
     engines, records: loaded.records, decisionBudget: budget, decisionTimeoutMs: timeout, report, onDecisionWait: showDecisionAnswer, tracker: bindings.tracker, curate: bindings.curate,
     ...(settings.projectRules === undefined ? {} : { projectRules: settings.projectRules }),
     ...(settings.openItems === undefined ? {} : { openItems: settings.openItems }),

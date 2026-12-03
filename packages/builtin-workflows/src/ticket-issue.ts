@@ -7,7 +7,7 @@ export interface ReviewedCommit {
   readonly briefVersion: string;
   readonly evidence: string;
   readonly builderReport?: string;
-  readonly checks: readonly { readonly command: string; readonly status: 'pass'; readonly output: string }[];
+  readonly checks: readonly { readonly command: string; readonly status: 'pass' | 'fail'; readonly output: string }[];
 }
 
 export interface TicketCandidate {
