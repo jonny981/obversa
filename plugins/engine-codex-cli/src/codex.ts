@@ -203,6 +203,9 @@ export function buildCodexArgs(
     });
   }
   const model = req.model ?? opts.defaultModel;
+  if (req.requireSessionContinuation && !req.sessionHandle) {
+    throw new EngineError({ kind: 'invalid-config', message: 'Continuing a session requires its handle.' });
+  }
   if (req.sessionHandle != null && !sessionId.test(req.sessionHandle)) {
     throw new EngineError({ kind: 'invalid-config', message: 'sessionHandle must be a CLI session UUID' });
   }
@@ -476,7 +479,7 @@ export class CodexEngine implements Engine {
       const timedOut = sub.timedOut;
       const failed = aborted || timedOut || sub.exitCode !== 0;
       // An empty stdout and this CLI startup diagnostic prove that no turn began.
-      if (req.sessionHandle && failed && !aborted && !timedOut && !text && !stdout.trim() &&
+      if (!req.requireSessionContinuation && req.sessionHandle && failed && !aborted && !timedOut && !text && !stdout.trim() &&
           stderr.trim() === 'Error: thread/resume: thread/resume failed: no rollout found for thread id ' + req.sessionHandle + ' (code -32600)') {
         const fresh = await this.run({ ...req, sessionHandle: null }, onEvent, signal);
         return { ...fresh, sessionFallback: 'missing' };

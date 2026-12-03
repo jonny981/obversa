@@ -280,6 +280,9 @@ export function buildClaudeArgs(
     throw new EngineError({ kind: 'invalid-config', message: 'Claude restricted workspace cannot use extra CLI arguments' });
   }
   const model = modelFor(req, opts);
+  if (req.requireSessionContinuation && !req.sessionHandle) {
+    throw new EngineError({ kind: 'invalid-config', message: 'Continuing a session requires its handle.' });
+  }
   if (req.sessionHandle != null && !sessionId.test(req.sessionHandle)) {
     throw new EngineError({ kind: 'invalid-config', message: 'sessionHandle must be a CLI session UUID' });
   }
@@ -559,6 +562,9 @@ export class ClaudeCliEngine implements Engine {
 
     const aborted = result.aborted || signal.aborted;
     if (req.sessionHandle && result.exitCode !== 0 && !aborted && !result.timedOut && lines === 1 && missing) {
+      if (req.requireSessionContinuation) {
+        throw new EngineError({ kind: 'unknown', message: 'The requested Claude session is missing.' });
+      }
       const fresh = await this.run({ ...req, sessionHandle: null }, onEvent, signal);
       return { ...fresh, sessionFallback: 'missing' };
     }

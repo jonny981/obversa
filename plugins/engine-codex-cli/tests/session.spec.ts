@@ -14,12 +14,13 @@ beforeEach(() => {
   chmodSync(bin, 0o755);
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
-function attempt(sessionHandle: string | null | undefined, scenario: string) {
+function attempt(sessionHandle: string | null | undefined, scenario: string, requireSessionContinuation = false) {
   return new CodexEngine({ cliBinary: bin }).run(
     {
       prompt: 'handover',
       cwd: dir,
       sessionHandle,
+      requireSessionContinuation,
       env: { OBVERSA_TEST_SESSION: scenario, OBVERSA_TEST_CODEX_CALLS: join(dir, 'calls') },
     },
     () => {},
@@ -51,5 +52,9 @@ it('restarts with the same handover only after the CLI proves the session is mis
 });
 it('never starts another process after partial work', async () => {
   await expect(attempt(id, 'partial')).rejects.toThrow();
+  expect(calls()).toHaveLength(1);
+});
+it('reports a missing required session without starting another model turn', async () => {
+  await expect(attempt(id, 'missing', true)).rejects.toThrow();
   expect(calls()).toHaveLength(1);
 });
