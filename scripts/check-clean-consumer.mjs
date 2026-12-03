@@ -345,22 +345,6 @@ export function checkedTeamConversationPage(document, source, output) {
     'The team conversation page must match its printed report.');
 }
 
-function run(command, args, options = {}) {
-  const result = spawnSync(command, args, {
-    cwd: options.cwd ?? root,
-    encoding: 'utf8',
-    maxBuffer: 32 * 1024 * 1024,
-    timeout: options.timeout,
-    killSignal: options.timeout === undefined ? undefined : 'SIGKILL',
-    env: { ...process.env, ...options.env },
-  });
-  if (result.status !== 0) {
-    const detail = [result.stdout, result.stderr].filter(Boolean).join('\n').trim();
-    throw new Error(`${command} ${args.join(' ')} failed${detail ? `:\n${detail}` : ''}`);
-  }
-  return result.stdout;
-}
-
 const consumerSource = `
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -826,6 +810,22 @@ async function main() {
   const archivesDirectory = join(directory, 'archives');
   const consumerDirectory = join(directory, 'consumer');
   const gitRepository = join(directory, 'memory-repository');
+
+  function run(command, args, options = {}) {
+    const result = spawnSync(command, args, {
+      cwd: options.cwd ?? root,
+      encoding: 'utf8',
+      maxBuffer: 32 * 1024 * 1024,
+      timeout: options.timeout,
+      killSignal: options.timeout === undefined ? undefined : 'SIGKILL',
+      env: { ...process.env, ...options.env, GROK_HOME: join(directory, 'grok-home') },
+    });
+    if (result.status !== 0) {
+      const detail = [result.stdout, result.stderr].filter(Boolean).join('\n').trim();
+      throw new Error(`${command} ${args.join(' ')} failed${detail ? `:\n${detail}` : ''}`);
+    }
+    return result.stdout;
+  }
 
   try {
     await mkdir(archivesDirectory);

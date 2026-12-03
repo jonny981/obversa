@@ -178,7 +178,7 @@ function child(stem: string, extraArgs: readonly string[]) {
     : { file: join(repo, 'node_modules', '.bin', 'tsx'), args: [...tsconfigArgs, join(here, `${stem}.ts`), ...extraArgs] };
 }
 
-const envFor = (seeded: Seeded) => ({ ...process.env, PATH: `${seeded.bin}:${process.env.PATH ?? ''}` });
+const envFor = (seeded: Seeded) => ({ ...process.env, GROK_HOME: join(seeded.bin, 'grok-home'), PATH: `${seeded.bin}:${process.env.PATH ?? ''}` });
 
 function runExample(seeded: Seeded, stem: string, extraArgs: readonly string[] = []) {
   const { file, args } = child(stem, extraArgs);
@@ -320,7 +320,7 @@ try {
   assert.equal(asked.status, 0, `the attended run exited ${asked.status ?? `signal ${asked.signal}`}
   stdout: ${asked.stdout}
   stderr: ${asked.stderr}`);
-  assert.equal(printed(asked.stdout).status, 'pass');
+  assert.equal(printed(asked.stdout).status, 'pass', asked.stdout + '\n' + asked.stderr);
   const attendedSteps = await assertSevenSteps(attended, true);
   assert.ok(asked.question?.includes(attendedSteps.landed.slice(0, 12)), `the page asked about the landed bytes: ${asked.question}`);
 
