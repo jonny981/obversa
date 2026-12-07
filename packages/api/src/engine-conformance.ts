@@ -201,7 +201,7 @@ async function expectFailure(
   const actual = classifyEngineFailure(error);
   check(
     actual === expected,
-    `${scenario} classified as ${actual} instead of ${expected}.`,
+    `${scenario} classified as ${actual} instead of ${expected}. ${String(error)}`,
   );
 }
 
@@ -410,7 +410,7 @@ export async function runEngineConformance(
         check(error !== undefined, 'Cancelled engine completed successfully.');
         check(
           classifyEngineFailure(error) === 'aborted',
-          `Cancellation classified as ${classifyEngineFailure(error)} instead of aborted.`,
+          `Cancellation classified as ${classifyEngineFailure(error)} instead of aborted. ${String(error)}`,
         );
       },
     },

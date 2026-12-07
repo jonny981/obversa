@@ -104,6 +104,8 @@ export interface OwnedCommandResult {
   readonly aborted: boolean;
   readonly peakMemoryBytes: number;
   readonly remainingProcesses: readonly ProcessIdentity[];
+  /** Secondary probe failure after a nonzero child exit and completed teardown. */
+  readonly cleanupInspection?: { readonly code: 'PROCESS_INSPECTION'; readonly message: string };
 }
 
 export interface OwnedCommandObserver {
@@ -392,6 +394,7 @@ export async function runOwnedCommand(
   let monitorPromise: Promise<void> | undefined;
   let monitorStopped = false;
   let inspectionFailure: unknown;
+  let cleanupInspectionFailure: unknown;
   let cleanupError: unknown;
 
   const requestStop = (reason: StopReason): void => {
@@ -404,17 +407,15 @@ export async function runOwnedCommand(
     if (cleanupPromise !== undefined) return cleanupPromise;
     if (treeRequest === undefined) return Promise.resolve(Object.freeze([]));
     cleanupPromise = (async () => {
-      try {
-        const [pipeHolders, markedProcesses] = await Promise.all([
-          pipeProbe === undefined
-            ? Promise.resolve(Object.freeze([]) as readonly ProcessIdentity[])
-            : inspectPipeHoldingProcesses(pipeProbe.fileDescriptors),
-          inspectAttemptMarkedProcesses(request.attemptId),
-        ]);
-        observed = mergeObserved(observed, pipeHolders);
-        observed = mergeObserved(observed, markedProcesses);
-      } catch (error) {
-        inspectionFailure = error;
+      const discoveries = await Promise.allSettled([
+        pipeProbe === undefined
+          ? Promise.resolve([])
+          : inspectPipeHoldingProcesses(pipeProbe.fileDescriptors),
+        inspectAttemptMarkedProcesses(request.attemptId),
+      ]);
+      for (const discovery of discoveries) {
+        if (discovery.status === 'fulfilled') observed = mergeObserved(observed, discovery.value);
+        else cleanupInspectionFailure ??= discovery.reason ?? new Error('owned process inspection failed');
       }
       return await stopOwnedProcessTree({
         ...treeRequest,
@@ -575,11 +576,12 @@ export async function runOwnedCommand(
       throw new OwnedCommandError('SPAWN_FAILED', childError.message, [], childError.spawnCode);
     }
     if (childError instanceof RunChildError && childError.code === 'TEARDOWN_INCOMPLETE') {
-      if (inspectionFailure !== undefined) {
+      const inspectionError = inspectionFailure ?? cleanupInspectionFailure;
+      if (inspectionError !== undefined) {
         throw new OwnedCommandError(
           'PROCESS_INSPECTION',
-          inspectionFailure instanceof Error
-            ? inspectionFailure.message
+          inspectionError instanceof Error
+            ? inspectionError.message
             : 'owned process inspection failed',
         );
       }
@@ -606,13 +608,16 @@ export async function runOwnedCommand(
       `owned process tree exceeded ${request.maxMemoryBytes} bytes`,
     );
   }
-  if (stopReason === 'inspection' || inspectionFailure !== undefined) {
-    throw new OwnedCommandError(
-      'PROCESS_INSPECTION',
-      inspectionFailure instanceof Error
-        ? inspectionFailure.message
-        : 'owned process inspection failed',
-    );
+  const inspectionError = inspectionFailure ?? cleanupInspectionFailure;
+  const canKeepChildFailure = stopReason === 'exit' && !signal.aborted && childResult !== undefined
+    && !childResult.timedOut && !childResult.aborted && childResult.exitCode !== null && childResult.exitCode !== 0
+    && inspectionFailure === undefined;
+  const inspectionNote = stopReason !== 'inspection' && inspectionError === undefined ? undefined : Object.freeze({
+    code: 'PROCESS_INSPECTION' as const,
+    message: inspectionError instanceof Error ? inspectionError.message : 'owned process inspection failed',
+  });
+  if (inspectionNote && !canKeepChildFailure) {
+    throw new OwnedCommandError(inspectionNote.code, inspectionNote.message);
   }
 
   const result: OwnedCommandResult = {
@@ -623,6 +628,7 @@ export async function runOwnedCommand(
     aborted: stopReason === 'abort',
     peakMemoryBytes,
     remainingProcesses: Object.freeze([]),
+    ...(inspectionNote && { cleanupInspection: inspectionNote }),
   };
   return Object.freeze(result);
 }

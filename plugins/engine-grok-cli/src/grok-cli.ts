@@ -717,6 +717,7 @@ function transportFailure(
   exitCode: number | null,
   timedOut: boolean,
   aborted: boolean,
+  cleanupNote: string,
 ): AgentResult['transportFailure'] {
   const kind = aborted
     ? 'aborted'
@@ -725,7 +726,7 @@ function transportFailure(
     : classifyEngineFailure(new Error(diagnostic));
   return {
     kind,
-    message: diagnostic || 'Grok transport failed after its final result',
+    message: (diagnostic || 'Grok transport failed after its final result') + cleanupNote,
     exitCode,
   };
 }
@@ -1249,6 +1250,9 @@ export class GrokCliEngine implements Engine {
         { ...this.#environment },
         700,
       );
+      const cleanupNote = command.cleanupInspection
+        ? '\nCleanup inspection: ' + scrubDiagnostic(command.cleanupInspection.message)
+        : '';
       const stderrDiagnostic = scrubDiagnostic(stderr);
       const stdoutDiagnostic = scrubDiagnostic(stdout);
       const aborted = command.aborted || signal.aborted;
@@ -1316,7 +1320,7 @@ export class GrokCliEngine implements Engine {
           : classifyEngineFailure(new Error(detail || 'Grok failed'));
         throw loopError(
           kind,
-          `Grok failed${detail ? `: ${detail}` : ''}`,
+          `Grok failed${detail ? `: ${detail}` : ''}${cleanupNote}`,
           effective,
         );
       }
@@ -1353,6 +1357,7 @@ export class GrokCliEngine implements Engine {
                 command.exitCode,
                 command.timedOut,
                 aborted,
+                cleanupNote,
               ),
             }
           : late

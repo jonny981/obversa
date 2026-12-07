@@ -456,6 +456,21 @@ describe('public engine conformance kit', () => {
     expect(report).toEqual({ ok: true, cases: 21, failures: [], unsupported: [] });
   });
 
+  it('reports the underlying error when an engine failure is misclassified', async () => {
+    const report = await runEngineConformance(fixture(async (scenario) => {
+      if (scenario !== 'timeout') return scriptedEngine(scenario);
+      return {
+        name: 'fixture',
+        async run() { throw new Error('child process inspection failed'); },
+      };
+    }));
+
+    expect(report.failures).toEqual([{
+      case: 'timeout failure classification',
+      message: 'timeout classified as unknown instead of timeout. Error: child process inspection failed',
+    }]);
+  });
+
   it('reports a named failure from a deliberately dishonest usage adapter', async () => {
     const report = await runEngineConformance(fixture(async (scenario) => {
       if (scenario !== 'unknown-usage') return scriptedEngine(scenario);
