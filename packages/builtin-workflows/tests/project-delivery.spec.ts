@@ -23,6 +23,9 @@ it.each(['revise', 'keep', 'drop, add and reject', 'malformed review', 'delegate
     git('init', '-q', '-b', 'main', dir);
     git('-C', dir, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-qm', 'base');
     git('clone', '-q', '--bare', dir, repo);
+    // The delivery commits in this repository, and a clean machine has no global identity.
+    for (const [key, value] of [['user.name', 'Fixture'], ['user.email', 'fixture@example.invalid'], ['commit.gpgsign', 'false']])
+      git('-C', repo, 'config', key!, value!);
     const target = ticketRepository(repo, 'refs/heads/main', 'local intake');
     const files = join(dir, 'workflow');
     await cp(new URL('../assets/ticket/', import.meta.url), files, { recursive: true });
