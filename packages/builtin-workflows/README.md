@@ -37,6 +37,8 @@ is missing or empty, a command stage passes on its exit code, a reviewer's
 decision is the file it writes, and every reviewer must be a different model
 family from the writer it reads.
 
+For a whole project, `assets/ticket/project.workflow.ts` passes the project brief to each issue and reviews the remaining work after each landing. One owner session handles proposed plan changes before the next issue starts. [Whole-project setup](https://obversa.ai/docs/packages/builtin-workflows#deliver-a-whole-project)
+
 ## Run a ticket project
 
 Run from a Git checkout with Node.js 22.20 or later, the Claude and Codex CLIs signed in and a Git author name and email configured. Install the runner and its engine adapters, prepare Curate, and copy the workflow.

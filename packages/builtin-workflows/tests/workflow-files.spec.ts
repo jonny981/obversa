@@ -131,10 +131,11 @@ it('reports invalid score wording, thresholds and measured evidence with file an
 });
 
 
-it('references each copied prompt from the workflow and each optional question from its decision', async () => {
+it('references each copied prompt from a shipped workflow and each optional question from its decision', async () => {
   const { default: workflow } = await import('../assets/ticket/workflow.ts');
   const files = new Set<string>();
-  JSON.stringify(workflow, (_key, value) => {
+  const { default: project } = await import('../assets/ticket/project.workflow.ts');
+  JSON.stringify([workflow, project], (_key, value) => {
     if (value?.kind === 'prompt' || value?.kind === 'questions') files.add(value.path);
     return value;
   });

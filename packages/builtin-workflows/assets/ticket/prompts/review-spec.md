@@ -24,6 +24,8 @@ Report only. Read the checked diff and use read-only file searches. Leave edits,
 
 {{brief}}
 
+{{projectBrief}}
+
 ## Builder report
 
 {{builderReport}}

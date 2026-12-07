@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { joinTicketSession, openTicketSession, ticketSessionCommand } from './ticket-session.js';
+import { agreedChanges, type ProjectChange } from './project-plan.js';
+import { joinPlanSession, joinTicketSession, openTicketSession, ticketSessionCommand } from './ticket-session.js';
 import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -62,6 +63,8 @@ async function answerTicketRequest(
   const { callbacks, request } = await pendingTicketRequest(workflowUrl, settings, ticket, requestId);
   if (isTypedDecision(request) !== typed) throw new Error(typed
     ? 'Open the outcome session to answer this request' : 'This request needs the answer command');
+  const plan = request.input as {kind?:string;changes?:ProjectChange[]} | null;
+  if(plan?.kind==='project-plan' && plan.changes)agreedChanges(plan.changes,response);
   const validation = validateCallbackResponse(response, request.responseSchema);
   if (!validation.ok) throw new Error('This request does not accept that answer: ' + validation.reason);
   const router = 'ticket operator';
@@ -96,6 +99,7 @@ async function pendingTickets(records: string) {
   const ids = new Set<string>();
   for (const name of entries.filter(name => /^project-[a-f0-9]{64}\.json$/u.test(name))) {
     const record = JSON.parse(await readFile(join(records, name), 'utf8'));
+    if (record.plan?.delivery?.id) ids.add(record.plan.delivery.id);
     for (const ticket of record.unfinished ?? (record.pending ? [record.pending] : [])) {
       if (typeof ticket.id !== 'string') throw new Error('Invalid ticket ID in ' + name);
       ids.add(ticket.id);
@@ -120,7 +124,7 @@ export async function startProject(workflowUrl: string | URL, settings: ProjectS
   const panels = Object.values(declaration.body.nodes).filter(node => 'body' in node);
   const decisionEngines = Object.values(declaration.body.nodes).flatMap(node =>
     'kind' in node && node.kind === 'decision' ? [node.engine] : []);
-  const used = new Set([...decisionEngines, ...panels.flatMap(node => [node.body.engine,
+  const used = new Set([...(declaration.review ? [declaration.review.plan.engine] : []), ...decisionEngines, ...panels.flatMap(node => [node.body.engine,
     ...node.review.reviewers.map(role => role.review.engine),
     ...[node.review.synthesise, node.review.verify].flatMap(role => role ? [role.engine] : [])])]);
   async function bind(alias: string) {
@@ -138,7 +142,10 @@ export async function startProject(workflowUrl: string | URL, settings: ProjectS
     if (!report || !runnerPath) return;
     try {
       const request = validateCallbackRequest(outcome.data);
-      if (isTypedDecision(request)) {
+      if ((request.input as {kind?:string} | null)?.kind === 'project-plan') {
+        report(request.decisionText);
+        report('To review the project plan, run ' + ticketSessionCommand(resolve(runnerPath), ticket, request.requestId, 'open'));
+      } else if (isTypedDecision(request)) {
         report(request.decisionText);
         const schema = request.responseSchema as { properties?: Record<string, { enum?: JsonValue[] }> };
         for (const [name, property] of Object.entries(schema.properties ?? {})) {
@@ -198,6 +205,12 @@ export async function projectMain(workflow: URL, declaration: Declaration, setti
         for (const pending of await callbacks.listPending()) {
           const request = validateCallbackRequest(pending);
           const input = request.input as { kind?: string; ticket?: string; outcome?: string } | null;
+          if(input?.kind==='project-plan' && input.ticket===ticket){
+            console.log('Review project plan changes after '+ticket);
+            console.log(ticketSessionCommand(resolve(process.argv[1]!),ticket,request.requestId,'join'));
+            shown++;
+            continue;
+          }
           if (input?.kind !== 'ticket-outcome' || input.ticket !== ticket) continue;
           // Older requests carry the delivered work inside their evidence.
           const report = input.outcome ?? request.decisionText.split('## What the builder delivered')[1]?.split('\n## ')[0] ?? request.decisionText;
@@ -234,6 +247,12 @@ export async function projectMain(workflow: URL, declaration: Declaration, setti
       if (mode === 'open') {
         console.log(await openTicketSession(ticketSessionCommand(resolve(process.argv[1]!), issue, id, 'join'), directory, settings.sessionOpener));
       } else {
+        const plan=request.input as {kind?:string;changes?:ProjectChange[]} | null;
+        if(plan?.kind==='project-plan' && plan.changes){
+          const result=await joinPlanSession(directory,request.decisionText,plan.changes.length,
+            answer=>answerTicketRequest(workflow,settings,issue,id,answer,false));
+          return result==='pending'?75:0;
+        }
         const result = await joinTicketSession(directory, request.decisionText, async answer => {
           const repairGate = request.gateId === 'continue ticket repairs';
           const note = answer.decision === 'send_back' ? answer.instructions

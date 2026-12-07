@@ -16,6 +16,8 @@ Ticket: {{ticket}}
 Brief:
 {{brief}}
 
+{{projectBrief}}
+
 Project memory:
 {{memory}}
 

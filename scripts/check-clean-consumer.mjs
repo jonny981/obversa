@@ -1019,6 +1019,14 @@ async function main() {
     const chart = run(process.execPath, ['--import', 'tsx', join(starter, 'run.ts'), 'diagram'], { cwd: starterRepo });
     assert.match(chart, /flowchart TD/);
     for (const [choice, target] of [['done', 'checkpoint'], ['repair', 'build'], ['stalled', 'repair_pause']]) assert.ok(chart.includes('stop_rule -->|' + choice + '| ' + target));
+    await writeFile(join(starter, 'project-diagram.ts'), [
+      "import { projectMain } from '@obversa/builtin-workflows';",
+      "import { settings } from './obversa.config.js';",
+      "import workflow from './project.workflow.js';",
+      "process.exitCode = await projectMain(new URL('./project.workflow.ts', import.meta.url), workflow, settings, ['diagram']);",
+    ].join('\n'));
+    const projectChart = run(process.execPath, ['--import', 'tsx', join(starter, 'project-diagram.ts')], { cwd: starterRepo });
+    assert.ok(projectChart.includes('agree_plan -->|agreed changes| apply_plan'));
     await writeFile(join(starter, 'validate.ts'), [
       "import { validateProject } from '@obversa/builtin-workflows';",
       "import { settings } from './obversa.config.js';",

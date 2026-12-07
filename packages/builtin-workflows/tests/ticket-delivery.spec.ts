@@ -6,6 +6,8 @@ import { pathToFileURL } from 'node:url';
 import { afterEach, expect, it, vi } from 'vitest';
 import { approval, createCallbackClient, kickback, run, type Outcome } from '@obversa/runtime';
 import { ticketDelivery, type TicketCandidate, type TicketDeliveryConfig } from '../src/ticket-delivery.js';
+import { dag } from '../src/ticket-project.js';
+import { captureProjectDelivery } from '../src/project-brief.js';
 import { ticketProgress } from '../src/ticket-progress.js';
 import { scriptedEngine, seat } from './scripted-engine.js';
 
@@ -67,6 +69,35 @@ it('checks and revises the same worktree, then hands the exact reviewed Git tree
   expect(question).toContain(candidate.tree);
   expect(f.git('-C', f.cwd, 'show', candidate.tree + ':result.txt')).toBe('2');
   expect(f.land.mock.calls[0]![0]).toEqual(candidate);
+});
+
+it('shares the project brief beside the issue and retains exact delivered file paths', async () => {
+  const f = await fixture();
+  const projectBrief = 'Project goal: replace the client without downtime';
+  const builder = scriptedEngine('builder', [async (request, call) => {
+    await writeFile(join(request.cwd!, 'result.txt'), String(call));
+    return 'Write the reviewed result to result.txt.\n\n## Decisions\n- Keep the existing file name.\n- Write plain text.\n\n## Checks\n- Read back the file.';
+  }]);
+  f.land.mockResolvedValue({ status: 'pass', summary: 'Delivered to intake' });
+  const recordTo = join(f.dir, 'project.jsonl');
+  const job = ticketDelivery({
+    ...f.config, projectBrief, issue: ({ build, queueOutcome }) => dag(build, queueOutcome),
+    checkpoint: async ({base,tree}) => f.git('-C', f.cwd, '-c', 'user.name=Example', '-c', 'user.email=example@example.com',
+      '-c', 'commit.gpgsign=false', 'commit-tree', tree, '-p', base, '-m', 'Record the generated result'),
+    loop: { ...f.config.loop, body: seat(builder, 'builder'), commit: true },
+  });
+  const result = await run(job, { cwd: f.cwd, recordTo });
+  statusOf(result).toBe('pass');
+  for (const prompt of [builder.calls[0]!.prompt, f.reader.calls[0]!.prompt, f.signoff.mock.calls[0]![1]]) {
+    expect(prompt).toContain(projectBrief);
+    expect(prompt).toContain(f.config.brief);
+  }
+  expect(builder.calls[0]!.prompt).toContain('## Decisions');
+  expect(captureProjectDelivery({ id: f.config.ticket, title: 'Write a result' }, result.outcome, recordTo)).toMatchObject({
+    title: 'Write a result', outcome: 'Write the reviewed result to result.txt.', files: ['result.txt'],
+    decisions: ['Keep the existing file name.', 'Write plain text.'],
+    candidate: { base: f.land.mock.calls[0]![0].base, tree: f.land.mock.calls[0]![0].tree, commit: f.land.mock.calls[0]![0].commit },
+  });
 });
 
 it('stops red checks before review, signoff and landing', async () => {

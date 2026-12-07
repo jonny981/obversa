@@ -96,6 +96,17 @@ Copy the ticket workflow to build and review ready tickets from a Linear project
 
 The starter combines findings that ask for the same change, then checks each combined item against the code. The runner sends items marked for repair back to the builder.
 
+### Deliver a whole project
+
+Use the copied `project.workflow.ts` to deliver related issues in order. Set the Linear project UUID and ready state in that file. In `obversa.config.ts`, import the workflow from `./project.workflow.js` and pass `./project.workflow.ts` as the workflow URL. The project uses the ticket build, checks and reviewers defined in `workflow.ts`.
+
+- **Choose the issue.** Among unblocked ready issues, the loop picks the highest priority. A tie goes to the issue that frees the most other issues. An unfinished project waits when nothing can start.
+- **Share the goal.** The builder, reviewers and outcome session receive the issue brief alongside the project goal, tracker issues and relations. They also see what earlier issues delivered, the decisions recorded and the files touched. Edit `prompts/project-brief.md` to change how those facts appear.
+- **Review the remaining work.** After landing, one agent reviews the delivered change and the plan. If it recommends keeping the plan, the next issue starts. For proposed changes, one owner session shows the reasons and evidence. Agree, edit or reject each proposal. On resume, the tracker binding applies the agreed changes before the next issue is picked. Dropping an issue moves it to its team's canceled state.
+- **Choose a team for new issues.** For a Linear project shared by several teams, set `OBVERSA_LINEAR_NEW_ISSUE_TEAM_ID` to the team that should receive an agreed new issue.
+
+The project loop accepts `brief`, `order` and `review` separately. Custom tracker bindings provide `project(source)` for project context and `apply(source, change, key)` for agreed updates. A repeated key must refer to the same write so a restart cannot create a second issue. A host that already runs its own ticket workflow can supply `runIssue` to `runProject`. It receives the selected issue and project brief. On success it supplies its checkout and the run record showing the checked issue landed. Paused issues keep their place in the project.
+
 ### Connect blocks
 
 A block accepts one value and returns another. Run it alone with `block.run(savedInput)`, or connect blocks with `dag`. TypeScript checks that each output fits the next input. A branch uses a named field from an earlier block and requires an arm for every possible value. `pass` carries the input through.

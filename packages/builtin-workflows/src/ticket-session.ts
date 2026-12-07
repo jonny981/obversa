@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { setTimeout as delay } from 'node:timers/promises';
-import { createCallbackGate, kickback, type JobContext, type Outcome } from '@obversa/runtime';
+import { createCallbackGate, kickback, type JobContext, type JsonValue, type Outcome } from '@obversa/runtime';
 import { openSessionFinish } from './session-finish.js';
 import type { TicketCandidate } from './ticket-delivery.js';
 
@@ -94,6 +94,46 @@ export async function openTicketSession(command: string, directory: string, open
 
 /** The session host validates and saves a decision before closing the discussion. */
 export async function joinTicketSession(directory: string, evidence: string, finish: (answer: Answer) => Promise<void>, promptUrl = new URL('../assets/ticket/prompts/session.md',import.meta.url), reviewedDiff?: string, ownerPage?: string): Promise<'pending' | void> {
+  return joinSession(directory,evidence,finish,promptUrl,reviewedDiff,ownerPage,{
+    command:'finish-outcome.md', parse:args=>finishOutcome('/finish '+args),
+    saved:answer=>answer.decision==='send_back'?'Recorded send-back: '+answer.instructions:'Recorded '+answer.decision+' for this outcome.',
+  });
+}
+
+export function finishPlan(args:string,count:number): JsonValue {
+  const input=args.trim();
+  if(input==='agree' || input==='reject')return Object.fromEntries(
+    Array.from({length:count},(_,index)=>[String(index+1),{decision:input}]));
+  if(input.startsWith('{'))return JSON.parse(input) as JsonValue;
+  const choices: Record<string,JsonValue>={};
+  for(const line of input.split(/(?:;|\n)\s*(?=\d+\s+(?:agree|reject|edit)\b)/)){
+    const match=/^(\d+)\s+(agree|reject|edit)(?:\s+([\s\S]+))?$/.exec(line.trim());
+    if(!match)throw Error('Use a proposal number followed by agree, reject or edit.');
+    const [,number,decision,wording]=match;
+    if(Number(number)<1 || Number(number)>count || Object.hasOwn(choices,number!))throw Error('Use each proposal number once.');
+    if(decision==='edit'){
+      const split=wording?.indexOf('|')??-1;
+      const title=wording?.slice(0,split).trim(), brief=wording?.slice(split+1).trim();
+      if(split<0 || !title || !brief)throw Error('For an edit, enter the new title, a | separator and the complete brief.');
+      choices[number!]={decision,title,brief};
+    }else {
+      if(wording)throw Error('Only an edit takes new wording.');
+      choices[number!]={decision:decision!};
+    }
+  }
+  if(Object.keys(choices).length!==count)throw Error('Give a decision for every proposal.');
+  return choices;
+}
+
+export function joinPlanSession(directory:string,evidence:string,count:number,finish:(answer:JsonValue)=>Promise<void>) {
+  return joinSession(directory,evidence,finish,new URL('../assets/runtime/plan-session.md',import.meta.url),undefined,undefined,{
+    command:'finish-plan.md', parse:args=>finishPlan(args,count),
+    saved:()=> 'Recorded the project plan decisions.',
+  });
+}
+
+async function joinSession<T>(directory:string,evidence:string,finish:(answer:T)=>Promise<void>,promptUrl:URL,
+  reviewedDiff:string|undefined,ownerPage:string|undefined,sessionType:{command:string;parse:(args:string)=>T;saved:(answer:T)=>string}):Promise<'pending'|void> {
   if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error('Open the session in an interactive terminal.');
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const sessionEvidence = ownerPage ?? (reviewedDiff === undefined ? evidence :
@@ -114,15 +154,15 @@ export async function joinTicketSession(directory: string, evidence: string, fin
   const prompt = reviewedDiff === undefined ? instructions : instructions +
     '\n\nUse the reviewed.diff file in this session folder for the exact reviewed change.';
   if (!instructions) throw new Error('The session prompt is empty: ' + promptUrl);
-  const command = await readFile(new URL('../assets/runtime/finish-outcome.md', import.meta.url), 'utf8');
+  const command = await readFile(new URL('../assets/runtime/'+sessionType.command, import.meta.url), 'utf8');
   console.log(sessionEvidence);
-  console.log('\nDiscuss the outcome with Claude. Type /finish in the chat to choose a decision.');
-  let recorded: Answer | undefined;
-  const commit = async (answer: Answer) => { await finish(answer); recorded = answer; };
+  console.log(sessionType.command==='finish-plan.md' ? '\nDiscuss the proposals with Claude. Use /finish to record your choices.' : '\nDiscuss the outcome with Claude. Type /finish in the chat to choose a decision.');
+  let recorded: T | undefined;
+  const commit = async (answer: T) => { await finish(answer); recorded = answer; };
   for (;;) {
     const args = resume ? ['--resume', session] : ['--session-id', session];
     const host = await openSessionFinish({ cwd: directory, sessionId: session, command,
-      parse: args => finishOutcome('/finish ' + args), commit });
+      parse: sessionType.parse, commit });
     console.log(host.notice);
     let code: number | null;
     try {
@@ -158,7 +198,7 @@ export async function joinTicketSession(directory: string, evidence: string, fin
     return 'pending';
   }
   if (!recorded) throw new Error('No decision was recorded. Reopen the outcome session.');
-  console.log(recorded.decision === 'send_back' ? 'Recorded send-back: ' + recorded.instructions : 'Recorded ' + recorded.decision + ' for this outcome.');
+  console.log(sessionType.saved(recorded));
   if (process.env.OBVERSA_REVIEW_SURFACE && process.env.OBVERSA_REVIEW_SURFACE.toLowerCase() === process.env.CMUX_SURFACE_ID?.toLowerCase()) {
     spawnSync('cmux', ['close-surface', '--surface', process.env.OBVERSA_REVIEW_SURFACE]);
   }

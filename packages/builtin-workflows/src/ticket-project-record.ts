@@ -2,15 +2,31 @@ import { createHash, randomUUID } from 'node:crypto';
 import { link, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import type { ProjectDelivery, ProjectSnapshot } from './project-brief.js';
+import type { WorkflowFile } from './workflow-files.js';
+
+interface ReviewPrompts { planPrompt: WorkflowFile; agreePrompt: WorkflowFile }
+interface PendingPlan extends ReviewPrompts {
+  declaration: string;
+  cwd: string;
+  delivery: ProjectDelivery;
+  snapshot: ProjectSnapshot;
+}
 interface Ticket {
+  title?: string;
+  projectBrief?: string;
+  reviewPrompts?: ReviewPrompts;
   id: string; brief: string; declaration?: string;
   decisionOutputs?: Readonly<Record<string, Readonly<Record<string, string | number | boolean | null>>>>;
 }
 export interface TicketProjectRecord {
   readonly completed: ReadonlySet<string>;
   readonly pending: ReadonlyMap<string, Ticket>;
+  readonly deliveries: readonly ProjectDelivery[];
+  readonly plan: PendingPlan | undefined;
+  finishPlan(decisions?: readonly string[]): Promise<void>;
   start(ticket: Ticket): Promise<void>;
-  finish(id: string): Promise<void>;
+  finish(id: string, delivery?: ProjectDelivery, plan?: PendingPlan): Promise<void>;
 }
 
 async function read(path: string): Promise<string | undefined> {
@@ -76,20 +92,34 @@ export async function withTicketProjectRecord<T>(
     }
     const completed = new Set<string>(state.completed);
     const pending = new Map(unfinished.map(ticket => [ticket.id, ticket]));
+    const deliveries: ProjectDelivery[] = state.deliveries ?? [];
+    let plan: PendingPlan | undefined = state.plan;
     const save = async () => {
-      await writeFile(temporary, JSON.stringify({ completed: [...completed], unfinished: [...pending.values()] }) + '\n', { mode: 0o600 });
+      await writeFile(temporary, JSON.stringify({ completed: [...completed], unfinished: [...pending.values()], ...(deliveries.length && { deliveries }), ...(plan && { plan }) }) + '\n', { mode: 0o600 });
       await rename(temporary, path);
     };
     return await work({
-      completed, pending,
+      completed, pending, deliveries,
+      get plan() { return plan; },
+      async finishPlan(decisions = []) {
+        if (!plan) throw Error('There is no pending project plan review');
+        const index = deliveries.findIndex(item => item.id === plan!.delivery.id);
+        if (index < 0) throw Error('The reviewed delivery is missing from the project record');
+        const delivery = deliveries[index]!;
+        deliveries[index] = { ...delivery, decisions: [...delivery.decisions, ...decisions] };
+        plan = undefined;
+        await save();
+      },
       async start(ticket) {
         if (pending.has(ticket.id) || completed.has(ticket.id)) throw Error('The ticket cannot be started twice');
         pending.set(ticket.id, { ...ticket });
         await save();
       },
-      async finish(id) {
+      async finish(id, delivery, review) {
         if (!pending.delete(id)) throw Error('The completed ticket must match the pending ticket');
         completed.add(id);
+        if (delivery) deliveries.push(delivery);
+        plan = review;
         await save();
       },
     });

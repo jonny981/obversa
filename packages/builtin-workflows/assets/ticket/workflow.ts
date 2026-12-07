@@ -23,7 +23,7 @@ const build = loop({
   commit: true,
 });
 
-const ticket = dag({
+export const ticket = dag({
   name: 'ticket',
   worktree: { from: 'main' },
   nodes: {

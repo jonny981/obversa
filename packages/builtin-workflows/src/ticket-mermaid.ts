@@ -8,6 +8,9 @@ type DecisionNode = {
 };
 
 type TicketDiagram = {
+  readonly brief?: unknown;
+  readonly order?: readonly string[];
+  readonly review?: { readonly agree: { readonly name: string } };
   readonly body: { readonly nodes: Readonly<Record<string, unknown>> };
 };
 
@@ -75,5 +78,15 @@ export function renderTicketMermaid(declaration: TicketDiagram): string {
   if (build.commit) lines.push('    checkpoint["Save reviewed commit"] --> ' + approve);
   lines.push('    ' + approve + '{"Person approves landing?"}', '    ' + approve + ' -->|approve| ' + ship,
     '    ' + approve + ' -->|send back| build', '    ' + approve + ' -->|stop| stopped', '    ' + ship + '["Land after required checks"]', '    stopped["Stop ticket"]');
+  if (declaration.brief || declaration.order || declaration.review) {
+    lines.push('    project["Read project"] --> intake', '    intake -->|all issues finished| complete["Project complete"]');
+    if (declaration.order) lines.push('    project -.-> order["Unblocked, then priority, then most unblocked"]');
+    if (declaration.brief) lines.push('    intake -.-> brief["Project brief for builder, reviewers and owner"]');
+    if (declaration.review) lines.push('    ' + ship + ' --> plan_review["Review remaining work"]',
+      '    plan_review -->|keep plan| intake', '    plan_review -->|proposed changes| agree_plan["' + label(declaration.review.agree.name) + '"]',
+      '    agree_plan -->|agreed changes| apply_plan["Update tracker"]', '    agree_plan -->|reject all| intake',
+      '    apply_plan --> intake');
+    else lines.push('    ' + ship + ' --> intake');
+  }
   return lines.join('\n');
 }

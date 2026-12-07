@@ -6,6 +6,8 @@ import workflow from './workflow.js';
 const deployment = {
   linear: {
     apiKey: process.env.LINEAR_API_KEY ?? '',
+    // Choose the team for proposed issues when the Linear project spans multiple teams.
+    ...(process.env.OBVERSA_LINEAR_NEW_ISSUE_TEAM_ID && { newIssueTeamId: process.env.OBVERSA_LINEAR_NEW_ISSUE_TEAM_ID }),
     deliveredStateId: process.env.OBVERSA_LINEAR_DELIVERED_STATE_ID ?? '',
   },
   github: {

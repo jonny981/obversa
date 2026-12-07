@@ -49,3 +49,6 @@ export { obligationProofReview, type ObligationProofOptions, type ObligationProo
 export { builderEvidence, type BuilderEvidenceRow, type NamedTestEvidence } from './builder-evidence.js';
 export { resolveTestPaths, concreteCases, isEvidencePath, isReportedCase, type TestEvidenceLayout } from './test-evidence-paths.js';
 export { browserVerificationFor, playwrightBrowserSession, type BrowserAction, type BrowserSession, type BrowserScreen, type BrowserVerificationOptions } from './browser-verification.js';
+
+export type { ProjectIssue, ProjectSnapshot, ProjectDelivery } from './project-brief.js';
+export type { ProjectChange } from './project-plan.js';

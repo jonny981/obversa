@@ -19,6 +19,7 @@ import { emptyHistory, nextRound, type RoundHistory, type JudgedFinding } from '
 import { readContinuePrompt, readSameChangeQuestion, readPrompt, renderPrompt } from './workflow-files.js';
 
 import { block, type Block } from './factory-block.js';
+import { reportedProjectDecisions } from './project-brief.js';
 import { composeTicket, type TicketBrief, type IssueComposition, type TicketCandidate, type ReviewedCommit } from './ticket-issue.js';
 
 export type { BrowserProof } from './obligation-review.js';
@@ -117,6 +118,7 @@ export interface TicketDeliveryConfig {
   };
   readonly reviewKind?: 'delivery' | 'correctness';
   readonly projectRules?: string;
+  readonly projectBrief?: string;
   readonly openItems?: string;
   readonly files?: {
     readonly workflowUrl: string | URL;
@@ -197,7 +199,7 @@ async function snapshot(config: TicketDeliveryConfig, ctx: JobContext) {
     verifyFormat: verify && !/"confirmed"\s*:/u.test(verify.source) ? 'verdict' : undefined,
     sameChange: !config.loop.synthesise && config.loop.sameChange ? readSameChangeQuestion(files.workflowUrl, config.files?.sameChange) : undefined,
     continueRepairs: readContinuePrompt(files.workflowUrl, config.files?.continueRepairs),
-    projectRules: config.projectRules ?? '', openItems: config.openItems ?? '',
+    projectRules: config.projectRules ?? '', openItems: config.openItems ?? '', projectBrief: config.projectBrief ?? '',
     base, ticket: config.ticket, brief: config.brief, destination: config.destination,
     build: readPrompt(files.workflowUrl, files.build),
     review: 'engine' in reviewers ? readPrompt(files.workflowUrl, files.review!) : undefined,
@@ -215,13 +217,13 @@ async function snapshot(config: TicketDeliveryConfig, ctx: JobContext) {
 type Inputs = Awaited<ReturnType<typeof snapshot>>;
 function validateTemplates(inputs: Omit<Inputs, 'memory'>, commit?: boolean) {
   // Render once with empty values, so even an error in the last step is found before the first model call.
-  const fields = { ticket: '', brief: '', memory: '', projectRules: '', openItems: '' };
+  const fields = { ticket: '', brief: '', memory: '', projectRules: '', openItems: '', projectBrief: '' };
   renderPrompt(inputs.continueRepairs, { ticket: '', reason: '', open: '' });
   renderPrompt(inputs.build, { ...fields, feedback: '' });
-  if (inputs.synthesise) renderPrompt(inputs.synthesise, { brief: '', findings: '' });
-  if (inputs.verify) renderPrompt(inputs.verify, { brief: '', others: '', finding: '', diff: '', checkEvidence: '', memory: '', builderReport: '', commitMessage: '', projectRules: '' });
+  if (inputs.synthesise) renderPrompt(inputs.synthesise, { brief: '', findings: '', projectBrief: '' });
+  if (inputs.verify) renderPrompt(inputs.verify, { brief: '', projectBrief: '', others: '', finding: '', diff: '', checkEvidence: '', memory: '', builderReport: '', commitMessage: '', projectRules: '' });
   for (const file of inputs.review ? [inputs.review] : inputs.panel.map(({ file }) => file)) renderPrompt(file, { ...fields, diff: '', checkEvidence: '', builderReport: '', commitMessage: '' });
-  renderPrompt(inputs.approve, { ticket: '', destination: '', brief: '', checks: '', base: '', tree: '', held: '', report: '', milestone: '', reviewedDiff: '', builderReport: '', commitMessage: '' });
+  renderPrompt(inputs.approve, { ticket: '', projectBrief: '', destination: '', brief: '', checks: '', base: '', tree: '', held: '', report: '', milestone: '', reviewedDiff: '', builderReport: '', commitMessage: '' });
   if (commit && !/\{\{\s*milestone\s*\}\}/u.test(inputs.approve.source)) {
     throw new Error(inputs.approve.path + ':1: checkpoint approval requires {{milestone}}');
   }
@@ -264,8 +266,14 @@ function reviewerDescription(ctx: JobContext) {
   return { checkEvidence, builderReport: description?.builderReport ?? '', commitMessage: description?.commitMessage ?? noCommitMessage };
 }
 
+function renderTicketPrompt(file: Inputs['build'], fields: Record<string, string>) {
+  const prompt = renderPrompt(file, { projectBrief: '', ...fields });
+  return fields.projectBrief && !/\{\{\s*projectBrief\s*\}\}/u.test(file.source)
+    ? prompt + '\n\n' + fields.projectBrief : prompt;
+}
+
 function renderReviewPrompt(file: Inputs['build'], fields: Record<string, string> & { checkEvidence: string }) {
-  const prompt = renderPrompt(file, fields);
+  const prompt = renderTicketPrompt(file, fields);
   // Older saved prompts can still receive the receipts from their checked tree.
   return /\{\{\s*checkEvidence\s*\}\}/u.test(file.source) ? prompt : prompt + '\n\n' + fields.checkEvidence;
 }
@@ -500,6 +508,7 @@ function deliveryJob(config: TicketDeliveryConfig, buildOnly: boolean): Job {
     ticket: config.ticket, brief: config.brief, destination: config.destination,
     until: until.map(check => 'kind' in check ? { kind: check.kind, reason: check.reason, test: check.test.toString() } : check), max,
     reviewKind: config.reviewKind ?? 'delivery', projectRules: config.projectRules ?? '', openItems: config.openItems ?? '',
+    ...(config.projectBrief !== undefined && { projectBrief: config.projectBrief }),
     seats: [body, ...seats].map(seat => seat.identity),
     ...(config.obligationReview ? { obligationReview: true, ...(config.browserVerification && {browserVerification:true}), ...(config.normalizeWorktree && { normalizeWorktree:true }), ...(config.checkEnvironment && {checkEnvironment:true}), ...(config.finalWideCheck && {finalWideCheck:true}) } : config.reviewRepair && { reviewRepair: true }),
     ...(session === 'fresh' && { session }),
@@ -588,9 +597,13 @@ function deliveryJob(config: TicketDeliveryConfig, buildOnly: boolean): Job {
       ctx.emit(event);
     } };
     const start = performance.now();
-    const result = await turn(body, 'write', renderPrompt(inputs.build, {
+    const prompt = renderTicketPrompt(inputs.build, {
       ...promptData(inputs), ...(inputs.doneList && {brief: inputs.brief + '\n\nDone list\n' + inputs.doneList.map(o => o.id + ': ' + o.text).join('\n')}), feedback: [...new Set(feedback.filter(Boolean))].join('\n'),
-    }), buildContext, config.names?.writer, { handle, record: value => { receipt = value; }, allowUnchangedRepair: Boolean(config.obligationReview && revision) });
+    });
+    const decisions = config.projectBrief !== undefined
+      ? '\n\nIf you made technical decisions that matter for later issues, list each decision and its reason as a bullet under ## Decisions in your report.'
+      : '';
+    const result = await turn(body, 'write', prompt + decisions, buildContext, config.names?.writer, { handle, record: value => { receipt = value; }, allowUnchangedRepair: Boolean(config.obligationReview && revision) });
     const substitute = receipt && (receipt.sessionFallback === 'substitute' ||
       receipt.requested.model !== body.identity.model || [receipt.requested, receipt.effective].some(selection =>
         selection.adapter !== body.identity.adapter || selection.provider !== body.identity.provider));
@@ -822,7 +835,7 @@ function deliveryJob(config: TicketDeliveryConfig, buildOnly: boolean): Job {
     const ids = sources.map(source => source.id);
     const originals = sources.map(({ id, finding }) => ({ ...(typeof finding === 'string' ? { check: 'quality', issue: finding } : finding), id }));
     const packet = JSON.stringify(originals, (key, value) => key === 'confidence' ? undefined : value, 2);
-    const prompt = renderPrompt(inputs.synthesise!, { brief: reviewBrief(ctx, inputs), findings: '```json\n' + packet + '\n```' });
+    const prompt = renderTicketPrompt(inputs.synthesise!, { brief: reviewBrief(ctx, inputs), projectBrief: inputs.projectBrief ?? '', findings: '```json\n' + packet + '\n```' });
     const errors: string[] = [];
     let items: ReviewItem[] = [];
     let attempts = 0;
@@ -918,7 +931,7 @@ function deliveryJob(config: TicketDeliveryConfig, buildOnly: boolean): Job {
         const packet = item ? { check: item.check, title: item.title, path: item.path, startLine: item.startLine, endLine: item.endLine,
           issue: item.issue, evidence: item.evidence, fix: item.fix, ...(conflicts.length && { contradictedBy: conflicts.map(other => other.title) }) } : entry.finding;
         const finding = JSON.stringify(packet, (key, value) => key === 'confidence' ? undefined : value, 2);
-        const prompt = renderReviewPrompt(inputs.verify, { checkEvidence: report.checkEvidence ?? 'Checked tree ' + report.tree + '\nNo check commands were recorded in this review.', brief: reviewBrief(ctx, inputs), memory: inputs.memory, projectRules: inputs.projectRules, builderReport, commitMessage,
+        const prompt = renderReviewPrompt(inputs.verify, { checkEvidence: report.checkEvidence ?? 'Checked tree ' + report.tree + '\nNo check commands were recorded in this review.', brief: reviewBrief(ctx, inputs), projectBrief: inputs.projectBrief ?? '', memory: inputs.memory, projectRules: inputs.projectRules, builderReport, commitMessage,
           others: others.map(other => '- ' + other.check + ': ' + other.title).join('\n') || 'None: this is the only item.',
           finding: inputs.verifyFormat === 'verdict' ? '```json\n' + finding + '\n```' : finding,
           diff: inputs.verifyFormat === 'verdict' ? '```diff\n' + diff + '```' : diff });
@@ -1289,7 +1302,8 @@ function deliveryJob(config: TicketDeliveryConfig, buildOnly: boolean): Job {
     if (verifierHeld?.note_for_later.length) groups.push('Notes for another ticket\n' + [...new Set(verifierHeld.note_for_later)].join('\n'));
     if (verifierHeld?.refuted.length) groups.push('Rejected by the verifier\n' + [...new Set(verifierHeld.refuted)].join('\n'));
     const milestone = candidate.commit ? 'Milestone commit: ' + candidate.commit : '';
-    const approvalPrompt = inputsOf(ctx).approve;
+    const inputs = inputsOf(ctx);
+    const approvalPrompt = inputs.approve;
     let reviewedDiff = 'git diff ' + candidate.base + ' ' + candidate.tree;
     if (ctx.recordPath && /\{\{\s*reviewedDiff\s*\}\}/u.test(approvalPrompt.source)) {
       const file = ctx.recordPath + '.' + candidate.base + '-' + candidate.tree + '.diff';
@@ -1300,7 +1314,7 @@ function deliveryJob(config: TicketDeliveryConfig, buildOnly: boolean): Job {
     const description = checkedOf(ctx).description;
     const builderReport = description?.builderReport ?? '';
     const commitMessage = description?.commitMessage ?? (candidate.commit && await matchingCommitMessage(ctx, candidate, builderReport)) ?? noCommitMessage;
-    const question = renderPrompt(approvalPrompt, { ...candidate, brief: reviewBrief(ctx, inputsOf(ctx)),
+    const question = renderTicketPrompt(approvalPrompt, { ...candidate, brief: reviewBrief(ctx, inputs), projectBrief: inputs.projectBrief ?? '',
       checks: description?.checks?.map(check => [check.command + (check.status === 'pass' ? ' passed' : ' failed'), check.output].join('\n')).join('\n\n') || 'No check output recorded.',
       builderReport, commitMessage, milestone, reviewedDiff, report: describeReport(summary), held: groups.filter(Boolean).join('\n\n') || 'None' });
     const criteria = ctx.needs?.criteria;
@@ -1325,8 +1339,14 @@ function deliveryJob(config: TicketDeliveryConfig, buildOnly: boolean): Job {
       if(check?.independentOpen && !details.length) {unresolved.add('Independent criteria');details.push(criteria!.summary ?? 'Independent proof is missing.');}
       ending = [unresolved.size ? unresolvedSummary(unresolved.size) : reviewed.summary,...details,...held,'',''].join('\n');
     }
-    return { status: 'pass', data: { candidate, brief: inputsOf(ctx).brief, briefVersion: createHash('sha256').update(inputsOf(ctx).brief).digest('hex'),
-      evidence: ending + (criteria?.summary ? question + '\n\n' + criteria.summary : question), builderReport, checks: description?.checks ?? [] } };
+    const projectDelivery = config.projectBrief !== undefined ? {
+      files: (await git(ctx, 'diff', '--no-ext-diff', '--no-renames', '--name-only', '-z', candidate.base, candidate.tree)).split('\x00').filter(Boolean),
+      decisions: [...amendments(ctx), ...reportedProjectDecisions(builderReport)],
+      summary: builderReport.split(/\r?\n/).map(line => line.trim()).find(line => line && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(line)) ||
+        (commitMessage === noCommitMessage ? '' : commitMessage.split(/\r?\n/)[1]),
+    } : undefined;
+    return { status: 'pass', data: { candidate, brief: inputs.brief, briefVersion: createHash('sha256').update(inputsOf(ctx).brief).digest('hex'),
+      evidence: ending + (criteria?.summary ? question + '\n\n' + criteria.summary : question), builderReport, checks: description?.checks ?? [], ...(projectDelivery && { projectDelivery }) } };
   });
   const approve = fnJob(config.names?.gate ?? 'signoff', async ctx => {
     const result = ctx.needs!.reviewed!.data as ReviewedCommit;
@@ -1393,5 +1413,5 @@ function deliveryJob(config: TicketDeliveryConfig, buildOnly: boolean): Job {
 }
 
 function promptData(inputs: Inputs) {
-  return { ticket: inputs.ticket, brief: inputs.brief, memory: inputs.memory, projectRules: inputs.projectRules, openItems: inputs.openItems };
+  return { ticket: inputs.ticket, brief: inputs.brief, memory: inputs.memory, projectRules: inputs.projectRules, openItems: inputs.openItems, projectBrief: inputs.projectBrief ?? '' };
 }

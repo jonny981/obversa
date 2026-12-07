@@ -338,3 +338,88 @@ it('checks the synthesis prompt and requires a verifier before polling tickets',
   await runDeclaration(project({ ...build.review, synthesise, verify }), fixture);
   expect(vi.mocked(ticketDelivery).mock.calls[0]?.[0].loop).toMatchObject({ synthesise: { seat: fixture.engines.writer, prompt: './synthesis.md' } });
 });
+
+it('checks that project context has a tracker source before opening an issue', async () => {
+  const settings = config();
+  const workflow = { ...declaration, brief: prompt('./project.md') };
+  await expect(runDeclaration(workflow, settings)).rejects.toThrow(/tracker.project/);
+  expect(settings.host.open).not.toHaveBeenCalled();
+});
+
+it('reports remaining blocked work instead of completing the project', async () => {
+  const settings = config();
+  const issue = { id: 'DEMO-2', title: 'Finish', brief: 'Use shared data', state: 'unstarted', priority: 1,
+    blockedBy: ['EXTERNAL'], relations: [] };
+  const project = async () => ({ goal: 'Demo', description: '', issues: [issue] });
+  settings.tracker.ready.mockResolvedValue([issue]);
+  const workflow = { ...declaration, order: ['unblocked', 'priority', 'most-unblocking'] };
+  const outcome = await runDeclaration(workflow, { ...settings, tracker: { ...settings.tracker, project } });
+  expect(outcome).toMatchObject({ status: 'paused', summary: expect.stringContaining('DEMO-2') });
+  expect(settings.host.open).not.toHaveBeenCalled();
+});
+
+it('delegates a pending issue once per attempt with its saved scope and records only a checked delivery', async () => {
+  const settings = config();
+  settings.tracker.ready.mockResolvedValue([{ id: 'A', brief: 'Original issue wording' }]);
+  const recordPath = join(records, 'delegated.jsonl');
+  const runIssue = vi.fn<NonNullable<ProjectConfig['runIssue']>>()
+    .mockResolvedValueOnce({ outcome: { status: 'paused', summary: 'Waiting for approval' } })
+    .mockResolvedValueOnce({ outcome: { status: 'pass' }, cwd: records, recordPath });
+  const scoped = { ...settings, runIssue, projectBrief: 'Project context supplied by the outer runner' };
+  expect(await runDeclaration(declaration, scoped)).toMatchObject({ status: 'paused' });
+  expect(runIssue).toHaveBeenCalledTimes(1);
+  expect(settings.tracker.markDelivered).not.toHaveBeenCalled();
+  await expect(runDeclaration(declaration, { ...scoped, projectBrief: 'Changed context' })).rejects.toThrow('declaration changed');
+  expect(runIssue).toHaveBeenCalledTimes(1);
+  await writeFile(recordPath, [
+    { kind: 'dag:node', node: 'reviewed', path: ['ticket'], phase: 'done', outcome: { status: 'pass', data: {
+      candidate: { ticket: 'A', base: 'a'.repeat(40), tree: 'b'.repeat(40) }, projectDelivery: { files: ['guide.md'], decisions: [] },
+    } } },
+    { kind: 'dag:node', node: 'land', path: ['ticket'], phase: 'done', outcome: { status: 'pass' } },
+  ].map(row => JSON.stringify(row)).join('\n'));
+  settings.tracker.ready.mockResolvedValue([{ id: 'A', brief: 'Changed live wording' }]);
+  expect(await runDeclaration(declaration, scoped)).toBeUndefined();
+  expect(runIssue.mock.calls).toEqual([[{ ticket: 'A', brief: 'Original issue wording', projectBrief: scoped.projectBrief }],
+    [{ ticket: 'A', brief: 'Original issue wording', projectBrief: scoped.projectBrief }]]);
+  expect(run).not.toHaveBeenCalled();
+  expect(ticketDelivery).not.toHaveBeenCalled();
+  expect(settings.host.open).not.toHaveBeenCalled();
+  expect(settings.tracker.markDelivered).toHaveBeenCalledExactlyOnceWith('A');
+});
+
+it.each(['missing', 'review without land'] as const)('refuses delegated pass with %s evidence', async mode => {
+  const settings = config();
+  settings.tracker.ready.mockResolvedValue([{ id: 'X', brief: 'Do it' }]);
+  const recordPath = join(records, 'unlanded.jsonl');
+  if (mode === 'review without land') await writeFile(recordPath, JSON.stringify({
+    kind: 'dag:node', node: 'reviewed', path: ['ticket'], phase: 'done', outcome: { status: 'pass', data: {
+      candidate: { ticket: 'X' }, projectDelivery: { files: [], decisions: [] },
+    } },
+  }));
+  const runIssue = vi.fn<NonNullable<ProjectConfig['runIssue']>>().mockResolvedValue({
+    outcome: { status: 'pass' }, ...(mode === 'review without land' && { cwd: records, recordPath }),
+  });
+  await expect(runDeclaration(declaration, { ...settings, runIssue })).rejects.toThrow(/record|land/i);
+  expect(runIssue).toHaveBeenCalledTimes(1);
+  expect(settings.tracker.markDelivered).not.toHaveBeenCalled();
+});
+
+it('returns a delegated refusal without running or marking the issue', async () => {
+  const settings = config();
+  settings.tracker.ready.mockResolvedValue([{ id: 'X', brief: 'Do it' }]);
+  const outcome = { status: 'fail', summary: 'Stopped by the owner' } as const;
+  const runIssue = vi.fn<NonNullable<ProjectConfig['runIssue']>>().mockResolvedValue({ outcome });
+  await writeFile(join(records, 'approve.md'), 'Review {{milestone}}');
+  const checkpointed = { ...declaration, body: { ...body, nodes: { ...body.nodes, build: { ...build, commit: true } } } };
+  expect(await runDeclaration(checkpointed, { ...settings, runIssue })).toEqual(outcome);
+  expect(runIssue).toHaveBeenCalledTimes(1);
+  expect(settings.tracker.markDelivered).not.toHaveBeenCalled();
+});
+
+it('passes outer project context into the existing ticket workflow without an authored project brief', async () => {
+  const settings = config();
+  settings.tracker.ready.mockResolvedValue([{ id: 'A', brief: 'Original issue wording' }]);
+  vi.mocked(run).mockResolvedValue({ outcome: { status: 'paused' } } as RunResult);
+  expect(await runDeclaration(declaration, { ...settings, projectBrief: 'Outer context' })).toMatchObject({ status: 'paused' });
+  expect(ticketDelivery).toHaveBeenCalledWith(expect.objectContaining({ ticket: 'A', projectBrief: 'Outer context' }));
+});

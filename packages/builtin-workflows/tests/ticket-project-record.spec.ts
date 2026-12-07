@@ -60,3 +60,26 @@ it('keeps older single-ticket records when another ticket pauses and either is f
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+it('keeps a landed issue and its plan review together until the review finishes', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'project-handoff-'));
+  const delivery = { id: 'A', title: 'First', outcome: 'Shipped', decisions: [], files: ['a.ts'] };
+  const prompt = { path: './review.md', source: 'review', sha256: 'hash' };
+  const plan = { declaration: 'd', cwd: directory, delivery, snapshot: { goal: 'Demo', description: '', issues: [] },
+    planPrompt: prompt, agreePrompt: prompt };
+  try {
+    await withTicketProjectRecord(directory, 'project', async record => {
+      await record.start({ id: 'A', brief: 'First' });
+      await record.finish('A', delivery, plan);
+    });
+    await withTicketProjectRecord(directory, 'project', async record => {
+      expect(record.deliveries).toEqual([delivery]);
+      expect(record.plan).toEqual(plan);
+      await record.finishPlan();
+    });
+    await withTicketProjectRecord(directory, 'project', async record => {
+      expect(record.plan).toBeUndefined();
+      expect(record.deliveries).toEqual([delivery]);
+    });
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});

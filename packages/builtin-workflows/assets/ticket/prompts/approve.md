@@ -8,6 +8,8 @@ Review the outcome of {{ticket}} for {{destination}}.
 
 {{brief}}
 
+{{projectBrief}}
+
 ## Checks on this change
 
 {{checks}}

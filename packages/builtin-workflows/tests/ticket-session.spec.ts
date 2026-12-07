@@ -48,3 +48,13 @@ it('reopens the saved review pane and can print the join command for an ordinary
     await rm(root, { recursive: true, force: true });
   }
 });
+
+it('reads one finish command for mixed project choices, including an edited multi-line brief',async()=>{
+  const {finishPlan}=await import('../src/ticket-session.js');
+  const expected={'1':{decision:'agree'},'2':{decision:'edit',title:'Date handling',brief:'Store UTC.\nKeep the original offset.'},'3':{decision:'reject'}};
+  expect(finishPlan('1 agree; 2 edit Date handling | Store UTC.\nKeep the original offset.; 3 reject',3)).toEqual(expected);
+  expect(finishPlan(JSON.stringify(expected),3)).toEqual(expected);
+  expect(()=>finishPlan('1 agree; 1 reject',2)).toThrow();
+  expect(()=>finishPlan('1 agree',2)).toThrow();
+  expect(()=>finishPlan('1 edit Title',1)).toThrow();
+});
