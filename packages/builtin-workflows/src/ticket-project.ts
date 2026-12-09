@@ -627,10 +627,16 @@ export async function runProject(workflowUrl: string | URL, config: ProjectConfi
         const { summary, requestId } = item.parked;
         const inbox = requestId ? issueInboxes.get(item.id) ?? (config.host.approvals
           ? await config.host.approvals(item.id) : (await config.host.open(item.id, project.base)).callbacks) : undefined;
-        const stillWaiting = inbox ? !(await inbox.history(requestId)).some(event => event.kind === 'callback-submitted')
+        const history = await inbox?.history(requestId);
+        const stillWaiting = history ? !history.some(event => event.kind === 'callback-submitted')
           : config.isIssueWaiting ? await config.isIssueWaiting(item.id) : attempted.has(item.id);
-        if (stillWaiting) waitingIssues.set(item.id, waitingIssues.get(item.id) ?? {status: 'paused', summary});
-        else {
+        if (stillWaiting) {
+          if (waitingIssues.has(item.id)) continue;
+          const outcome: Outcome = { status: 'paused', summary };
+          waitingIssues.set(item.id, outcome);
+          const posted = history?.find(event => event.kind === 'callback-requested');
+          if (posted) config.onDecisionWait?.(item.id, { ...outcome, data: posted.request });
+        } else {
           waitingIssues.delete(item.id);
           attempted.delete(item.id);
           available.push(item);

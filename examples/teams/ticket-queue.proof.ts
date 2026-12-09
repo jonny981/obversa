@@ -254,7 +254,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       'observed readiness DEMO-B', 'open DEMO-B', 'build DEMO-B', 'reviewed large DEMO-B diff', 'combined findings for DEMO-B',
       'noted DEMO-B finding', 'sent back merged DEMO-B item', 'observed review route', 'observed repair progress',
       'build DEMO-B', 'reviewed large DEMO-B diff', 'observed review route', 'observed readiness DEMO-C',
-      'open DEMO-A', 'open DEMO-B', 'delivered DEMO-B', 'observed readiness DEMO-C',
+      'open DEMO-B', 'delivered DEMO-B', 'observed readiness DEMO-C',
     ]);
     assert.ok(resumed.output.split('\n').some(line => line.includes('To discuss this issue') && line.includes(unanswered.requestId)));
     const stop = await a.callbacks.claim(unanswered.requestId, 'offline outcome proof');

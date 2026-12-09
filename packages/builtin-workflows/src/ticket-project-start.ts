@@ -154,6 +154,8 @@ export async function startProject(workflowUrl: string | URL, settings: ProjectS
           if (property.enum) report(name + ' accepts ' + property.enum.map(value => JSON.stringify(value)).join(' or '));
         }
         report('To answer, run ' + requestCommand(runnerPath, 'answer', ticket, request.requestId) + " '<JSON object>'");
+      } else if (bindings.host.approvals) {
+        report('To discuss this issue, run ' + ticketSessionCommand(resolve(runnerPath), ticket, request.requestId, 'open'));
       }
     } catch { /* Only callback-shaped pauses carry a request. */ }
   }
@@ -180,11 +182,7 @@ export async function startProject(workflowUrl: string | URL, settings: ProjectS
             try { request = validateCallbackRequest(event.outcome.data); } catch { return; }
             if (shown.has(request.requestId)) return;
             shown.add(request.requestId);
-            if (isTypedDecision(request)) {
-              showDecisionAnswer(id, event.outcome);
-              return;
-            }
-            report('To discuss this issue, run ' + ticketSessionCommand(resolve(runnerPath), id, request.requestId, 'open'));
+            showDecisionAnswer(id, event.outcome);
           },
           signal: session.signal ? AbortSignal.any([session.signal, deadline]) : deadline,
           budget: hardBudget(session.budget, budget),
