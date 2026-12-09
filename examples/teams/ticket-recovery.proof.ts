@@ -135,7 +135,7 @@ async function prepare(root: string) {
   const start = (mode = '', unmarked = false, args: readonly string[] = []) => {
     const child = spawnSync(process.execPath, ['--import', 'tsx', join(workflow, 'run.ts'), ...args], {
       // Seven fixtures run at once; on a two-core machine one run can take over a minute.
-      encoding: 'utf8', timeout: 240_000,
+      encoding: 'utf8', timeout: 120_000,
       env: { ...process.env, OBVERSA_RECOVERY_ROOT: root, OBVERSA_RECOVERY_MODE: mode, OBVERSA_RECOVERY_UNMARKED: unmarked ? '1' : '' },
     });
     // A child that never exits is reported with what it printed, so the cause can be read from the failure.
@@ -283,6 +283,10 @@ if (process.argv[1] && resolve(process.argv[1]) === file) {
       const waiting = h.start('', true);
       assert.equal(waiting.status, 75, waiting.output);
       assert.match(waiting.output, /Did stage "land" finish/);
+      const unanswered = h.start('', true);
+      assert.equal(unanswered.status, 75, unanswered.output);
+      assert.match(unanswered.output, /Did stage "land" finish/);
+      assert.doesNotMatch(unanswered.output, / · (started|reused|paused)$/m);
       const [pending, extra] = await (await h.inbox()).callbacks.listPending();
       assert.match(pending?.decisionText ?? '', /Did stage "land" finish/);
       assert.equal(extra, undefined);

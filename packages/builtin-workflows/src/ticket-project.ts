@@ -625,9 +625,10 @@ export async function runProject(workflowUrl: string | URL, config: ProjectConfi
       for (const item of record.pending.values()) {
         if (!item.parked || held.has(item.id)) continue;
         const { summary, requestId } = item.parked;
-        const inbox = requestId ? issueInboxes.get(item.id) ?? await config.host.approvals?.(item.id) : undefined;
-        const stillWaiting = config.isIssueWaiting ? await config.isIssueWaiting(item.id)
-          : inbox ? !(await inbox.history(requestId)).some(event => event.kind === 'callback-submitted') : attempted.has(item.id);
+        const inbox = requestId ? issueInboxes.get(item.id) ?? (config.host.approvals
+          ? await config.host.approvals(item.id) : (await config.host.open(item.id, project.base)).callbacks) : undefined;
+        const stillWaiting = inbox ? !(await inbox.history(requestId)).some(event => event.kind === 'callback-submitted')
+          : config.isIssueWaiting ? await config.isIssueWaiting(item.id) : attempted.has(item.id);
         if (stillWaiting) waitingIssues.set(item.id, waitingIssues.get(item.id) ?? {status: 'paused', summary});
         else {
           waitingIssues.delete(item.id);
@@ -819,18 +820,24 @@ export async function runProject(workflowUrl: string | URL, config: ProjectConfi
       }
       const { outcome, cwd, recordPath } = execution;
       if (outcome.status === 'paused') {
-        const marker = (outcome.data as { ownerWait?: string } | undefined)?.ownerWait;
+        const pause = outcome.data as { ownerWait?: string; requestId?: string; resumeReconciliation?: boolean } | undefined;
+        const marker = pause?.ownerWait;
         const inbox = issueInboxes.get(ticket.id);
-        const request = (await inbox?.listPending?.())?.find(row => {
-          const input = row.input as {kind?:string;ticket?:string} | null;
-          return input?.kind === 'ticket-outcome' && input.ticket === ticket.id;
-        });
-        if (request || marker === 'brief' || marker === 'outcome' || await config.isIssueWaiting?.(ticket.id)) {
+        const recoveryId = pause?.resumeReconciliation === true ? pause.requestId : undefined;
+        const requestId = recoveryId ?? (await inbox?.listPending?.())?.find(row => {
+          const input = row.input as { kind?: string; ticket?: string; stage?: string } | null;
+          return (input?.kind === 'ticket-outcome' && input.ticket === ticket.id) ||
+            (typeof input?.stage === 'string' && row.gateId === 'reconcile ' + input.stage);
+        })?.requestId;
+        if (requestId || marker === 'brief' || marker === 'outcome' || await config.isIssueWaiting?.(ticket.id)) {
           const summary = outcome.summary ?? ticket.id + ' is waiting for its owner';
-          await record.park(ticket.id, {summary, ...(request && {requestId:request.requestId})});
+          await record.park(ticket.id, {summary, ...(requestId && {requestId})});
           waitingIssues.set(ticket.id, {...outcome,summary});
-        } else if (project.planReview) return outcome;
-        else pauses.push(outcome);
+        } else {
+          if (pending?.parked) await record.park(ticket.id, undefined);
+          if (project.planReview) return outcome;
+          pauses.push(outcome);
+        }
         continue;
       }
       if (outcome.status !== 'pass') return outcome;

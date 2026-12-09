@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { scriptedEngine, seat as engineSeat } from './scripted-engine.js';
 import { ticketDelivery } from '../src/ticket-delivery.js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { run, type RunOptions, type RunResult } from '@obversa/runtime';
+import { createCallbackClient, createCallbackGate, run, type RunOptions, type RunResult } from '@obversa/runtime';
 import {
   agentCheck, agentJob, commandSucceeds, curate, dag, defineJob, humanGate, loop,
   prompt, pullRequestJob, reviewPanel, runProject, tickets, type ProjectConfig,
@@ -120,6 +120,46 @@ it('resumes the pending ticket and retains the project limit across runs', async
   await expect(runDeclaration(declaration, settings)).resolves.toBeUndefined();
   expect(settings.host.open.mock.calls).toEqual([['DEMO-1', 'main'], ['DEMO-2', 'main'], ['DEMO-1', 'main']]);
   expect(settings.tracker.markDelivered.mock.calls).toEqual([['DEMO-2'], ['DEMO-1']]);
+});
+
+it('selects a ticket once per answer when landing needs reconciliation after approval', async () => {
+  const settings = config();
+  const callbacks = createCallbackClient();
+  const ticket = 'DEMO-1';
+  settings.tracker.ready.mockResolvedValue([{ id: ticket, brief: 'Deliver the change' }]);
+  settings.host.open.mockResolvedValue({ cwd: '/worktree', callbacks, recordTo: '/records' });
+  const project = { ...settings, host: { ...settings.host, approvals: async () => callbacks } };
+  const question = (gateId: string, input: Record<string, string>) => createCallbackGate({
+    gateId, gateVersion: 1, decisionText: gateId, input,
+    responseSchema: { type: 'object', properties: { approved: { type: 'boolean' } }, required: ['approved'] },
+  });
+  const approval = question('approve', { kind: 'ticket-outcome', ticket });
+  const recovery = question('reconcile land', { stage: 'land' });
+  const answer = (request: typeof approval) => {
+    const claim = callbacks.claim(request.requestId, 'owner');
+    if (!claim.ok) throw Error('Expected an unanswered question');
+    expect(callbacks.submit(request.requestId, claim.claimToken, 'owner', request.digest, { approved: true }).ok).toBe(true);
+  };
+  vi.mocked(run).mockImplementationOnce(async () => {
+    callbacks.post(approval);
+    return { outcome: { status: 'paused', summary: 'Approve delivery', data: approval } } as RunResult;
+  }).mockImplementationOnce(async () => {
+    callbacks.post(recovery);
+    return { outcome: { status: 'paused', summary: 'Did landing finish?' } } as RunResult;
+  }).mockRejectedValue(Error('Selected the same ticket twice without an answer'));
+
+  const dispatch = () => runDeclaration(declaration, project);
+  expect(await dispatch()).toMatchObject({ status: 'paused' });
+  answer(approval);
+  expect(await dispatch()).toMatchObject({ status: 'paused', summary: 'Did landing finish?' });
+  expect(settings.host.open).toHaveBeenCalledTimes(2);
+  expect(await dispatch()).toMatchObject({ status: 'paused', summary: 'Did landing finish?' });
+  expect(settings.host.open).toHaveBeenCalledTimes(2);
+  answer(recovery);
+  vi.mocked(run).mockResolvedValueOnce({ outcome: { status: 'pass' } } as RunResult);
+  expect(await dispatch()).toBeUndefined();
+  expect(settings.host.open).toHaveBeenCalledTimes(3);
+  expect(settings.tracker.markDelivered).toHaveBeenCalledExactlyOnceWith(ticket);
 });
 
 it('keeps runtime and host plumbing out of the published declaration', async () => {

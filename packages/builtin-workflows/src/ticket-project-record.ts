@@ -28,7 +28,7 @@ export interface TicketProjectRecord {
   readonly deliveries: readonly ProjectDelivery[];
   readonly plans: ReadonlyMap<string, PendingPlan>;
   finishPlan(id: string, decisions?: readonly string[]): Promise<void>;
-  park(id: string, wait: NonNullable<Ticket['parked']>): Promise<void>;
+  park(id: string, wait: Ticket['parked']): Promise<void>;
   start(ticket: Ticket): Promise<void>;
   finish(id: string, delivery?: ProjectDelivery, plan?: PendingPlan): Promise<void>;
 }
@@ -118,7 +118,10 @@ export async function withTicketProjectRecord<T>(
       async park(id, wait) {
         const ticket = pending.get(id);
         if (!ticket) throw Error('Only a pending ticket can wait for its owner');
-        pending.set(id, { ...ticket, parked: wait });
+        const updated = { ...ticket };
+        if (wait) updated.parked = wait;
+        else delete updated.parked;
+        pending.set(id, updated);
         await save();
       },
       async start(ticket) {
