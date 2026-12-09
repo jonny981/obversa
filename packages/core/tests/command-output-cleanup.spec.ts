@@ -2,7 +2,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../src/command/process-tree.ts', async () => {
   const actual = await vi.importActual<typeof import('../src/command/process-tree.ts')>('../src/command/process-tree.ts');
-  return { ...actual, inspectAttemptMarkedProcesses: vi.fn(actual.inspectAttemptMarkedProcesses), stopOwnedProcessTree: vi.fn() };
+  return {
+    ...actual,
+    capturePipeOwnerProbe: vi.fn(() => ({ fileDescriptors: [], close() {} })),
+    inspectAttemptMarkedProcesses: vi.fn(actual.inspectAttemptMarkedProcesses),
+    inspectOwnedProcessTree: vi.fn(async () => []),
+    inspectPipeHoldingProcesses: vi.fn(async () => []),
+    measureOwnedProcessMemory: vi.fn(async () => 0),
+    stopOwnedProcessTree: vi.fn(),
+  };
 });
 
 import { inspectAttemptMarkedProcesses, stopOwnedProcessTree } from '../src/command/process-tree.ts';

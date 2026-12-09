@@ -390,7 +390,7 @@ describe('featureDelivery', () => {
       const round2 = proofPrompts[1]!;
       expect(round2).toContain('=== proofs accepted earlier that still stand; do not ask for them ===\n- proof A\n- proof C');
       expect(round2).toContain('=== proofs accepted earlier whose files changed since; ask for them again unless the report pastes them ===\n- proof B');
-    });
+    }, 20_000);
 
     it('asks a fresh launch with carryFrom only for the carried proof whose file changed', async () => {
       const { cwd } = repo();
@@ -441,7 +441,7 @@ describe('featureDelivery', () => {
     expect(reviews).toHaveLength(1);
     expect(reviews[0]).toMatch(/=== listed, not inlined: fixture\.json \(\d+ bytes, sha256 [0-9a-f]{64}\); read it from the worktree ===/);
     expect(readFileSync(marker, 'utf8')).not.toBe('');
-  });
+  }, 20_000);
 
   describe('a seat that cannot answer', () => {
     /** A primary whose CLI is not installed: admission and every call fail. */

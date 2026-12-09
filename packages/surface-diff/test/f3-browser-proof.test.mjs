@@ -45,6 +45,9 @@ const CHROME_CANDIDATES = [
   "/usr/bin/chromium",
 ].filter(Boolean);
 const CHROME = CHROME_CANDIDATES.find((p) => existsSync(p));
+// A new browser profile in a bare macOS HOME cannot use the login keychain.
+const CHROME_FLAGS = ["--headless=new", "--disable-gpu", "--no-first-run",
+  ...(process.platform === "darwin" ? ["--use-mock-keychain"] : [])];
 const BROWSER_TEST_TIMEOUT_MS = 180_000;
 // Each ceiling is sized by the wait it guards, not by what is left over after
 // the others: reaching one means that thing did not happen. The three DevTools
@@ -461,7 +464,7 @@ test("the review surface renders under the exact CSP with zero violations and fi
     assert.equal((await BROWSER_RENDER_CHAIN.run("highlight auth", () => fetch(`${origin}/highlight.css`))).status, 404);
 
     const browserStopped = Promise.withResolvers();
-    chrome = spawn(CHROME, ["--headless=new", "--disable-gpu", "--no-first-run", "--remote-debugging-port=0", `--user-data-dir=${profile}`, `${origin}/#${token}`], { stdio: ["ignore", "ignore", "pipe"] });
+    chrome = spawn(CHROME, [...CHROME_FLAGS, "--remote-debugging-port=0", `--user-data-dir=${profile}`, `${origin}/#${token}`], { stdio: ["ignore", "ignore", "pipe"] });
     chrome.stderr.setEncoding("utf8");
     chrome.stderr.on("data", (chunk) => { chromeStderr = (chromeStderr + chunk).slice(-8_192); });
     chrome.once("error", (error) => {
@@ -639,7 +642,7 @@ test("a page that cannot load its review cancels the session instead of holding 
   let ack;
   try {
     note("Chrome spawn requested");
-    chrome = spawn(CHROME, ["--headless=new", "--disable-gpu", "--no-first-run", `--user-data-dir=${profile}`, `${origin}/#${token}`], { stdio: "ignore" });
+    chrome = spawn(CHROME, [...CHROME_FLAGS, `--user-data-dir=${profile}`, `${origin}/#${token}`], { stdio: "ignore" });
     chrome.once("spawn", () => note("Chrome spawned"));
     chrome.once("exit", (code, signal) => note(`Chrome exited: code ${code ?? "null"}, signal ${signal ?? "none"}`));
     const acknowledgementStarted = Date.now();

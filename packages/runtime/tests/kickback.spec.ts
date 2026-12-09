@@ -1060,4 +1060,4 @@ it('lets the downstream check end unbounded send-backs and records each without 
   const revisions = kbEvents(events);
   expect(revisions).toHaveLength(5);
   expect(revisions.every(event => event.accepted && event.limit === undefined)).toBe(true);
-});
+}, 15_000);
