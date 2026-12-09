@@ -74,11 +74,11 @@ it('keeps a landed issue and its plan review together until the review finishes'
     });
     await withTicketProjectRecord(directory, 'project', async record => {
       expect(record.deliveries).toEqual([delivery]);
-      expect(record.plan).toEqual(plan);
-      await record.finishPlan();
+      expect(record.plans.get('A')).toEqual(plan);
+      await record.finishPlan('A');
     });
     await withTicketProjectRecord(directory, 'project', async record => {
-      expect(record.plan).toBeUndefined();
+      expect(record.plans.size).toBe(0);
       expect(record.deliveries).toEqual([delivery]);
     });
   } finally { await rm(directory, { recursive: true, force: true }); }

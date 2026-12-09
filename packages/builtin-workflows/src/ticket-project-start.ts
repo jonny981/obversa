@@ -99,7 +99,9 @@ async function pendingTickets(records: string) {
   const ids = new Set<string>();
   for (const name of entries.filter(name => /^project-[a-f0-9]{64}\.json$/u.test(name))) {
     const record = JSON.parse(await readFile(join(records, name), 'utf8'));
-    if (record.plan?.delivery?.id) ids.add(record.plan.delivery.id);
+    for (const plan of record.plans ?? (record.plan ? [record.plan] : [])) {
+      if (plan.delivery?.id) ids.add(plan.delivery.id);
+    }
     for (const ticket of record.unfinished ?? (record.pending ? [record.pending] : [])) {
       if (typeof ticket.id !== 'string') throw new Error('Invalid ticket ID in ' + name);
       ids.add(ticket.id);

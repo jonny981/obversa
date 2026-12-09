@@ -52,3 +52,7 @@ export { browserVerificationFor, playwrightBrowserSession, type BrowserAction, t
 
 export type { ProjectIssue, ProjectSnapshot, ProjectDelivery } from './project-brief.js';
 export type { ProjectChange } from './project-plan.js';
+
+export { dispatchProjects } from './project-dispatch.js';
+
+export * from './plan-comparison.js';

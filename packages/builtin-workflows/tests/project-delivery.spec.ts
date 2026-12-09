@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { cp, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import { createCallbackClient } from '@obversa/runtime';
+import { createCallbackClient, createCallbackGate } from '@obversa/runtime';
 import { expect, it } from 'vitest';
 import example from '../assets/ticket/project.workflow.js';
 import { ticket } from '../assets/ticket/workflow.js';
@@ -30,7 +30,7 @@ it.each(['revise', 'keep', 'drop, add and reject', 'malformed review', 'delegate
     const files = join(dir, 'workflow');
     await cp(new URL('../assets/ticket/', import.meta.url), files, { recursive: true });
     const issues = [
-      { id: 'C', title: 'Publish the guide', brief: 'Use the existing guide wording.', priority: 2, blockedBy: [] as string[], state: 'unstarted', relations: [] },
+      { id: 'C', title: 'Publish the guide', brief: 'Use the existing guide wording.', priority: 2, blockedBy: mixed ? ['B', 'N'] : ['B'], state: 'unstarted', relations: [] },
       { id: 'B', title: 'Write example', brief: 'Document the original format.', priority: 1, blockedBy: ['A'], state: 'unstarted', relations: [] },
       { id: 'A', title: 'Choose a format', brief: 'Use CSV.', priority: 2, blockedBy: [] as string[], state: 'unstarted', relations: [] },
     ];
@@ -138,6 +138,11 @@ it.each(['revise', 'keep', 'drop, add and reject', 'malformed review', 'delegate
       expect(issues.map(row => [row.id, row.state])).toEqual([['C', 'unstarted'], ['B', 'unstarted'], ['A', 'completed']]);
       const request = callbacks.listPending()[0]!;
       expect(request.gateId).toBe('agree-plan');
+      expect(createCallbackGate({...request,presentation:{}}).requestId).toBe(request.requestId);
+      const previous=issues.find(issue=>issue.id==='B')!;
+      expect(request.presentation.comparison).toMatchObject({
+        proposalBefore:expect.arrayContaining([{title:previous.title,brief:previous.brief}]),
+      });
       submit(request, mixed
         ? { '1': { decision: 'agree' }, '2': { decision: 'agree' }, '3': { decision: 'reject' } }
         : { '1': { decision: 'edit', title: 'Document CSV', brief: updated } });

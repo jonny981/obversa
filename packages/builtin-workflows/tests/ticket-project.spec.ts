@@ -423,3 +423,71 @@ it('passes outer project context into the existing ticket workflow without an au
   expect(await runDeclaration(declaration, { ...settings, projectBrief: 'Outer context' })).toMatchObject({ status: 'paused' });
   expect(ticketDelivery).toHaveBeenCalledWith(expect.objectContaining({ ticket: 'A', projectBrief: 'Outer context' }));
 });
+
+it.each(['between runs', 'during C'] as const)('parks a brief and resumes in dependency order when answered %s', async timing => {
+  const settings = config();
+  const issues = ['A','B','C'].map((id, index) => ({id, title:id, brief:'Deliver '+id,
+    blockedBy:id==='B'?['A']:[], relations:[], state:'ready', priority:index+1}));
+  const tracker = {...settings.tracker, project:async()=>({goal:'Ship',description:'',issues}),
+    ready:async()=>issues.filter(issue=>issue.state==='ready'),
+    markDelivered:async(id:string)=>{issues.find(issue=>issue.id===id)!.state='completed';}};
+  let waiting = true;
+  const calls: string[] = [];
+  const runIssue:NonNullable<ProjectConfig['runIssue']> = async ({ticket}) => {
+    calls.push(ticket);
+    if(ticket==='C' && timing==='during C') waiting=false;
+    if(ticket==='A' && waiting) return {outcome:{status:'paused',summary:'A waits for a brief',data:{ownerWait:'brief'}}};
+    const recordPath =join(records,ticket+'.jsonl');
+    await writeFile(recordPath,[
+      {kind:'dag:node',node:'reviewed',path:['ticket'],phase:'done',outcome:{status:'pass',data:{
+        candidate:{ticket,base:'a'.repeat(40),tree:'b'.repeat(40)},projectDelivery:{files:[ticket+'.txt'],decisions:[]}}}},
+      {kind:'dag:node',node:'land',path:['ticket'],phase:'done',outcome:{status:'pass'}},
+    ].map(row=>JSON.stringify(row)).join('\n'));
+    return {outcome:{status:'pass'},cwd:records,recordPath};
+  };
+  const options = {...settings,tracker,runIssue,isIssueWaiting:async(id:string)=>id==='A' && waiting};
+  const workflow={...declaration,max:3,order:['unblocked','priority','most-unblocking']};
+  if (timing === 'during C') {
+    expect(await runDeclaration(workflow,options)).toBeUndefined();
+    expect(calls).toEqual(['A','C','A','B']);
+    return;
+  }
+  expect(await runDeclaration(workflow,options)).toMatchObject({status:'paused',summary:expect.stringContaining('A')});
+  expect(calls).toEqual(['A','C']);
+  expect(await runDeclaration(workflow,options)).toMatchObject({status:'paused'});
+  expect(calls).toEqual(['A','C']);
+  waiting=false;
+  expect(await runDeclaration(workflow,options)).toBeUndefined();
+  expect(calls).toEqual(['A','C','A','B']);
+});
+
+it('reopens a parked project when another project lands, and grants its resumed ticket the next worker slot', async () => {
+  const { dispatchProjects } = await import('../src/project-dispatch.js');
+  const log: string[] = [];
+  const done = new Set<string>();
+  const makeProject = (id: string, tickets: readonly string[]) => {
+    const settings = config();
+    const issues = tickets.map(name => ({id:name, title:name, brief:name, priority:name==='A'?1:name==='C'?2:3,
+      blockedBy:[], relations:[], state:'ready'}));
+    const workflow = {...declaration, over:{...declaration.over,project:id}, max:3, order:['unblocked','priority','most-unblocking']};
+    const tracker = {...settings.tracker,
+      project:async()=>({goal:id,description:'',issues:issues.map(issue=>({...issue,state:done.has(issue.id)?'completed':'ready'}))}),
+      ready:async()=>issues.filter(issue=>!done.has(issue.id)),markDelivered:async(ticket:string)=>{done.add(ticket);}};
+    const runIssue: NonNullable<ProjectConfig['runIssue']> = async ({ticket}) => {
+      log.push(ticket);
+      if(ticket==='A' && !done.has('C')) return {outcome:{status:'paused',summary:'A waits',data:{ownerWait:'brief'}}};
+      const recordPath=join(records,ticket+'.jsonl');
+      await writeFile(recordPath,[
+        {kind:'dag:node',node:'reviewed',path:['ticket'],phase:'done',outcome:{status:'pass',data:{
+          candidate:{ticket,base:'a'.repeat(40),tree:'b'.repeat(40)},projectDelivery:{files:[],decisions:[]}}}},
+        {kind:'dag:node',node:'land',path:['ticket'],phase:'done',outcome:{status:'pass'}},
+      ].map(event=>JSON.stringify(event)).join('\n'));
+      return {outcome:{status:'pass'},cwd:records,recordPath};
+    };
+    return {id,declaration:workflow,workflowUrl:join(records,'workflow.ts'),config:{...settings,tracker,runIssue,
+      isIssueWaiting:async(ticket:string)=>ticket==='A'&&!done.has('C')}};
+  };
+  const outcomes=await dispatchProjects([makeProject('p',['A']),makeProject('q',['C','D'])]);
+  expect([...outcomes.values()]).toEqual([undefined,undefined]);
+  expect(log).toEqual(['A','C','A','D']);
+});

@@ -7,7 +7,7 @@ import { fnJob, pipeline, run, type CallbackRequest, type JobContext, type Outco
 import { ticketDelivery, type TicketDeliveryConfig } from './ticket-delivery.js';
 import { readContinuePrompt, readPrompt, renderPrompt } from './workflow-files.js';
 import { captureProjectDelivery, orderProjectTickets, projectTicketUnblocked, renderProjectBrief, type ProjectSnapshot } from './project-brief.js';
-import { runProjectPlan, type ProjectChange } from './project-plan.js';
+import { parkedPlanTargets, runProjectPlan, type ProjectChange } from './project-plan.js';
 import { ticketProgress } from './ticket-progress.js';
 import { withTicketProjectRecord } from './ticket-project-record.js';
 
@@ -115,9 +115,13 @@ export type BindProject = {
 };
 
 export interface ProjectConfig {
+  /** Serve the runtime monitor during each project plan review. */
+  readonly monitor?: boolean;
   /** Already-rendered project context for a nested issue workflow. */
   readonly projectBrief?: string;
   /** Run an issue with its own workflow and approvals. A pass needs its checkout and landed journal. */
+  /** Check a previously parked issue without starting its worker. */
+  readonly isIssueWaiting?: (ticket: string) => Promise<boolean>;
   readonly runIssue?: (input: { readonly ticket: string; readonly brief: string; readonly projectBrief?: string }) =>
     Promise<{ readonly outcome: Outcome; readonly cwd?: string; readonly recordPath?: string }>;
   readonly serialReviews?: boolean;
@@ -538,7 +542,9 @@ export async function validateProject(workflowUrl: string | URL, settings: Proje
 }
 
 /** Run the imported declaration. Its module URL resolves relative prompt and question paths. */
-export async function runProject(workflowUrl: string | URL, config: ProjectConfig, declaration: unknown): Promise<Outcome | undefined> {
+export async function runProject(workflowUrl: string | URL, config: ProjectConfig, declaration: unknown,
+  dispatch?: { admit(ticket: ProjectTicket, snapshot: ProjectSnapshot | undefined): Promise<void>; changed(): void },
+): Promise<Outcome | undefined> {
   const url = workflowFile(workflowUrl);
   const project = compileAt(url, declaration, config);
   const needsSnapshot = Boolean(project.brief || project.ordered || project.planReview);
@@ -563,24 +569,41 @@ export async function runProject(workflowUrl: string | URL, config: ProjectConfi
   return withTicketProjectRecord(word(config.records, 'records'), key, async (record) => {
     const attempted = new Set<string>();
     const deferred = new Set<string>();
+    const waitingPlans = new Map<string, Outcome>();
+    const waitingIssues = new Map<string, Outcome>();
+    const issueInboxes = new Map<string, RunCallbacks>();
     const pauses: Outcome[] = [];
     const resolved = (state: string) => state === 'completed' || state === 'canceled';
     const eligible = (item: ProjectTicket) => item.blockers
       ? item.blockers.every(blocker => resolved(blocker.state))
       : !item.blockedBy?.some(blocker => !record.completed.has(blocker));
     for (;;) {
-      if (record.plan) {
-        const saved = record.plan;
+      const held = new Set<string>();
+      for (const saved of record.plans.values()) {
         if (saved.declaration !== declarationId || !project.planReview) throw Error('Restore the workflow to finish the pending project plan review');
         const id = saved.delivery.id;
         const callbacks = config.host.approvals ? await config.host.approvals(id) : (await config.host.open(id, project.base)).callbacks;
+        const previous = waitingPlans.get(id);
+        const posted = previous?.data as { requestId?: string } | undefined;
+        if (posted?.requestId && (await callbacks!.listPending()).some(row => row.requestId === posted.requestId)) {
+          for (const target of parkedPlanTargets(previous!)!) held.add(target);
+          continue;
+        }
         const outcome = await runProjectPlan({
-          ...saved, delivered: saved.delivery, completed: [...record.completed], seat: project.planReview.seat, gate: project.planReview.gate,
+          ...saved, delivered: saved.delivery, completed: saved.completed ?? [...record.completed], seat: project.planReview.seat, gate: project.planReview.gate,
           apply: (change, replayKey) => config.tracker.apply!(project.query, change, replayKey),
         }, { cwd: saved.cwd, callbacks, recordTo: join(config.records, 'plan-' + digestJson([key, id]).split(':')[1] + '.jsonl'),
-          resume: true, onCallback: 'exit', budget: config.decisionBudget,
+          resume: true, onCallback: 'exit', monitor: config.monitor, budget: config.decisionBudget,
           signal: config.decisionTimeoutMs ? AbortSignal.timeout(config.decisionTimeoutMs) : undefined });
-        if (outcome.status !== 'pass') { config.onDecisionWait?.(id, outcome); return outcome; }
+        if (outcome.status !== 'pass') {
+          config.onDecisionWait?.(id, outcome);
+          const targets = parkedPlanTargets(outcome);
+          if (!targets) return outcome;
+          waitingPlans.set(id, outcome);
+          for (const target of targets) held.add(target);
+          continue;
+        }
+        waitingPlans.delete(id);
         const { writes, warning } = outcome.data as { writes: { change: ProjectChange }[]; warning?: string };
         const decisions = writes.map(({ change }) => {
           const issue = change.kind === 'new' ? change.title :
@@ -593,44 +616,67 @@ export async function runProject(workflowUrl: string | URL, config: ProjectConfi
           config.report?.(warning);
           decisions.push(warning);
         }
-        await record.finishPlan(decisions);
+        await record.finishPlan(id, decisions);
+        if (writes.length) dispatch?.changed();
       }
-      const pending = [...record.pending.values()].find(item => !attempted.has(item.id));
-      const retrySafe = target.landingRetrySafe === true && (!pending || pending.declaration === declarationId);
-      if (pending?.declaration && pending.declaration !== declarationId && pending.declaration !== unmarked) {
-        throw new Error('The declaration changed for pending ticket ' + pending.id + '. Restore its workflow and settings to resume.');
+      // Interrupted work resumes first. A parked ticket rejoins ordinary priority ordering when answered.
+      let pending = [...record.pending.values()].find(item => !item.parked && !held.has(item.id) && !attempted.has(item.id));
+      const available = [];
+      for (const item of record.pending.values()) {
+        if (!item.parked || held.has(item.id)) continue;
+        const { summary, requestId } = item.parked;
+        const inbox = requestId ? issueInboxes.get(item.id) ?? await config.host.approvals?.(item.id) : undefined;
+        const stillWaiting = config.isIssueWaiting ? await config.isIssueWaiting(item.id)
+          : inbox ? !(await inbox.history(requestId)).some(event => event.kind === 'callback-submitted') : attempted.has(item.id);
+        if (stillWaiting) waitingIssues.set(item.id, waitingIssues.get(item.id) ?? {status: 'paused', summary});
+        else {
+          waitingIssues.delete(item.id);
+          attempted.delete(item.id);
+          available.push(item);
+        }
       }
+      const resumingInterrupted = pending !== undefined;
       let snapshot: ProjectSnapshot | undefined;
       let value: ProjectTicket | undefined = pending;
       let decisionOutputs = pending?.decisionOutputs;
       let readinessSpent = 0;
       let deadline: AbortSignal | undefined;
       if (value === undefined) {
-        if (record.completed.size + record.pending.size >= project.max && pauses.length) break;
+        if (!available.length && record.completed.size + record.pending.size >= project.max &&
+            (pauses.length || waitingIssues.size || waitingPlans.size)) break;
         // A saved ticket uses its own captured files. Check editable sources before starting fresh work.
         const checkingFirstTicket = attempted.size === 0;
-        if (checkingFirstTicket) validateProjectFiles(url, config, project);
+        if (checkingFirstTicket && !available.length) validateProjectFiles(url, config, project);
         let ready = await config.tracker.ready(project.query);
         snapshot = needsSnapshot ? await config.tracker.project!(project.query) : undefined;
+        const resumable = new Set(available.map(item => item.id));
+        ready = [...ready, ...available.filter(item => !ready.some(ticket => ticket.id === item.id))];
+        if (available.length && record.completed.size + record.pending.size >= project.max) {
+          ready = ready.filter(item => resumable.has(item.id));
+        }
         if (project.ordered) ready = orderProjectTickets(ready, snapshot!, record.completed);
         value = ready.find(item =>
-          !record.completed.has(item.id) && !record.pending.has(item.id) && !attempted.has(item.id) && !deferred.has(item.id) &&
+          !held.has(item.id) && !record.completed.has(item.id) && (!record.pending.has(item.id) || resumable.has(item.id)) && !attempted.has(item.id) && !deferred.has(item.id) &&
           (project.ordered ? projectTicketUnblocked(item, snapshot!, record.completed) : project.decisions.ready || eligible(item)));
         if (!value) {
-          if (snapshot && !pauses.length) {
+          if (snapshot && !pauses.length && !waitingIssues.size && !waitingPlans.size) {
             const remaining = snapshot.issues.filter(issue => !resolved(issue.state) && !record.completed.has(issue.id));
             if (remaining.length) return { status: 'paused', summary: 'No project issue can start. Remaining: ' +
               remaining.map(issue => (issue.identifier ?? issue.id) + ' (' + issue.state + ')').join(', ') };
           }
           break;
         }
-        if (record.completed.size + record.pending.size >= project.max) {
+        pending = record.pending.get(value.id);
+        decisionOutputs = pending?.decisionOutputs;
+        if (pending) value = pending;
+        if (!pending && record.completed.size + record.pending.size >= project.max) {
           pauses.push({ status: 'paused', summary: project.name + ' reached its limit of ' + project.max +
             ' tickets. ' + value.id + ' is still ready. Increase max to continue with this project record.' });
           break;
         }
-        if (!checkingFirstTicket) validateProjectFiles(url, config, project);
-        const readiness = project.decisions.ready;
+        if (!pending && (!checkingFirstTicket || available.length)) validateProjectFiles(url, config, project);
+        await dispatch?.admit(value, snapshot);
+        const readiness = !pending && project.decisions.ready;
         if (readiness) {
           const canStart = project.ordered ? projectTicketUnblocked(value, snapshot!, record.completed) : eligible(value);
           const raw: Record<string, JsonValue> = {
@@ -689,6 +735,11 @@ export async function runProject(workflowUrl: string | URL, config: ProjectConfi
           decisionOutputs = { ready: output.properties };
         }
       }
+      if (resumingInterrupted && dispatch) await dispatch.admit(value, needsSnapshot ? await config.tracker.project!(project.query) : undefined);
+      const retrySafe = target.landingRetrySafe === true && (!pending || pending.declaration === declarationId);
+      if (pending?.declaration && pending.declaration !== declarationId && pending.declaration !== unmarked) {
+        throw new Error('The declaration changed for pending ticket ' + pending.id + '. Restore its workflow and settings to resume.');
+      }
       attempted.add(value.id);
       const ticket = { id: word(value.id, 'ticket.id'), brief: word(value.brief, 'ticket.brief') };
       const issue = snapshot?.issues.find(issue => issue.id === ticket.id);
@@ -737,6 +788,7 @@ export async function runProject(workflowUrl: string | URL, config: ProjectConfi
         if (session.commit || !session.cwd || !session.callbacks || !session.recordTo || session.recordTo === 'auto') {
           throw new TypeError('The ticket host must provide a worktree, stored approvals and an explicit run record, with automatic commits disabled');
         }
+        issueInboxes.set(ticket.id, session.callbacks);
         let budget = session.budget;
         if (readinessSpent > 0 && config.decisionBudget !== undefined) {
           const limit = Math.min(config.decisionBudget, typeof budget === 'number' ? budget : budget?.limit ?? Infinity) - readinessSpent;
@@ -766,7 +818,21 @@ export async function runProject(workflowUrl: string | URL, config: ProjectConfi
         execution = { outcome, cwd: session.cwd, recordPath: result.recordPath ?? session.recordTo };
       }
       const { outcome, cwd, recordPath } = execution;
-      if (outcome.status === 'paused') { if (project.planReview) return outcome; pauses.push(outcome); continue; }
+      if (outcome.status === 'paused') {
+        const marker = (outcome.data as { ownerWait?: string } | undefined)?.ownerWait;
+        const inbox = issueInboxes.get(ticket.id);
+        const request = (await inbox?.listPending?.())?.find(row => {
+          const input = row.input as {kind?:string;ticket?:string} | null;
+          return input?.kind === 'ticket-outcome' && input.ticket === ticket.id;
+        });
+        if (request || marker === 'brief' || marker === 'outcome' || await config.isIssueWaiting?.(ticket.id)) {
+          const summary = outcome.summary ?? ticket.id + ' is waiting for its owner';
+          await record.park(ticket.id, {summary, ...(request && {requestId:request.requestId})});
+          waitingIssues.set(ticket.id, {...outcome,summary});
+        } else if (project.planReview) return outcome;
+        else pauses.push(outcome);
+        continue;
+      }
       if (outcome.status !== 'pass') return outcome;
       if (config.runIssue && (!cwd?.trim() || !recordPath?.trim() || recordPath === 'auto')) {
         throw new TypeError('The delegated issue must provide its checkout and landed run record on pass');
@@ -776,9 +842,13 @@ export async function runProject(workflowUrl: string | URL, config: ProjectConfi
       await config.tracker.markDelivered(ticket.id);
       const review = delivery && reviewPrompts ? { declaration: declarationId, delivery, ...reviewPrompts,
         snapshot: await config.tracker.project!(project.query), cwd: cwd! } : undefined;
-      await record.finish(ticket.id, delivery, review);
+      const excluded = [...new Set([...held, ...record.pending.keys()])].filter(id => id !== ticket.id);
+      await record.finish(ticket.id, delivery, review && {...review, completed:[...record.completed, ticket.id],
+        ...(excluded.length && {exclude:excluded})});
+      dispatch?.changed();
       deferred.clear();
     }
+    pauses.push(...waitingIssues.values(), ...waitingPlans.values());
     if (pauses.length === 1) return pauses[0];
     if (pauses.length > 1) return { status: 'paused', summary: pauses.map(item => item.summary).filter(Boolean).join('\n\n') };
   });

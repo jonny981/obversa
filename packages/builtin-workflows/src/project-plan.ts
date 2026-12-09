@@ -95,6 +95,7 @@ type PlanInput = {
   snapshot: ProjectSnapshot;
   delivered: ProjectDelivery;
   completed?: readonly string[];
+  exclude?: readonly string[];
   seat: TeamSeat;
   gate: string;
   planPrompt: WorkflowFile;
@@ -102,6 +103,21 @@ type PlanInput = {
   /** A replay with the same key must return the prior write, including for new issues. */
   apply(change: ProjectChange, key: string): Promise<unknown>;
 };
+
+/** The existing issues held by a plan waiting for the owner. */
+export function parkedPlanTargets(outcome: Outcome): string[] | undefined {
+  if (outcome.status !== 'paused' || !object(outcome.data)) return undefined;
+  const input = outcome.data.input;
+  if (!object(input) || input.kind !== 'project-plan' || !Array.isArray(input.changes) || !input.changes.length) return undefined;
+  const blocked: string[] = [];
+  for (const change of input.changes) {
+    if (!object(change)) return undefined;
+    if (change.kind === 'new') continue;
+    if ((change.kind !== 'revise' && change.kind !== 'drop') || !text(change.id)) return undefined;
+    blocked.push(change.id);
+  }
+  return blocked;
+}
 
 export async function runProjectPlan(input: PlanInput, options: RunOptions): Promise<Outcome> {
   const { snapshot, delivered, seat, gate, planPrompt, agreePrompt } = input;
@@ -111,6 +127,7 @@ export async function runProjectPlan(input: PlanInput, options: RunOptions): Pro
     snapshot,
     delivered,
     input.completed ?? [],
+    ...(input.exclude?.length ? [input.exclude] : []),
     seat.identity,
     gate,
     planPrompt,
@@ -120,7 +137,7 @@ export async function runProjectPlan(input: PlanInput, options: RunOptions): Pro
     snapshot: JSON.stringify(snapshot, null, 2),
     delivered: JSON.stringify(delivered, null, 2),
   };
-  const completed = new Set([delivered.id, ...(input.completed ?? [])]);
+  const completed = new Set([delivered.id, ...(input.completed ?? []), ...(input.exclude ?? [])]);
   const remaining = snapshot.issues
     .filter((issue) => !completed.has(issue.id) && !['completed', 'canceled'].includes(issue.state))
     .map((issue) => issue.id);
@@ -218,7 +235,13 @@ export async function runProjectPlan(input: PlanInput, options: RunOptions): Pro
             },
           ],
         };
+        const previous = changes.map(change => change.kind === 'new'
+          ? undefined : snapshot.issues.find(issue => issue.id === change.id));
         const request = createCallbackGate({
+          presentation: { comparison: {
+            proposalLabels: previous.map(issue => issue ? (issue.identifier ?? issue.id) + ' — ' + issue.title : null),
+            proposalBefore: previous.map(issue => issue ? {title: issue.title, brief: issue.brief} : null),
+          } },
           gateId: gate,
           gateVersion: 1,
           input: { kind: 'project-plan', ticket: delivered.id, identity, changes },
@@ -226,8 +249,7 @@ export async function runProjectPlan(input: PlanInput, options: RunOptions): Pro
             ...values,
             proposals: changes
               .map((change, index) => {
-                const issue =
-                  change.kind === 'new' ? undefined : snapshot.issues.find((row) => row.id === change.id);
+                const issue = previous[index];
                 const title =
                   change.kind === 'new'
                     ? 'Create ' + change.title
