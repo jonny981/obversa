@@ -76,6 +76,8 @@ body.brief-active{overflow:hidden}.brief-active #queue-view{transform:translateX
 #outcome-files .diff-line.diff-add{background:color-mix(in srgb,#318853 13%,transparent)}
 #outcome-files .diff-line.diff-remove{background:color-mix(in srgb,#b54d59 13%,transparent)}
 #brief-document figure{margin:1em 0}
+#brief-document iframe.diagram{display:block;width:100%;border:0}
+#brief-document iframe.diagram[hidden],#brief-document .diagram-error:empty{display:none}
 #brief-document figure summary{color:var(--muted)}
 #plan-proposals .plan-proposal{border:0;border-top:1px solid var(--line);padding:12px 0 20px;margin:0;min-width:0}
 #plan-proposals legend{color:var(--muted);padding:4px 8px 4px 0;overflow-wrap:anywhere}
@@ -85,6 +87,18 @@ body.brief-active{overflow:hidden}.brief-active #queue-view{transform:translateX
 .plan-proposal label{display:block;margin-bottom:10px}
 .plan-proposal input,.plan-proposal textarea{display:block;width:100%;box-sizing:border-box;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);padding:8px}
 .plan-proposal textarea{min-height:6em;resize:vertical}
+.diagram-scroll{overflow:auto;max-width:100%}
+.diagram-stage{position:relative;width:max-content;min-width:1px}
+#brief-session iframe.diagram{display:block;border:0;max-width:none;pointer-events:none}
+#brief-session .diagram-open{position:absolute;inset:0;width:100%;height:100%;padding:0;background:transparent;border:0;cursor:zoom-in}
+.diagram-open:focus-visible{outline:2px solid var(--action);outline-offset:-3px}
+#brief-session .diagram-viewer{box-sizing:border-box;position:fixed;inset:0;width:100vw;height:100dvh;max-width:none;max-height:none;border:0;padding:0;margin:0;background:var(--bg);color:var(--ink)}
+.diagram-viewer[open]{display:flex;flex-direction:column}
+.diagram-toolbar{display:flex;align-items:center;gap:10px;justify-content:flex-end;padding:8px 14px;border-bottom:1px solid var(--line)}
+.diagram-canvas{overflow:auto;min-height:0;flex:1;cursor:grab;touch-action:none;user-select:none}
+.diagram-canvas:active{cursor:grabbing}
+.diagram-canvas figure{width:max-content;margin:20px}
+.diagram-canvas .diagram-scroll{max-width:none;overflow:visible}
 #plan-proposals .plan-proposal{padding:18px 0;margin:0}
 #plan-proposals .plan-proposal h3{margin:0 0 6px;color:var(--ink);overflow-wrap:anywhere}
 #plan-proposals .plan-proposal[data-decision=reject] :is(h3,p){color:var(--muted)}

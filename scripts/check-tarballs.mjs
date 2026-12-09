@@ -546,6 +546,8 @@ export const EXPECTED_FILES = {
     'package/assets/owner-queue/fonts/jetbrains-mono-OFL.txt',
     'package/assets/owner-queue/fonts/source-serif-4-variable.woff2',
     'package/assets/owner-queue/fonts/source-serif-4-OFL.txt',
+    'package/assets/owner-queue/diagram.html',
+    'package/assets/owner-queue/diagram.js',
     'package/assets/owner-queue/owner-facts.js',
     'package/assets/owner-queue/queue-controls.js',
     'package/assets/owner-queue/session-chat.js',

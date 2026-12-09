@@ -157,6 +157,56 @@ it.skipIf(!executablePath && !process.env.OBVERSA_BROWSER_REQUIRED)(
     } finally { await browser.close(); await new Promise<void>(done => server.close(()=>done())); }
   },60000);
 
+it.skipIf(!executablePath && !process.env.OBVERSA_BROWSER_REQUIRED)(
+  'renders process, sequence and architecture diagrams in an isolated offline frame and explains bad input', async () => {
+    if (!executablePath) throw Error('Install Chromium or set OBVERSA_CHROMIUM.');
+    const server = await serveOwnerQueue({list:async()=>[],open:async()=>{}},{port:0});
+    const browser = await chromium.launch({executablePath});
+    try {
+      const address=server.address();
+      if (!address || typeof address==='string') throw Error('No local listening port');
+      const origin='http://127.0.0.1:'+address.port;
+      const page=await browser.newPage();
+      const external:string[]=[];
+      await page.route('**/*',route=>{
+        if(new URL(route.request().url()).origin===origin)return route.continue();
+        external.push(route.request().url());return route.abort();
+      });
+      await page.goto(origin);
+      await page.evaluate(()=>{
+        const frame=document.createElement('iframe');frame.sandbox.add('allow-scripts');
+        window.addEventListener('message',event=>{
+          if(event.source===frame.contentWindow && event.origin==='null'){frame.dataset.event=event.data.type;frame.dataset.width=String(event.data.width??'');}
+        });frame.src='/diagram.html';document.body.append(frame);
+      });
+      const frame=page.locator('iframe[src="/diagram.html"]');
+      await expect.poll(()=>frame.getAttribute('data-event')).toBe('diagram-ready');
+      for(const source of ['flowchart LR\n A[Queue] --> B[Worker]','sequenceDiagram\n Owner->>Worker: Start','architecture-beta\n service api(server)[Server]','not a diagram']) {
+        await frame.evaluate((node,source)=>{
+          delete node.dataset.event;(node as HTMLIFrameElement).contentWindow!.postMessage({type:'diagram-source',source,theme:'dark'},'*');
+        },source);
+        const inside=page.frameLocator('iframe[src="/diagram.html"]');
+        if(source==='not a diagram') {
+          await inside.locator('[role=alert]').waitFor();
+          await frame.evaluate(()=>new Promise<void>(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
+          expect(await frame.getAttribute('data-event')).toBe('diagram-error');
+          expect(await inside.locator('[role=alert]').innerText()).toMatch(/diagram/i);
+        } else {
+          await expect.poll(()=>frame.getAttribute('data-event')).toBe('diagram-size');
+          expect(await inside.locator('svg').count()).toBeGreaterThan(0);
+          expect(Number(await frame.getAttribute('data-width'))).toBeGreaterThan(20);
+          if(source.startsWith('architecture')){
+            const fills=await inside.locator('.architecture-services svg rect').evaluateAll(nodes=>nodes.map(node=>getComputedStyle(node).fill));
+            expect(fills).toContain('rgb(17, 25, 30)');
+            expect(fills).not.toContain('rgb(8, 126, 191)');
+          }
+        }
+      }
+      expect(external).toEqual([]);
+    } finally {await browser.close();server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));}
+  },60_000,
+);
+
 it.skipIf(!executablePath && !process.env.OBVERSA_BROWSER_REQUIRED)('keeps the notification setting in the header and remembers it across reloads', async()=>{
   const server=await serveOwnerQueue({list:async()=>[],open:async()=>{}},{port:0});
   const browser=await chromium.launch({executablePath});

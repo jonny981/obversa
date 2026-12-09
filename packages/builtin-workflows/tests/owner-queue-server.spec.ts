@@ -64,3 +64,15 @@ it('serves pasted session links and rejects foreign writes before looking up a p
   expect((await fetch(url)).status).toBe(404);
   expect(find.mock.calls).toEqual([['private/key']]);
 });
+
+it('revalidates the installed renderer without sending its bytes twice', async () => {
+  const {base}=await start();
+  const first=await fetch(base+'/mermaid.min.js');
+  expect(first.status).toBe(200);
+  const etag=first.headers.get('etag')!;
+  expect(etag).toMatch(/^"[a-f0-9]{64}"$/);
+  await first.arrayBuffer();
+  const next=await fetch(base+'/mermaid.min.js',{headers:{'if-none-match':etag}});
+  expect(next.status).toBe(304);
+  expect(await next.text()).toBe('');
+});

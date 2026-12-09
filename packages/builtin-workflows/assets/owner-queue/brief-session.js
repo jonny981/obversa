@@ -80,6 +80,102 @@ window.briefSession = (() => {
     }
     return lines;
   }
+  const diagramTheme=matchMedia('(prefers-color-scheme: dark)');
+  function sendDiagram(frame) {
+    const theme=diagramTheme.matches?'dark':'light';
+    if(!frame.dataset.ready || frame.dataset.theme===theme || !frame.getBoundingClientRect().width)return;
+    frame.dataset.theme=theme;
+    const source=frame.dataset.source;
+    const style=getComputedStyle(document.documentElement);
+    const color=name=>style.getPropertyValue('--'+name).trim();
+    frame.contentWindow.postMessage({type:'diagram-source',source,theme,colors:{surface:color('surface'),ink:color('ink'),line:color('line'),action:color('action'),background:color('bg')},fontFamily:style.fontFamily,fontSize:parseFloat(style.fontSize)},'*');
+  }
+  function drawVisibleDiagrams(){
+    for(const frame of pane.querySelectorAll('iframe.diagram'))sendDiagram(frame);
+  }
+  const diagramLayout=new ResizeObserver(drawVisibleDiagrams);
+  diagramTheme.addEventListener('change',drawVisibleDiagrams);
+  window.addEventListener('message',event=>{
+    if(event.origin!=='null')return;
+    const frame=Array.from(pane.querySelectorAll('iframe.diagram')).find(child=>child.contentWindow===event.source);
+    if(!frame)return;
+    const message=event.data;
+    if(message?.type==='diagram-ready'){frame.dataset.ready='true';sendDiagram(frame);}
+    if(message?.type==='diagram-size' && Number.isFinite(message.height) && message.height>0){
+      frame.style.height=Math.ceil(message.height)+'px';
+      if(Number.isFinite(message.width) && message.width>0)frame.style.width=Math.ceil(message.width)+'px';
+      frame.hidden=false;frame.style.opacity='';
+      const figure=frame.closest('figure');
+      figure.querySelector('.diagram-error').textContent='';
+      const open=figure.querySelector('.diagram-open');
+      if(open){open.hidden=false;if(open.dataset.restoreFocus){delete open.dataset.restoreFocus;open.focus({preventScroll:true});}}
+    }
+    if(message?.type==='diagram-error'){
+      frame.hidden=true;
+      const figure=frame.closest('figure'),open=figure.querySelector('.diagram-open');if(open)open.hidden=true;
+      figure.querySelector('.diagram-error').textContent=typeof message.message==='string'?message.message:'Unable to draw this diagram.';
+      figure.querySelector('details').open=true;
+    }
+  });
+  function expandDiagram(source,opener) {
+    const dialog=el('dialog',''), bar=el('div',''), viewport=el('div',''), figure=diagram(source,false);
+    dialog.className='diagram-viewer';dialog.setAttribute('aria-label','Expanded diagram');bar.className='diagram-toolbar';viewport.className='diagram-canvas';
+    const smaller=el('button','−'),larger=el('button','+'),level=el('output','100%'),close=el('button','Close');
+    smaller.setAttribute('aria-label','Zoom out');larger.setAttribute('aria-label','Zoom in');
+    let scale=1;
+    function zoom(delta){
+      scale=Math.max(.25,Math.min(4,scale+delta));figure.querySelector('.diagram-scroll').style.zoom=String(scale);
+      level.textContent=Math.round(scale*100)+'%';smaller.disabled=scale<=.25;larger.disabled=scale>=4;
+    }
+    smaller.onclick=()=>zoom(-.25);larger.onclick=()=>zoom(.25);close.onclick=()=>dialog.close();
+    let drag;
+    viewport.onpointerdown=e=>{if(e.button!==0 || e.target.closest('details'))return;drag=[e.clientX,e.clientY,viewport.scrollLeft,viewport.scrollTop];viewport.setPointerCapture(e.pointerId);};
+    viewport.onpointermove=e=>{if(drag){viewport.scrollLeft=drag[2]+drag[0]-e.clientX;viewport.scrollTop=drag[3]+drag[1]-e.clientY;}};
+    viewport.onlostpointercapture=()=>{drag=undefined;};
+    bar.append(smaller,level,larger,close);viewport.append(figure);dialog.append(bar,viewport);pane.append(dialog);
+    let currentSource=source;
+    let triggers=Array.from($('#brief-document').querySelectorAll('.diagram-open'));
+    dialog.refreshDiagram=()=>{
+      const next=Array.from($('#brief-document').querySelectorAll('.diagram-open'));
+      const exact=next.find(button=>button.previousElementSibling.dataset.source===currentSource);
+      const trigger=exact || (triggers.length===next.length && next[triggers.indexOf(opener)]);
+      if(!trigger){dialog.close();return;}
+      opener=trigger;triggers=next;
+      const updated=trigger.previousElementSibling.dataset.source;
+      if(currentSource===updated)return;
+      currentSource=updated;
+      const frame=figure.querySelector('iframe');
+      frame.dataset.source=updated;delete frame.dataset.theme;frame.hidden=false;
+      figure.querySelector('code').textContent=updated;sendDiagram(frame);
+    };
+    function restoreFocus(){
+      if(!opener.isConnected){$('#brief-back').focus();return;}
+      if(opener.hidden){opener.dataset.restoreFocus='true';opener.closest('figure').querySelector('summary').focus();return;}
+      opener.focus({preventScroll:true});
+    }
+    dialog.oncancel=event=>{event.preventDefault();dialog.close();restoreFocus();};
+    dialog.onclose=()=>{
+      const active=document.activeElement;
+      const needsFocus=active===document.body || dialog.contains(active);
+      dialog.remove();
+      if(needsFocus)restoreFocus();
+    };
+    dialog.showModal();close.focus();
+  }
+  function diagram(source,inline=true) {
+    const figure=el('figure',''), frame=el('iframe',''), details=el('details',''), pre=el('pre','');
+    frame.className='diagram';frame.title='Mermaid diagram';frame.style.opacity='0';
+    frame.setAttribute('sandbox','allow-scripts');frame.src='/diagram.html';frame.dataset.source=source;frame.tabIndex=-1;
+    pre.append(el('code',source));details.append(el('summary','Diagram source'),pre);
+    const error=el('p','');error.className='diagram-error';error.setAttribute('role','status');
+    const scroll=el('div',''),stage=el('div','');scroll.className='diagram-scroll';stage.className='diagram-stage';stage.append(frame);
+    if(inline){
+      const open=el('button','');open.className='diagram-open';open.setAttribute('aria-label','Expand diagram');open.title='Expand diagram';open.hidden=true;
+      open.onclick=()=>expandDiagram(source,open);stage.append(open);
+    }
+    scroll.append(stage);figure.append(scroll,error,details);
+    return figure;
+  }
   function inlineText(node,text){
     const tokens=/`([^`\n]+)`|\*\*(.+?)\*\*|\*([^*\n]+)\*|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g;
     let end=0;
@@ -99,6 +195,7 @@ window.briefSession = (() => {
     const lines=block.split('\n'),heading=/^(#{1,6})\s+(.+)/.exec(lines[0]);
     if(/^ {0,3}```/.test(lines[0])){
       const content=lines.slice(1,/^ {0,3}```\s*$/.test(lines.at(-1))?-1:undefined).join('\n');
+      if(/^ {0,3}```mermaid\s*$/i.test(lines[0]))return diagram(content);
       const pre=el('pre','');pre.append(el('code',content));return pre;
     }
     if(listItem.test(lines[0])){
@@ -473,6 +570,7 @@ window.briefSession = (() => {
         tabUpdate('paper');
       }
       if(!data.brief)renderDocument(artifact.text,lastText ?? reading);lastText=artifact.text;
+      pane.querySelector('.diagram-viewer[open]')?.refreshDiagram();
       const toggle=$('#brief-changes');toggle.parentNode.hidden=!changes.length;
       $('#brief-change-count').textContent=changes.length+' change'+(changes.length===1?'':'s')+' since you last looked';
       if(compared)showComparison();
@@ -671,6 +769,7 @@ window.briefSession = (() => {
     let initial=39;try{initial=Number(localStorage.getItem('brief-pane-width'))||39;}catch{}width(initial);
     divider.onpointerdown=e=>{divider.setPointerCapture(e.pointerId);};divider.onpointermove=e=>{if(divider.hasPointerCapture(e.pointerId))width(100*(e.clientX-split.getBoundingClientRect().left)/split.clientWidth);};
     divider.ondblclick=()=>width(50);divider.onkeydown=e=>{if(['ArrowLeft','ArrowRight','Home'].includes(e.key)){e.preventDefault();width(e.key==='Home'?50:Number(divider.getAttribute('aria-valuenow'))+(e.key==='ArrowLeft'?-2:2));}};
+    diagramLayout.disconnect();diagramLayout.observe($('#brief-document'));
     for(const which of ['paper','chat']){const t=$('#brief-tab-'+which);t.onclick=()=>tab(which);t.onkeydown=e=>{if(['ArrowRight','ArrowLeft'].includes(e.key)){e.preventDefault();const other=which==='paper'?'chat':'paper';tab(other);$('#brief-tab-'+other).focus();}};}
     tab('paper');$('#brief-change-count').onclick=firstChange;$('#brief-new').onclick=()=>{const log=$('#brief-history');log.scrollTop=log.scrollHeight;$('#brief-new').hidden=true;};
     $('#brief-help').onclick=()=>{$('#brief-menu').open=false;$('#brief-shortcuts').showModal();};$('#brief-shortcuts button').onclick=()=>$('#brief-shortcuts').close();

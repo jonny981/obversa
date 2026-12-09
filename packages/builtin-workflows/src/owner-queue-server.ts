@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { createHash, randomBytes } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import type { OwnerQueueItem, OwnerQueueOverview } from './owner-queue.js';
@@ -7,6 +8,7 @@ import { serveBriefSession, type FindBriefSession } from './brief-session-http.j
 
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
+  ['/diagram.js', ['diagram.js', 'text/javascript']],
   ['/session-chat.js', ['session-chat.js', 'text/javascript']],
   ['/brief-session.css', ['brief-session.css', 'text/css']],
   ['/brief-session.js', ['brief-session.js', 'text/javascript']],
@@ -18,6 +20,14 @@ const assets = new Map([
   ['/fonts/jetbrains-mono-variable.woff2', ['fonts/jetbrains-mono-variable.woff2', 'font/woff2']],
   ['/fonts/source-serif-4-variable.woff2', ['fonts/source-serif-4-variable.woff2', 'font/woff2']],
 ]);
+
+// Keep the shared bundle lazy: only a document containing a diagram needs it.
+let renderer: Promise<{bytes:Buffer; etag:string}> | undefined;
+function diagramRenderer() {
+  return renderer ??= readFile(new URL(import.meta.resolve('mermaid/dist/mermaid.min.js'))).then(bytes => ({
+    bytes, etag:'"' + createHash('sha256').update(bytes).digest('hex') + '"',
+  }));
+}
 
 /** Serve a queue on IPv4 loopback. Pass port 0 to select a free port. */
 export async function serveOwnerQueue(binding: {
@@ -46,7 +56,18 @@ export async function serveOwnerQueue(binding: {
     try {
       const page = req.url === '/' || /^\/session\/[^/]+$/.test(req.url ?? '');
       const asset = assets.get(page ? '/' : req.url ?? '');
-      if (req.method === 'GET' && asset) {
+      if (req.method === 'GET' && req.url === '/diagram.html') {
+        const nonce = randomBytes(18).toString('base64');
+        res.setHeader('Content-Security-Policy', `sandbox allow-scripts; default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'`);
+        const html = await readFile(new URL('../assets/owner-queue/diagram.html', import.meta.url), 'utf8');
+        res.writeHead(200, {'Content-Type':'text/html; charset=utf-8'}).end(html.replaceAll('FRAME_NONCE',nonce));
+      } else if (req.method === 'GET' && req.url === '/mermaid.min.js') {
+        const {bytes,etag} = await diagramRenderer();
+        res.setHeader('ETag',etag);
+        res.setHeader('Cache-Control','private, no-cache');
+        if (req.headers['if-none-match'] === etag) res.writeHead(304).end();
+        else res.writeHead(200, {'Content-Type':'text/javascript; charset=utf-8'}).end(bytes);
+      } else if (req.method === 'GET' && asset) {
         const bytes = await readFile(new URL('../assets/owner-queue/' + asset[0], import.meta.url));
         res.writeHead(200, { 'Content-Type': asset[1] === 'font/woff2' ? asset[1] : asset[1] + '; charset=utf-8' }).end(page ? bytes.toString().replace('<html lang="en">', '<html lang="'+locale+'">') : bytes);
       } else if (req.method === 'GET' && req.url === '/items') {
