@@ -134,7 +134,8 @@ async function prepare(root: string) {
   const events = async () => (await readFile((await inbox()).recordTo, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
   const start = (mode = '', unmarked = false, args: readonly string[] = []) => {
     const child = spawnSync(process.execPath, ['--import', 'tsx', join(workflow, 'run.ts'), ...args], {
-      encoding: 'utf8', timeout: 60_000,
+      // Seven fixtures run at once; on a two-core machine one run can take over a minute.
+      encoding: 'utf8', timeout: 240_000,
       env: { ...process.env, OBVERSA_RECOVERY_ROOT: root, OBVERSA_RECOVERY_MODE: mode, OBVERSA_RECOVERY_UNMARKED: unmarked ? '1' : '' },
     });
     if (child.error) throw child.error;
