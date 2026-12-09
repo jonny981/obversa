@@ -393,6 +393,7 @@ import {
   run,
   validateGraphDescription,
 } from '@obversa/runtime';
+import { readRunHistory } from '@obversa/runtime';
 import { commandEnvironment } from '@obversa/runtime/env/command';
 import runtimePackage from '@obversa/runtime/package.json' with { type: 'json' };
 import { featureDelivery, thresholdPanel, writerReviewerPair } from '@obversa/builtin-workflows';
@@ -442,6 +443,7 @@ const publicValidatorTakesOneArgument: PublicValidatorTakesOneArgument = true;
 
 assert.equal(MEMORY_ROOT, '/memories');
 assert.equal(runtimePackage.name, '@obversa/runtime');
+assert.equal(typeof readRunHistory, 'function');
 assert.equal(commandEnvironment({
   deploy: () => ({ cmd: 'true' }),
   destroy: () => ({ cmd: 'true' }),

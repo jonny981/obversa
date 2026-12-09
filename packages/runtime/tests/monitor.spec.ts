@@ -798,3 +798,47 @@ describe('the run monitor', () => {
     expect(client.listPending()).toHaveLength(0);
   });
 });
+
+it('serves the saved run and its pending question without an answer route', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'record-monitor-'));
+  let offline: Awaited<ReturnType<typeof import('../src/api.ts').startRecordMonitor>> | undefined;
+  try {
+    const { startRecordMonitor } = await import('../src/api.ts');
+    const callbacks = createCallbackClient();
+    const recordPath = join(cwd, 'saved-work.jsonl');
+    const result = await run(fnJob('fixture', () => ({ status: 'pass', summary: 'Checked example' })), { cwd, recordTo: recordPath, monitor: true });
+    expect((await (await fetch(new URL('state', result.monitor!.url))).json()).runId).toBe('saved-work');
+    await result.monitor!.close();
+    const question = createCallbackGate({ gateId: 'q', gateVersion: 1, input: null, decisionText: 'Keep CSV headers?', responseSchema: { type: 'boolean' } });
+    await callbacks.post(question);
+    offline = await startRecordMonitor({ recordPath, name: 'CSV export', pending: () => callbacks.listPending() });
+    const state = await (await fetch(new URL('state', offline.url))).json();
+    expect(state).toMatchObject({ name: 'CSV export', status: 'done', outcome: { status: 'pass' },
+      pending: [{ requestId: question.requestId, decisionText: 'Keep CSV headers?' }] });
+    expect(state.events.some((event: {line:string})=>event.line.includes('Checked example'))).toBe(true);
+    expect((await fetch(new URL('answer', offline.url), { method: 'POST' })).status).toBe(404);
+    expect((await fetch(offline.url).then(response => response.text()))).toContain('const readOnly = true');
+    expect((await callbacks.listPending()).length).toBe(1);
+  } finally { await offline?.close(); rmSync(cwd, { recursive: true, force: true }); }
+});
+
+it('replays only the most recent attempt when a run stops before its final outcome', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'record-monitor-restart-'));
+  let offline: Awaited<ReturnType<typeof import('../src/api.ts').startRecordMonitor>> | undefined;
+  try {
+    const { appendFileSync } = await import('node:fs');
+    const { startRecordMonitor } = await import('../src/api.ts');
+    const recordPath = join(cwd, 'saved-work.jsonl');
+    await run(pipeline('fixture', [{ name: 'old-step', job: fnJob('old', () => ({ status: 'pass', summary: 'Earlier pass' })) }]), { cwd, recordTo: recordPath });
+    const ts = Date.now();
+    appendFileSync(recordPath, [
+      { kind: 'run:start', ts, path: [], session: 2, recordPath },
+      { kind: 'dag:node', ts, path: ['fixture'], node: 'new-step', phase: 'start' },
+    ].map(event => JSON.stringify(event)).join('\n') + '\n');
+    offline = await startRecordMonitor({ recordPath, name: 'Saved work', summary: 'Worker stopped during retry.' });
+    const state = await (await fetch(new URL('state', offline.url))).json();
+    expect(state.outcome).toEqual({ status: 'paused', summary: 'Worker stopped during retry.' });
+    expect(Object.keys(state.nodes)).toEqual(['new-step']);
+    expect(state.events.some((event: {line:string}) => event.line.includes('Earlier pass'))).toBe(false);
+  } finally { await offline?.close(); rmSync(cwd, { recursive: true, force: true }); }
+});

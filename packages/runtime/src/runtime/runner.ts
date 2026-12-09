@@ -390,7 +390,7 @@ export async function run(
   const callbacks = options.callbacks ?? createCallbackClient();
   let started: StartedMonitor | undefined;
   if (options.monitor ?? options.supervise === true) {
-    started = await startMonitor({ job, callbacks, runId: supervisor?.runId ?? runId });
+    started = await startMonitor({ job, callbacks, runId: supervisor?.runId ?? runId ?? (recordPath && basename(recordPath).replace(/\.jsonl$/, '')) });
     sinks.push(started.sink);
   }
 

@@ -35,6 +35,8 @@ the record and in any `onEvent` sink; the run never prints it.
   doesn't keep the process alive: a script that finishes exits as it would
   without the page, and the page goes with it.
 
+A host can offer a read-only detail page after a worker exits. Pass its saved record path and a display name to `startRecordMonitor`. Use `readRunHistory` to read timestamps and reported token use from the same run record. The returned monitor handle supplies the local URL and a `close()` method. The saved page accepts no answers. For a brief that precedes the first build, the host can supply the brief’s question as its summary.
+
 ## Read the state
 
 The example runs two plain steps offline, reads the page's state as JSON

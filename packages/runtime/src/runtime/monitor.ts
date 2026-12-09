@@ -16,6 +16,7 @@ import type { CallbackRequest } from '../callback/gate.js';
 import { jobMeta } from '../core/describe.js';
 import type { JsonObject, JsonValue } from '../graph/value.js';
 import type { Job, JobMeta, LoopEvent, Outcome, RunCallbacks, UsageTotals } from '../core/types.js';
+import { readRecordFile } from './render-record.js';
 import { formatEvent, runningTotal } from './supervisor.js';
 
 export interface RunMonitor {
@@ -101,9 +102,9 @@ class MonitorFold {
   outcome?: MonitorState['outcome'];
   readonly name?: string;
 
-  constructor(job: Job) {
-    const meta = jobMeta(job);
-    this.name = typeof meta?.name === 'string' ? meta.name : undefined;
+  constructor(job?: Job, name?: string) {
+    const meta = job && jobMeta(job);
+    this.name = name ?? (typeof meta?.name === 'string' ? meta.name : undefined);
     for (const node of declaredNodes(meta)) {
       this.nodes[node.name] = {
         phase: 'declared',
@@ -162,8 +163,7 @@ class MonitorFold {
   }
 }
 
-async function pendingOf(client: RunCallbacks): Promise<MonitorState['pending']> {
-  const pending = await client.listPending();
+function pendingOf(pending: readonly CallbackRequest[]): MonitorState['pending'] {
   return pending.map((request) => ({ requestId: request.requestId, decisionText: request.decisionText, input: request.input, responseSchema: request.responseSchema }));
 }
 
@@ -251,8 +251,36 @@ export interface StartedMonitor {
 }
 
 /** Bind the page to a free loopback port and return its address, sink and finish hook. */
-export async function startMonitor(opts: { job: Job; callbacks: RunCallbacks; runId?: string }): Promise<StartedMonitor> {
-  const fold = new MonitorFold(opts.job);
+export function startMonitor(opts: { job: Job; callbacks: RunCallbacks; runId?: string }): Promise<StartedMonitor> {
+  return serveMonitor(new MonitorFold(opts.job), {
+    runId: opts.runId, pending: () => opts.callbacks.listPending(), callbacks: opts.callbacks,
+  });
+}
+
+/** Display the saved record and current owner questions without any write controls. */
+export async function startRecordMonitor(opts: {
+  recordPath?: string;
+  name: string;
+  summary?: string;
+  pending?: () => readonly CallbackRequest[] | Promise<readonly CallbackRequest[]>;
+}): Promise<RunMonitor> {
+  const fold = new MonitorFold(undefined, opts.name);
+  if (opts.recordPath) {
+    const { events } = readRecordFile(opts.recordPath);
+    const start = events.findLastIndex(event => event.kind === 'run:start');
+    // The live monitor writes its address immediately before run:start.
+    const first = events[start - 1]?.kind === 'monitor' ? start - 1 : Math.max(start, 0);
+    for (const event of events.slice(first)) fold.apply(event);
+  }
+  if (fold.status !== 'done') fold.finish({ status: 'paused', summary: opts.summary ?? 'Showing the saved run record.' });
+  return (await serveMonitor(fold, { pending: opts.pending })).monitor;
+}
+
+async function serveMonitor(fold: MonitorFold, opts: {
+  runId?: string;
+  pending?: () => readonly CallbackRequest[] | Promise<readonly CallbackRequest[]>;
+  callbacks?: RunCallbacks;
+}): Promise<StartedMonitor> {
   const state = async (): Promise<MonitorState> => ({
     ...(opts.runId !== undefined ? { runId: opts.runId } : {}),
     ...(fold.name !== undefined ? { name: fold.name } : {}),
@@ -262,7 +290,7 @@ export async function startMonitor(opts: { job: Job; callbacks: RunCallbacks; ru
     kickbacks: fold.kickbacks,
     usage: fold.usage,
     usageSummary: runningTotal(fold.usage),
-    pending: await pendingOf(opts.callbacks),
+    pending: pendingOf(await opts.pending?.() ?? []),
     events: fold.events,
   });
 
@@ -274,13 +302,13 @@ export async function startMonitor(opts: { job: Job; callbacks: RunCallbacks; ru
         if (!ownPage(req, host)) return send(res, 403, 'not this page', 'text/plain');
         if (path === '/' || path === '/index.html') {
           if (req.method !== 'GET') return send(res, 405, 'method not allowed', 'text/plain');
-          return send(res, 200, page(fold.name), 'text/html; charset=utf-8');
+          return send(res, 200, page(fold.name, !opts.callbacks), 'text/html; charset=utf-8');
         }
         if (path === '/state') {
           if (req.method !== 'GET') return send(res, 405, 'method not allowed', 'text/plain');
           return json(res, 200, await state());
         }
-        if (path === '/answer') {
+        if (path === '/answer' && opts.callbacks) {
           if (req.method !== 'POST') return send(res, 405, 'method not allowed', 'text/plain');
           const { status, result } = await answer(opts.callbacks, await readJson(req));
           return json(res, status, result);
@@ -318,7 +346,7 @@ export async function startMonitor(opts: { job: Job; callbacks: RunCallbacks; ru
 }
 
 /** The page: the declared graph, each node's live state, the returns, the pending questions and the record tail, polled once a second. */
-function page(name: string | undefined): string {
+function page(name: string | undefined, readOnly: boolean): string {
   const title = name ? `${name}, running` : 'a run';
   return `<!doctype html>
 <html lang="en">
@@ -457,6 +485,7 @@ function page(name: string | undefined): string {
       : '<label>' + esc(describe(properties[f], f)) + '<input name="' + esc(f) + '"' + (properties[f] && Array.isArray(properties[f].enum) ? ' placeholder="one of: ' + esc(properties[f].enum.join(', ')) + '"' : '') + '></label>').join('')
       + '<button class="yes" data-request="' + id + '">Send</button></form>';
   }
+  const readOnly = ${readOnly};
   let schemas = new Map();
   // A refused answer's reason, kept on screen until the person sends again or the question goes.
   let refusal;
@@ -507,7 +536,7 @@ function page(name: string | undefined): string {
       if (schemas.has(id)) shown.add(id); else card.remove();
     }
     for (const p of s.pending) {
-      if (!shown.has(p.requestId)) box.insertAdjacentHTML('beforeend', '<div data-question="' + esc(p.requestId) + '"><p>' + esc(p.decisionText) + '</p>' + aboutHtml(p.input) + formHtml(p) + '</div>');
+      if (!shown.has(p.requestId)) box.insertAdjacentHTML('beforeend', '<div data-question="' + esc(p.requestId) + '"><p>' + esc(p.decisionText) + '</p>' + aboutHtml(p.input) + (readOnly ? '' : formHtml(p)) + '</div>');
     }
     el('record').textContent = s.events.slice(-40).map((e) => new Date(e.ts).toISOString().slice(11, 19) + '  ' + e.line).join('\\n');
     if (s.status !== 'done') setTimeout(render, 1000);

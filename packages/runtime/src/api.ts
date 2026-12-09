@@ -445,6 +445,7 @@ export {
 } from './core/condition.js';
 export { approval, type ApprovalAnswer, type ApprovalOptions } from './core/approval-job.js';
 export type { RunCallbacks } from './core/types.js';
+export { startRecordMonitor } from './runtime/monitor.js';
 export type { RunMonitor, MonitorState, MonitorNodeState, MonitorNodePhase, MonitorKickback } from './runtime/monitor.js';
 export type {
   NoProgressConfig,
@@ -507,6 +508,7 @@ export {
   type RecordUsage,
   type RenderRecordOptions,
 } from './runtime/render-record.js';
+export { readRunHistory, type RunHistory, type RunHistoryOptions } from './runtime/run-history.js';
 export type { StatsSnapshot } from './core/stats.js';
 export {
   classifyEngineFailure,
