@@ -138,7 +138,8 @@ async function prepare(root: string) {
       encoding: 'utf8', timeout: 240_000,
       env: { ...process.env, OBVERSA_RECOVERY_ROOT: root, OBVERSA_RECOVERY_MODE: mode, OBVERSA_RECOVERY_UNMARKED: unmarked ? '1' : '' },
     });
-    if (child.error) throw child.error;
+    // A child that never exits is reported with what it printed, so the cause can be read from the failure.
+    if (child.error) throw new Error(child.error.message + '\nmode: ' + (mode || 'resume') + '\nstdout: ' + (child.stdout ?? '').slice(-3000) + '\nstderr: ' + (child.stderr ?? '').slice(-3000), { cause: child.error });
     return { status: child.status, signal: child.signal, output: (child.stdout + child.stderr).trim() };
   };
   const approved = async () => {
