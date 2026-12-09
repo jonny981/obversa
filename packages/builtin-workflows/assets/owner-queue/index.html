@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Factory queue</title>
+  <link rel="stylesheet" href="/queue.css">
+  <script src="/owner-facts.js" defer></script>
+  <script src="/queue-controls.js" defer></script>
+  <script src="/queue.js" defer></script>
+</head>
+<body>
+  <div id="queue-view">
+  <header><div class="bar"><span class="brand">Factory queue</span><div class="bar-end"><button id="queue-notifications" type="button" hidden>Alerts off</button><time id="date"></time><span id="queue-help"></span></div></div></header>
+  <main>
+    <aside id="connection" aria-live="polite" hidden><span></span> <button type="button" id="retry-connection">Retry</button></aside>
+    <section id="overview" aria-label="Factory overview" hidden>
+      <p id="now"></p><p id="health"></p><p id="today"></p><div id="history"></div>
+    </section>
+    <div id="queue-project"></div>
+    <div id="queue-tools"></div>
+    <section aria-labelledby="waiting-heading">
+      <h1 id="waiting-heading" tabindex="-1">Waiting for you <span class="count" id="waiting-count"></span></h1>
+      <ul id="waiting" aria-busy="true"><li class="empty">Reading waiting sessions…</li></ul>
+      <div id="later-items"></div>
+    </section>
+    <p id="status" role="status"></p>
+    <section aria-labelledby="running-heading">
+      <h2 id="running-heading">Running <span class="count" id="running-count"></span><small>Building one at a time</small></h2>
+      <ul id="running" aria-busy="true"><li class="empty">Reading active work…</li></ul>
+    </section>
+    <section id="attention-section" aria-labelledby="attention-heading" hidden><h2 id="attention-heading">Needs attention <span class="count" id="attention-count"></span></h2><ul id="attention"></ul></section>
+    <section aria-labelledby="done-heading">
+      <h2 id="done-heading">Done today <span class="count" id="done-count"></span></h2>
+      <ul id="done" aria-busy="true"><li class="empty">Reading finished issues…</li></ul>
+    </section>
+  </main>
+  </div>
+
+</body>
+</html>

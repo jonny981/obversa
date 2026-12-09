@@ -1,11 +1,13 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createCallbackGate, kickback, type JobContext, type JsonValue, type Outcome } from '@obversa/runtime';
 import { openSessionFinish } from './session-finish.js';
+import type { OwnerQueueSession } from './owner-queue.js';
 import type { TicketCandidate } from './ticket-delivery.js';
 
 type Answer = { decision: 'approve' | 'stop' } | { decision: 'send_back'; instructions: string };
@@ -62,10 +64,104 @@ export function ticketSessionCommand(runner: string, ticket: string, request: st
 }
 
 export async function openTicketSession(command: string, directory: string, opener: 'cmux' | 'terminal' = 'cmux', focus = true): Promise<string> {
-  const fallback = 'Open the outcome session in a terminal:\n' + command;
-  const parent = process.env.CMUX_SURFACE_ID;
-  if (opener === 'terminal' || !parent) return fallback;
+  const message = opener === 'cmux' ? await openTicketPane(command, directory, focus) : undefined;
+  return message ?? 'Open the outcome session in a terminal:\n' + command;
+}
 
+export interface OwnerSessionLaunch {
+  readonly command: readonly [string, ...string[]];
+  readonly cwd: string;
+  readonly directory: string;
+}
+
+interface SessionReceipt {
+  token: string;
+  state: OwnerQueueSession['state'];
+  at: number;
+  pid?: number;
+  terminal?: number;
+  pane?: string;
+  message?: string;
+}
+
+const sessionReceipt = (directory: string) => join(directory, 'owner-session.json');
+export const ownerSessionCommand = ({ command, cwd }: OwnerSessionLaunch) => 'cd -- ' + quote(cwd) + ' && ' + command.map(quote).join(' ');
+async function savedSession(directory: string): Promise<SessionReceipt | undefined> {
+  try { return JSON.parse(await readFile(sessionReceipt(directory), 'utf8')) as SessionReceipt; }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+}
+
+function sessionProcess(receipt: SessionReceipt) {
+  if (!Number.isSafeInteger(receipt.pid) || !receipt.pid || receipt.pid < 1) return false;
+  const result = spawnSync('/bin/ps', ['-p', String(receipt.pid), '-o', 'command='], { encoding: 'utf8', timeout: 400 });
+  return result.status === 0 && result.stdout.includes('owner-session.mjs') && result.stdout.includes(' ' + receipt.token + ' ');
+}
+
+export async function ownerSessionState(options: OwnerSessionLaunch): Promise<OwnerQueueSession | undefined> {
+  const record = await savedSession(options.directory);
+  if (!record) return undefined;
+  let { state, message } = record;
+  if (state === 'opening' && Date.now() - record.at >= 2000) {
+    state = 'launch-failed';
+    message = 'The terminal did not start the session. Retry or copy the command.';
+  }
+  if (state === 'open' && !sessionProcess(record)) {
+    state = 'crashed';
+    message = 'The session ended before your answer was saved. Reopen it.';
+  }
+  return { state, command: ownerSessionCommand(options), ...(message && { message }) };
+}
+
+async function writeSession(directory: string, record: SessionReceipt) {
+  const path = sessionReceipt(directory);
+  const temporary = path + '.' + record.token + '.new';
+  await writeFile(temporary, JSON.stringify(record) + '\n', { mode: 0o600 });
+  await rename(temporary, path);
+}
+
+/** Start or focus this exact saved session. The native terminal runs only the host's fixed argv. */
+export async function launchOwnerSession(options: OwnerSessionLaunch): Promise<string> {
+  const { command, cwd, directory } = options;
+  const previous = await savedSession(directory);
+  if (previous?.state === 'opening' && Date.now() - previous.at < 2000) return 'Opening your terminal';
+  if (previous?.state === 'open' && sessionProcess(previous)) {
+    if (previous.pane && spawnSync('cmux', ['focus-panel', '--panel', previous.pane], { timeout: 600 }).status === 0)
+      return 'Reopened the owner session';
+    if (Number.isSafeInteger(previous.terminal) && previous.terminal && previous.terminal > 1) {
+      const terminal = spawnSync('/bin/ps', ['-p', String(previous.terminal), '-o', 'command='], { encoding: 'utf8', timeout: 400 });
+      if (terminal.status === 0 && terminal.stdout.includes('Ghostty.app/Contents/MacOS/ghostty') && terminal.stdout.includes(previous.token)) {
+        const focus = spawnSync('/usr/bin/osascript', ['-e',
+          'tell application "System Events" to set frontmost of first application process whose unix id is ' + previous.terminal + ' to true'], { timeout: 600 });
+        if (focus.status === 0) return 'Reopened the owner session';
+      }
+    }
+    throw Error('The session is open. Switch to its terminal window.');
+  }
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  await rm(join(directory, 'cmux-surface'), { force: true });
+  const record: SessionReceipt = { state: 'opening', token: randomUUID(), at: Date.now() };
+  await writeSession(directory, record);
+  const wrapper = fileURLToPath(new URL('../assets/runtime/owner-session.mjs', import.meta.url));
+  const args = [process.execPath, wrapper, sessionReceipt(directory), record.token, ...command];
+  try {
+    const pane = await openTicketPane(args.map(quote).join(' '), directory, true, cwd);
+    if (pane) return pane;
+    if (process.platform !== 'darwin') throw Error('No terminal launcher is configured here.');
+    const result = spawnSync('/usr/bin/open', [
+      '-na', '/Applications/Ghostty.app', '--args', '--window-save-state=never', '--quit-after-last-window-closed=true',
+      '--title=Obversa owner session', '--working-directory=' + cwd, '-e', ...args,
+    ], { encoding: 'utf8', timeout: 1500 });
+    if (result.status !== 0) throw Error('Could not open Ghostty.');
+    return 'Opened the owner session in Ghostty';
+  } catch (error) {
+    await writeSession(directory, { ...record, state: 'launch-failed', message: error instanceof Error ? error.message : String(error) });
+    throw error;
+  }
+}
+
+async function openTicketPane(command: string, directory: string, focus: boolean, cwd?: string): Promise<string | undefined> {
+  const parent = process.env.CMUX_SURFACE_ID;
+  if (!parent) return undefined;
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const handleFile = join(directory, 'cmux-surface');
   let previous: string | undefined;
@@ -75,13 +171,15 @@ export async function openTicketSession(command: string, directory: string, open
     return 'Reopened the outcome review in ' + previous;
   }
 
-  const result = spawnSync('cmux', ['--id-format', 'uuids', 'new-split', 'right', '--surface', parent, '--focus', String(focus)], { encoding: 'utf8' });
+  const result = spawnSync('cmux', ['--id-format', 'uuids', 'new-split', 'right', '--surface', parent, '--focus', String(focus)], { encoding: 'utf8', timeout: 650 });
   const surface = /^OK ([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\b/i.exec(result.stdout ?? '')?.[1];
-  if (!surface) return fallback;
+  if (!surface) return undefined;
   try {
     await writeFile(handleFile, surface, { mode: 0o600 });
-    const send = spawnSync('cmux', ['send', '--surface', surface, 'OBVERSA_REVIEW_SURFACE=' + quote(surface) + ' ' + command]);
-    if (send.status === 0 && spawnSync('cmux', ['send-key', '--surface', surface, 'enter']).status === 0) {
+    const env = 'OBVERSA_REVIEW_SURFACE=' + quote(surface) + ' ';
+    const line = cwd === undefined ? env + command : 'cd -- ' + quote(cwd) + ' && ' + env + command;
+    const send = spawnSync('cmux', ['send', '--surface', surface, line], { timeout: 650 });
+    if (send.status === 0 && spawnSync('cmux', ['send-key', '--surface', surface, 'enter'], { timeout: 650 }).status === 0) {
       return 'Outcome review opened in ' + surface;
     }
   } catch (error) {
@@ -89,7 +187,7 @@ export async function openTicketSession(command: string, directory: string, open
     throw error;
   }
   spawnSync('cmux', ['close-surface', '--surface', surface]);
-  return fallback;
+  return undefined;
 }
 
 /** The session host validates and saves a decision before closing the discussion. */

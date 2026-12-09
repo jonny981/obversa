@@ -107,6 +107,14 @@ Use the copied `project.workflow.ts` to deliver related issues in order. Set the
 
 The project loop accepts `brief`, `order` and `review` separately. Custom tracker bindings provide `project(source)` for project context and `apply(source, change, key)` for agreed updates. A repeated key must refer to the same write so a restart cannot create a second issue. A host that already runs its own ticket workflow can supply `runIssue` to `runProject`. It receives the selected issue and project brief. On success it supplies its checkout and the run record showing the checked issue landed. A brief or outcome decision parks its issue. Independent issues can build while the owner considers it. A plan decision holds the issues named for revision or removal. A proposed new issue enters the order after agreement. The project reports what it is waiting for until its parked sessions finish.
 
+### See what needs the owner
+
+A host can serve a local factory queue with `serveOwnerQueue`. Supply `list()` to read the factory’s issue records and `open(key)` to launch the selected session. `createOwnerQueue` checks the request is still waiting when the owner opens it. `listPendingOwnerSessions` reads saved plan and outcome requests.
+
+The page refreshes while it is open. Optional `overview()` supplies daily counts, past averages and recorded faults. A row can link to its local run monitor for details. The host supplies the terminal command for a session and wakes its worker after the answer is saved. Use `createOwnerStopController` to preserve the ten-second Undo deadline across restarts. The host supplies the receipt path and verifies which worker to stop.
+
+Use `dispatchProjects` to drive several admitted projects with one build at a time. Give it the project ID, workflow URL, configuration and declaration for each. It checks other projects again after a delivery or an agreed change releases a blocker. The host controls admission and serializes dispatcher invocations that share a worker.
+
 ### Connect blocks
 
 A block accepts one value and returns another. Run it alone with `block.run(savedInput)`, or connect blocks with `dag`. TypeScript checks that each output fits the next input. A branch uses a named field from an earlier block and requires an arm for every possible value. `pass` carries the input through.

@@ -1,0 +1,355 @@
+const locale = document.documentElement.lang;
+const clockTime = stamp => new Date(stamp).toLocaleTimeString(locale, {hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+const date = document.querySelector('#date');
+const statusLine = document.querySelector('#status');
+const sessionNames = { brief: 'Brief', plan: 'Plan change', outcome: 'Outcome review' };
+const emptyText = { waiting: 'Briefs, plan changes and outcome reviews will appear here.', running: 'Started issues and issues ready to resume will appear here.', done: 'Issues that finish today will appear here.' };
+let lastView;
+const feedback = new Map();
+let latestItems = [], latestOverview, lastRead = 0, offline = false;
+let confirmedStop, refreshPromise, timer;
+const connection = document.getElementById('connection');
+let clearMessage;
+
+function elapsed(since, inMinutes) {
+  const minutes = Math.max(0, Math.floor((Date.now() - Date.parse(since)) / 60000));
+  if (minutes < 1) return 'less than a minute';
+  if (inMinutes || minutes < 60) return minutes + ' min';
+  if (minutes < 1440) return Math.floor(minutes / 60) + ' hr';
+  return Math.floor(minutes / 1440) + (minutes < 2880 ? ' day' : ' days');
+}
+function element(tag, className, text) {
+  const result = document.createElement(tag);
+  result.className = className;
+  result.textContent = text;
+  return result;
+}
+function describe(item) {
+  if (item.status === 'waiting') {
+    const count = item.kind === 'outcome'
+      ? (item.unresolved > 0 && item.facts?.unresolved == null ? item.unresolved + ' unresolved' : '')
+      : (Number.isInteger(item.questions) ? item.questions + (item.questions === 1 ? ' question' : ' questions') : '');
+    return [sessionNames[item.kind], count, 'Waiting ' + elapsed(item.since, false)].filter(Boolean).join(' · ');
+  }
+  if (item.status === 'running' || item.status === 'attention') return [item.step, elapsed(item.since, true)].filter(Boolean).join(' · ');
+  const time = clockTime(item.since);
+  return 'Finished ' + time;
+}
+function progress(day) {
+  const values = [];
+  if (day.outcomes) values.push(day.outcomes + (day.outcomes === 1 ? ' issue reached outcome review' : ' issues reached outcome review'));
+  if (day.approved) values.push(day.approved + ' approved');
+  if (day.finished) values.push(day.finished + ' finished');
+  if (day.started) values.push(day.started + ' started');
+  if (day.builds) values.push(day.builds + (day.builds === 1 ? ' build' : ' builds'));
+  return values.join(', ');
+}
+function duration(value) {
+  const minutes = Math.round(value);
+  if (!minutes) return 'less than a minute';
+  if (minutes < 60) return minutes + ' min';
+  return Math.floor(minutes/60) + ' h' + (minutes%60 ? ' ' + minutes%60 + ' min' : '');
+}
+function renderOverview(items, overview) {
+  const section = document.getElementById('overview');
+  section.hidden = !overview;
+  if (!overview) return;
+  const active = items.filter(i => i.status === 'running' && !i.queued && !i.stopped);
+  const held = items.filter(i => i.status !== 'done');
+  const waits = items.filter(i => i.status === 'waiting');
+  const oldest = waits.reduce((result,i) => !result || i.since < result ? i.since : result, '');
+  const faults = overview.health.map(f => f.id + ': ' + f.detail);
+  let now;
+  if (active.length) now = active.map(i => 'Building ' + i.id + ': ' + (/^building\b/i.test(i.step) ? 'on its build step' : i.step) + ', ' + elapsed(i.since,true).replace('less than','under') + ' in.').join(' ') + ' ' + waits.length + ' waiting for you.';
+  else if (waits.length && waits.length === held.length) now = 'The factory is idle: ' + (waits.length === 1 ? 'its only issue is' : 'all ' + waits.length + ' issues it holds are') + ' waiting for you. The oldest has waited ' + elapsed(oldest,false) + '.';
+  else now = held.length ? 'Nothing building. ' + waits.length + ' waiting for you.' : 'The factory is idle.';
+  document.getElementById('now').textContent = faults.length ? faults.join(' / ') : now;
+  document.getElementById('health').textContent = faults.length ? now : 'No recorded faults.';
+  const today = progress(overview.today);
+  document.getElementById('today').textContent = today ? 'Today: ' + today + '.' : '';
+  const days = overview.days.filter(day => progress(day)).map(day => {
+    const date = new Date(day.date + 'T12:00:00').toLocaleDateString(locale, {day:'numeric',month:'short'});
+    if (day.issues?.length) {
+      const summaries = day.issues.map(issue => {
+        const took = [issue.minutes == null ? '' : duration(issue.minutes), issue.builds == null ? '' : issue.builds + (issue.builds === 1 ? ' build' : ' builds')].filter(Boolean);
+        return issue.id + ' reached its outcome review' + (took.length ? ' after ' + took.join(' and ') : '') + '.';
+      });
+      if (day.approved) summaries.push(day.approved + (day.approved === 1 ? ' issue was approved.' : ' issues were approved.'));
+      return element('p','',date + ': ' + summaries.join(' '));
+    }
+    const parts = [progress(day)];
+    if (day.outcomes >= 3 && day.meanMinutes != null) parts.push(duration(day.meanMinutes) + ' to outcome on average');
+    if (day.outcomes >= 3 && day.meanBuilds != null) parts.push(day.meanBuilds + ' builds per issue on average');
+    return element('p','',date + ': ' + parts.join(', ') + '.');
+  });
+  if (overview.historyIncomplete) days.push(element('p','','Some run records are incomplete.'));
+  if (!days.length) days.push(element('p','','No activity recorded in the previous seven days.'));
+  document.getElementById('history').replaceChildren(...days);
+}
+function inlineCode(text) {
+  const line = element('div','question','');
+  line.title = text;
+  for (const [index,part] of text.split(/`([^`]+)`/).entries()) {
+    line.append(index % 2 ? element('code','',part) : document.createTextNode(part));
+  }
+  return line;
+}
+function button(text, action) {
+  const b = element('button','',text);
+  b.type = 'button';
+  b.onclick = action;
+  return b;
+}
+function addActions(row, item) {
+  const state = feedback.get(item.key);
+  const actions = item.actions ?? (item.status === 'waiting' ? ['open'] : []);
+  const area = element('div','row-actions','');
+  for (const action of actions) {
+    const labels = { open: (state?.error || item.session?.state === 'launch-failed') ? 'Retry'
+      : item.session?.state === 'open' ? 'Focus session' : ['crashed','unfinished'].includes(item.session?.state) ? 'Reopen' : 'Open',
+      restart: 'Retry', stop: 'Stop', 'undo-stop':'Undo stop' };
+    const label = action === 'open' && item.inPage ? 'Open' : labels[action];
+    if (!label) continue;
+    const control = button(state?.working && state.action === action ? 'Working…' : label, () => {
+      if (action === 'stop' && confirmedStop !== item.key) {
+        confirmedStop = item.key; repaint(); return;
+      }
+      confirmedStop = undefined;
+      perform(item,action);
+    });
+    control.dataset.focus = action + ':' + item.key;
+    if (action === 'open') {
+      control.dataset.key = item.key;
+      control.setAttribute('aria-label',label + ' ' + sessionNames[item.kind] + ' for ' + item.id);
+    }
+    const target = action === 'stop' ? row.querySelector('.row-more') : area;
+    control.classList.toggle('secondary', !['Open','Retry','Reopen'].includes(label));
+    if (action === 'stop' && confirmedStop === item.key) {
+      control.textContent = 'Stop ' + item.id + '?';
+      target.open = true;
+      target.append(button('Cancel',()=>{confirmedStop=undefined;repaint();}));
+    }
+    control.disabled = offline;
+    control.setAttribute('aria-disabled', String(offline || Boolean(state?.working)));
+    target.append(control);
+  }
+  if (area.childNodes.length) row.append(area);
+  const labels = {open:'Open in your terminal.', crashed:'The session stopped unexpectedly. Reopen it to continue.', opening:'Opening the session…'};
+  const message = state?.message ?? (item.session?.state === 'unfinished' ? undefined : item.session?.message ?? labels[item.session?.state]);
+  if (!message && !item.stopAt) return;
+  const note = element('div','row-note',message ?? 'Stop requested. Undo before ' + clockTime(item.stopAt) + '.');
+  note.setAttribute('role','status');
+  const cmd = item.session?.command ?? item.command;
+  if (cmd && (state?.error || state?.slow || item.session?.state === 'launch-failed')) {
+    const code = element('code','command',cmd);
+    const copy = button('Copy command',async()=>{
+      try { await navigator.clipboard.writeText(cmd); copy.textContent='Copied'; }
+      catch { const range=document.createRange();range.selectNodeContents(code);getSelection().removeAllRanges();getSelection().addRange(range);copy.textContent='Command selected. Copy it from here.'; }
+    });
+    note.append(code,copy);
+  }
+  row.append(note);
+}
+function trackerLink(label, address) {
+  if (address) {
+    try {
+      const url = new URL(address);
+      if (url.protocol === 'https:' && !url.username && !url.password) {
+        const link = element('a','',label);
+        link.href = url.href;
+        return link;
+      }
+    } catch { /* Local records may have no usable tracker link. */ }
+  }
+  return element('span','',label);
+}
+function projectOf(row) {
+  return row.projectRef ?? (row.project ? {id:row.project,name:row.project} : null);
+}
+function projectKey(project) {
+  const ancestry = [];
+  for (let p = project; p; p = p.parent) ancestry.unshift(p.id);
+  return JSON.stringify(ancestry);
+}
+function projectGroups(section, rows, children) {
+  if (section === 'attention') return children;
+  const groups = new Map();
+  rows.forEach((row,i) => {
+    const project = projectOf(row);
+    const key = projectKey(project);
+    const group = groups.get(key) ?? {project,key,oldest:row.since,nodes:[]};
+    if (row.since < group.oldest) group.oldest = row.since;
+    group.nodes.push(children[i]);
+    groups.set(key,group);
+  });
+  if (groups.size === 1 && (section !== 'waiting' || !rows[0].projectRef && !rows[0].project)) return children;
+  return [...groups.values()].sort((a,b) => Number(!a.project)-Number(!b.project) || a.oldest.localeCompare(b.oldest)).map(group => {
+    const wrapper = element('li','project-group','');
+    const heading = element('h3','','');
+    const list = element('ul','','');
+    list.append(...group.nodes);
+    const key = 'factory:project:' + section + ':' + group.key;
+    wrapper.dataset.project = group.key;
+    const toggle = button('',() => {
+      update(!list.hidden);
+      try { localStorage.setItem(key,String(list.hidden)); } catch { /* Storage is optional. */ }
+    });
+    toggle.dataset.focus = key;
+    const name = group.project?.name ?? 'No project';
+    function update(hidden) {
+      list.hidden = hidden;
+      toggle.textContent = hidden ? '▸' : '▾';
+      toggle.setAttribute('aria-label',(hidden ? 'Show ' : 'Hide ') + name);
+      toggle.setAttribute('aria-expanded',String(!hidden));
+    }
+    let hidden = false;
+    try { hidden = localStorage.getItem(key) === 'true'; } catch { /* Storage is optional. */ }
+    update(hidden);
+    heading.append(toggle, trackerLink(name,group.project?.url), element('small','',String(group.nodes.length) +
+      (section === 'waiting' ? ' waiting · oldest ' + elapsed(group.oldest,false) : ' ' + section)));
+    wrapper.append(heading,list);
+    return wrapper;
+  });
+}
+// Keep the highest-priority facts that fit. Details always has the full record.
+function fitQueueFacts() {
+  for (const strip of document.querySelectorAll('[data-row] .row-facts')) {
+    if (!strip.clientWidth) continue;
+    const fields = [...strip.children];
+    for (const field of fields) field.hidden = false;
+    const candidates = fields.reverse().sort((a,b) => Number(b.className.slice(5)) - Number(a.className.slice(5)));
+    for (const field of candidates) {
+      if (strip.scrollWidth <= strip.clientWidth) break;
+      field.hidden = true;
+    }
+  }
+}
+// Queue and management use the same issue identity, title, and state.
+window.queueIssue = function queueIssue(row, item, description) {
+  const details = element('div', 'details', '');
+  const title = element('div', 'title', item.title);
+  if (item.detailUrl) {
+    const url = new URL(item.detailUrl, location.href);
+    if (url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) && !url.username && !url.password) {
+      const link = element('a', '', item.title);
+      link.href = url.href;
+      link.dataset.focus = 'detail:' + url.href;
+      title.replaceChildren(link);
+    }
+  }
+  details.append(title, element('div', 'meta', description));
+  row.append(element('span','id',item.id), details);
+  return details;
+};
+function render(items, overview) {
+  renderOverview(items, overview);
+  const today = new Date();
+  date.textContent = today.toLocaleDateString(locale, {weekday:'short', month:'short', day:'numeric'});
+  const groups = { waiting: [], running: [], attention: [], done: [] };
+  for (const item of items) {
+    groups[item.stopped ? 'attention' : item.status].push({ ...item, description: describe(item) });
+  }
+  const next = JSON.stringify([groups, [...feedback], confirmedStop, offline]);
+  if (next === lastView) return;
+  lastView = next;
+  const focused = document.activeElement?.dataset.focus;
+  const projects = new Map(items.map(item=>{const project=projectOf(item);return [projectKey(project),project];}));
+  const singleProject = projects.size === 1 && projects.values().next().value;
+  const label = document.getElementById('queue-project');
+  label.replaceChildren(...(singleProject ? [trackerLink(singleProject.name,singleProject.url)] : []));
+  for (const [group, rows] of Object.entries(groups)) {
+    const list = document.getElementById(group);
+    list.removeAttribute('aria-busy');
+    if (group === 'attention') document.getElementById('attention-section').hidden = !rows.length;
+    document.getElementById(group + '-count').textContent = rows.length;
+    const children = rows.map(item => {
+      const row = document.createElement('li');
+      const details=window.queueIssue(row,item,item.description);
+      if (item.session?.state === 'unfinished') details.querySelector('.meta').append(' · You left this one unfinished.');
+      const facts = window.ownerFacts(item.facts);
+      if (facts.childElementCount) details.append(facts);
+      if (item.kind === 'brief' && item.firstQuestion) details.append(inlineCode(item.firstQuestion));
+      window.queueControls.row(row,item);
+      addActions(row,item);
+      return row;
+    });
+    const shown = singleProject ? children : projectGroups(group,rows,children);
+    list.replaceChildren(...(shown.length ? shown : [element('li', 'empty', emptyText[group])]));
+  }
+  fitQueueFacts();
+  if (focused) {
+    const controls = Array.from(document.querySelectorAll('[data-focus]'));
+    (controls.find(control => control.dataset.focus === focused) ?? (focused.startsWith('proposal:') && document.querySelector('#waiting [data-proposal] button:not(:disabled)') || null) ?? document.querySelector('#waiting button[data-key]:not(:disabled)') ?? document.getElementById('waiting-heading')).focus();
+  }
+}
+function repaint(force = true) {
+  if (force) lastView = undefined;
+  const paint = items => render(items, latestOverview);
+  if (window.queueControls) window.queueControls.render(latestItems,paint,latestOverview);
+  else paint(latestItems);
+}
+function syncStatus() {
+  const late = !lastRead || Date.now() - lastRead > 7000;
+  connection.hidden = !(offline || (lastRead && late));
+  if (!connection.hidden) {
+    const saved = lastRead ? ' Showing the last update from ' + clockTime(lastRead) + '.' : '';
+    connection.querySelector('span').textContent = 'Cannot reach the factory.' + saved + ' Retrying automatically.';
+  }
+}
+async function refresh() {
+  if (refreshPromise) return refreshPromise;
+  refreshPromise = (async () => {
+    try {
+      const signal = AbortSignal.timeout(4000);
+      const [items, overview] = await Promise.all([fetch('/items',{signal}),fetch('/overview',{signal})]);
+      if (!items.ok || (!overview.ok && overview.status !== 404)) throw Error('Queue unavailable');
+      const [rows, summary] = await Promise.all([items.json(),overview.ok ? overview.json() : null]);
+      latestItems = rows; latestOverview = summary; lastRead = Date.now(); offline = false;
+      syncStatus(); repaint(false);
+    } catch {
+      offline = true; syncStatus();
+      if (lastRead) repaint(false);
+      else for (const list of document.querySelectorAll('ul[aria-busy]')) {
+        list.setAttribute('aria-busy','false');
+        list.replaceChildren(element('li','empty','Waiting for the factory connection.'));
+      }
+    } finally {
+      refreshPromise = undefined;
+      clearTimeout(timer); timer = setTimeout(refresh, 2500);
+    }
+  })();
+  return refreshPromise;
+}
+async function perform(item, action) {
+  if (offline || feedback.get(item.key)?.working) return;
+  const state = {action, working:true, message:action === 'open' ? 'Opening the session…' : 'Sending the request…'};
+  feedback.set(item.key,state); repaint();
+  const slow = setTimeout(()=>{
+    if (state.working) {state.slow=true;state.message='Still waiting for the factory to respond.';repaint();}
+  },1400);
+  try {
+    const response = await fetch(action === 'open' ? '/open' : '/action', {
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:item.key,action}),signal:AbortSignal.timeout(1950),
+    });
+    if (!response.ok) throw Error(await response.text() || 'Request failed. Try again.');
+    feedback.delete(item.key);
+    const message = action === 'open' ? 'Opened ' + item.id + ' in your terminal.' : 'Request saved for ' + item.id + '.';
+    statusLine.textContent = message;
+    clearTimeout(clearMessage);
+    clearMessage = setTimeout(()=>{if(statusLine.textContent===message) statusLine.textContent='';},4000);
+    await refresh();
+  } catch (error) {
+    state.working=false;state.error=true;
+    state.message=error.name === 'TimeoutError' ? 'The factory has not confirmed the request. Retry to check it.' : error.message;
+    if (!latestItems.some(row=>row.key===item.key)) statusLine.textContent=state.message;
+  } finally { clearTimeout(slow); repaint(); }
+}
+document.getElementById('retry-connection').onclick=refresh;
+window.addEventListener('focus',refresh);
+window.addEventListener('online',refresh);
+window.addEventListener('offline',()=>{offline=true;syncStatus();repaint();});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
+setInterval(syncStatus,2000);
+new ResizeObserver(fitQueueFacts).observe(document.getElementById('queue-view'));
+window.queueControls?.bind();
+refresh();

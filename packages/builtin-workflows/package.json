@@ -45,7 +45,7 @@
   "scripts": {
     "build": "tsup && tsc -p tsconfig.build.json",
     "test": "vitest run",
-    "test:browser": "OBVERSA_BROWSER_REQUIRED=1 vitest run tests/browser-verification.spec.ts",
+    "test:browser": "OBVERSA_BROWSER_REQUIRED=1 vitest run --maxWorkers=2 tests/browser-verification.spec.ts tests/owner-queue-browser.spec.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "typecheck:ts6": "tsc6 --noEmit -p tsconfig.json",
     "prepack": "node ../../scripts/check-publish-allowlist.mjs --build-proof",

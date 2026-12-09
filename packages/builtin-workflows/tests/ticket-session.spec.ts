@@ -1,9 +1,11 @@
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createCallbackClient, run } from '@obversa/runtime';
 import { expect, it, vi } from 'vitest';
-import { finishOutcome, openTicketSession, reviewTicketOutcome } from '../src/ticket-session.js';
+import { finishOutcome, launchOwnerSession, openTicketSession, reviewTicketOutcome } from '../src/ticket-session.js';
 
 it('keeps approval, a repair instruction and stopping distinct', () => {
   expect(finishOutcome('/finish approve')).toEqual({ decision: 'approve' });
@@ -40,8 +42,13 @@ it('reopens the saved review pane and can print the join command for an ordinary
     expect(await openTicketSession('join-one', directory)).toContain('opened in ' + pane);
     expect(await openTicketSession('join-one', directory)).toContain('Reopened');
     expect(await openTicketSession('join-one', directory, 'terminal')).toContain('terminal:\njoin-one');
+    const cwd = join(root, "quoted project's path");
+    expect(await launchOwnerSession({ command: ['./factory', 'session', 'join', 'ONE-12', 'request; with spaces'], cwd,
+      directory: join(root, 'ticket-two') })).toContain('opened in ' + pane);
     const log = await readFile(calls, 'utf8');
-    expect(log.match(/new-split/g)).toHaveLength(1);
+    expect(log.match(/new-split/g)).toHaveLength(2);
+    expect(log).toContain("'./factory' 'session' 'join' 'ONE-12' 'request; with spaces'");
+    expect(log).toContain("project'\\''s path'");
     expect(log).toContain('focus-panel --panel ' + pane);
   } finally {
     vi.unstubAllEnvs();
@@ -57,4 +64,38 @@ it('reads one finish command for mixed project choices, including an edited mult
   expect(()=>finishPlan('1 agree; 1 reject',2)).toThrow();
   expect(()=>finishPlan('1 agree',2)).toThrow();
   expect(()=>finishPlan('1 edit Title',1)).toThrow();
+});
+
+it('reports early exit and genuinely missing live session as different states', async () => {
+  const { ownerSessionState } = await import('../src/ticket-session.js');
+  const root = await mkdtemp(join(tmpdir(), 'owner-session-state-'));
+  try {
+    const options = { command: ['./factory', 'riff-join', 'LAB-1'] as const, cwd: root, directory: root };
+    const status = join(root, 'owner-session.json');
+    await writeFile(status, JSON.stringify({ token: 'fixture', state: 'opening', at: Date.now() - 2_500 }));
+    expect(await ownerSessionState(options)).toMatchObject({ state: 'launch-failed', command: expect.stringContaining("'riff-join' 'LAB-1'") });
+    await writeFile(status, JSON.stringify({ token: 'fixture', state: 'open', pid: 2_147_483_647, at: Date.now() }));
+    expect(await ownerSessionState(options)).toMatchObject({ state: 'crashed' });
+    await writeFile(status, JSON.stringify({ token: 'fixture', state: 'unfinished', at: Date.now() }));
+    expect(await ownerSessionState(options)).toMatchObject({ state: 'unfinished' });
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+it('keeps terminal state across queue readers and marks an unfinished window close', async () => {
+  const { ownerSessionState } = await import('../src/ticket-session.js');
+  const root = await mkdtemp(join(tmpdir(), 'owner-session-wrapper-'));
+  const receipt = join(root, 'owner-session.json');
+  const token = 'wrapper-test';
+  const options = { command: ['./factory', 'riff-join', 'LAB-1'] as const, cwd: root, directory: root };
+  await writeFile(receipt, JSON.stringify({ token, state: 'opening', at: Date.now() }));
+  const wrapper = fileURLToPath(new URL('../assets/runtime/owner-session.mjs', import.meta.url));
+  const child = spawn(process.execPath, [wrapper, receipt, token, process.execPath, '-e', 'setInterval(() => {}, 1000)'], { cwd: root, stdio: 'ignore' });
+  const closed = new Promise<void>(resolve => child.once('close', () => resolve()));
+  try {
+    await expect.poll(async () => (await ownerSessionState(options))?.state).toBe('open');
+    expect(await ownerSessionState(options)).toMatchObject({ state: 'open' });
+    child.kill('SIGHUP');
+    await closed;
+    expect(await ownerSessionState(options)).toMatchObject({ state: 'unfinished' });
+  } finally { child.kill('SIGTERM'); await closed; await rm(root, { recursive: true, force: true }); }
 });

@@ -33,7 +33,7 @@ export {
   type ProjectConfig, type ProjectSource, type ProjectTicket,
 } from './ticket-project.js';
 export { projectMain, startProject, type ProjectSettings, type ProjectBindings, type BindProject } from './ticket-project-start.js';
-export { ticketInbox } from './ticket-inbox.js';
+export { readTicketOutcomeDates, ticketInbox } from './ticket-inbox.js';
 export { ticketRepository } from './ticket-repository.js';
 export { decision, decisionFact, decisionValue, defineQuestions, ticketFacts, type DecisionFact, type TicketDecision, type OutputValue } from './ticket-decision-definition.js';
 
@@ -42,7 +42,7 @@ export { decisionJob, evaluateDecision, validateDecisionQuestions, validateDecis
 export { block, branch, pass, renderBlockMermaid, type Block } from './factory-block.js';
 export type { IssueComposition, TicketBrief } from './ticket-issue.js';
 
-export { openTicketSession } from './ticket-session.js';
+export { launchOwnerSession, openTicketSession, ownerSessionCommand, ownerSessionState } from './ticket-session.js';
 
 export { openSessionFinish } from './session-finish.js';
 export { obligationProofReview, type ObligationProofOptions, type ObligationProofPart, type ProofInspection, type ProofObligation } from './obligation-proof.js';
@@ -53,6 +53,11 @@ export { browserVerificationFor, playwrightBrowserSession, type BrowserAction, t
 export type { ProjectIssue, ProjectSnapshot, ProjectDelivery } from './project-brief.js';
 export type { ProjectChange } from './project-plan.js';
 
+export * from './owner-queue.js';
+export { serveOwnerQueue } from './owner-queue-server.js';
 export { dispatchProjects } from './project-dispatch.js';
 
+export * from './reviewed-git.js';
 export * from './plan-comparison.js';
+
+export { createOwnerStopController, type OwnerStopReceipt } from './owner-stop.js';
