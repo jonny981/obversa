@@ -11,6 +11,7 @@ const planner = scriptedEngine('planner', [async () => {
   await appendFile(join(cwd, 'calls'), 'review\n');
   if (mode === 'error') throw Error('plan provider unavailable');
   if (mode === 'empty') return '';
+  if (mode === 'keep-current') return JSON.stringify({proposals:[]});
   if (mode === 'malformed') return '{"proposals":[{"kind":"drop"}]}';
   return JSON.stringify({ proposals: [{ kind: 'drop', id: 'B', reason: 'Already delivered.', evidence: 'A included B.' }] });
 }]);

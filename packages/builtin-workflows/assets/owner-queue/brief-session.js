@@ -18,7 +18,7 @@ window.briefSession = (() => {
     $('#outcome-send-back').disabled=busy || !connected || !snapshot || working || done || !!pending;
     const plan=snapshot?.plan;
     const undecided=plan?.proposals.some((_,i)=>!plan.choices[i+1]);
-    $('#brief-agree').disabled=busy || !connected || !snapshot || working || done || !!undecided || !!plan?.error || !!snapshot?.briefError;
+    $('#brief-agree').disabled=busy || !connected || !snapshot || working || done || !!undecided || !!plan?.error || !!snapshot?.briefError || (snapshot?.kind==='outcome' && !!snapshot.facts?.decisions?.pendingOverrides?.length);
     for(const button of pane.querySelectorAll('[data-brief-action]'))button.disabled=busy || !connected || working || done || !!pending;
     for(const row of pane.querySelectorAll('.plan-proposal'))row.disabled=busy || !connected || working || done || !!pending;
     $('#brief-interrupt').hidden=!working || !!pending;$('#brief-send').hidden=working;
@@ -543,6 +543,16 @@ window.briefSession = (() => {
     const was=snapshot;
     snapshot=data;connected=true;document.title=data.title+' · Factory';
     const {artifact,questions,messages}=data;outcomeView(data);
+    const panel=$('#brief-decisions'),decisions=data.facts?.decisions,signature=JSON.stringify([key,decisions]);
+    if(panel.dataset.signature!==signature){
+      panel.dataset.signature=signature;panel.replaceChildren();
+      if(decisions){
+        if(data.kind==='outcome'&&decisions.pendingOverrides?.length)panel.append(el('p','Send this outcome back so the builder can apply your replacement.'));
+        else if(data.kind==='outcome'&&!questions.some(q=>!q.settled))panel.append(el('p','No major decisions are open. Approve this outcome or send it back.'));
+        const more=el('details','');more.append(el('summary','Decided for you'),window.ownerDecisions(decisions,key,async()=>{const response=await fetch(api());if(response.ok)draw(await response.json());}));
+        panel.append(more);
+      }
+    }
     const input=$('#brief-message');
     if(actionId && messages.some(message=>message.id===actionId && message.role==='owner')){
       if(input.value===saved('submittedText')){input.value='';save('draft','');}
@@ -691,8 +701,9 @@ window.briefSession = (() => {
     const outcome=snapshot.kind==='outcome';
     const last=snapshot.messages.findLast(msg=>msg.role==='owner');
     confirmRevision=['agree','approve','send-back'].includes(name)?revision:undefined;
+    const replacement=snapshot.facts?.decisions?.pendingOverrides?.[0];
     const instruction=$('#outcome-instruction'), permission=$('#outcome-pr-permission'), checkbox=permission.querySelector('input');
-    $('#outcome-instruction-label').hidden=name!=='send-back';instruction.value=name==='send-back'?(last?.text || ''):'';confirmedMessage=last?.id;confirmedPr=snapshot.prConflict?.latestRevision;
+    $('#outcome-instruction-label').hidden=name!=='send-back';instruction.value=name==='send-back'?(last?.text || replacement || ''):'';confirmedMessage=last?.id;confirmedPr=snapshot.prConflict?.latestRevision;
     permission.hidden=name!=='approve' || !snapshot.prEditRequired || !!snapshot.publicationAutomatic;checkbox.checked=false;
     const conflict=$('#outcome-conflict');conflict.hidden=name!=='approve'||!snapshot.prConflict;conflict.replaceChildren();
     if(!conflict.hidden){conflict.append(el('strong','The published description changed.'),el('p','Review the latest published text before replacing it.'),el('pre',snapshot.prConflict.latestText));}
@@ -702,7 +713,7 @@ window.briefSession = (() => {
     if(outcome){
       $('#brief-confirm-heading').textContent={stop:'Stop this issue?',approve:'Approve this outcome?','send-back':'Send this work back?'}[name];
       if(name==='approve')$('#brief-confirm-text').textContent=(open?open+' open question'+(open===1?' remains.':'s remain.')+' ':'')+'Approve the description and reviewed changes shown here.';
-      if(name==='send-back')$('#brief-confirm-text').textContent=last?'Edit the instruction below. The builder will receive this exact text.':'Send your instruction in the conversation first.';
+      if(name==='send-back')$('#brief-confirm-text').textContent=replacement && !last?'Send your saved replacement to the builder.':last?'Edit the instruction below. The builder will receive this exact text.':'Send your instruction in the conversation first.';
     }
     if(snapshot.plan && name==='agree'){
       $('#brief-confirm-heading').textContent='Agree to the plan?';
@@ -717,11 +728,12 @@ window.briefSession = (() => {
         list.append(entry);
       });summary.append(list);
     }
-    confirm.disabled=(name==='approve' && !permission.hidden) || (name==='send-back' && !last);
+    confirm.disabled=(name==='approve' && !permission.hidden) || (name==='send-back' && !last && !replacement);
+    instruction.readOnly=!!replacement && !last;
     instruction.oninput=()=>{confirm.disabled=!instruction.value.trim() || snapshot.artifact.revision!==revision || confirmedMessage!==snapshot.messages.findLast(msg=>msg.role==='owner')?.id;};
     checkbox.onchange=()=>{confirm.disabled=!checkbox.checked || snapshot.artifact.revision!==revision || confirmedPr!==snapshot.prConflict?.latestRevision;};
     confirm.textContent=name==='stop'?'Stop this issue':name==='approve'?'Approve':name==='send-back'?'Send back':'Agree and continue';
-    confirm.onclick=()=>{dialog.close();void post(name,name==='agree'?{revision,allowOpen:open>0}:name==='approve'?{revision,allowOpen:open>0,confirmPrEdit:!permission.hidden && checkbox.checked,...(confirmedPr && {prRevision:confirmedPr})}:name==='send-back'?{revision,messageId:last.id,instruction:instruction.value}:{});};
+    confirm.onclick=()=>{dialog.close();void post(name,name==='agree'?{revision,allowOpen:open>0}:name==='approve'?{revision,allowOpen:open>0,confirmPrEdit:!permission.hidden && checkbox.checked,...(confirmedPr && {prRevision:confirmedPr})}:name==='send-back'?{revision,messageId:last?.id??'saved-owner-replacement',instruction:instruction.value}:{});};
     dialog.showModal();$('#brief-cancel').focus();
   }
   function mount(id) {
@@ -749,7 +761,7 @@ window.briefSession = (() => {
         <div id="brief-divider" role="separator" aria-label="Resize the conversation pane" aria-orientation="vertical" aria-valuemin="25" aria-valuemax="75" tabindex="0"></div>
         <section class="brief-paper" id="brief-paper" aria-label="Draft brief">
           <div class="brief-pages"><nav id="brief-contents" aria-label="Brief contents" hidden></nav><div class="brief-copy"><div id="brief-outline" hidden></div>
-            <div id="outcome-facts"></div><section id="plan-proposals" hidden></section><details id="brief-questions-section" open><summary>Questions</summary><ul id="brief-questions"></ul></details>
+            <div id="brief-decisions"></div><div id="outcome-facts"></div><section id="plan-proposals" hidden></section><details id="brief-questions-section" open><summary>Questions</summary><ul id="brief-questions"></ul></details>
             <h2 id="outcome-description" hidden></h2><div id="brief-document"></div><div id="brief-comparison" hidden></div><div id="outcome-criteria"></div><div id="outcome-files"></div>
           </div></div>
           <div class="brief-foot" hidden><button id="brief-change-count"></button><button id="brief-changes">Show changes</button></div>

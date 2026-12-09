@@ -51,3 +51,17 @@ it('keeps the plan without asking the reviewer when the delivered tree cannot be
     expect(await readFile(inbox.recordTo, 'utf8')).toContain('could not read the delivered change');
   } finally { await rm(dir, {recursive: true, force: true}); }
 });
+
+
+it('continues the current plan without a callback or tracker change when the reviewer proposes nothing',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'plan-no-change-'));
+  try{
+    const result=execute(dir,'keep-current');
+    expect(result.status,result.stderr).toBe(0);
+    const outcome=JSON.parse(result.stdout);
+    expect(outcome).toMatchObject({status:'pass',data:{writes:[],answers:{}}});
+    expect(outcome.data.warning).toBeUndefined();
+    expect(await (await ticketInbox(dir,'fixture')('A')).callbacks.listPending()).toEqual([]);
+    expect(await readFile(join(dir,'calls'),'utf8')).toBe('review\n');
+  }finally{await rm(dir,{recursive:true,force:true});}
+});

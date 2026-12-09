@@ -221,6 +221,7 @@ it.skipIf(!executablePath && !process.env.OBVERSA_BROWSER_REQUIRED)('shows recor
     if(!address||typeof address==='string')throw Error('Queue has no address');
     const page=await browser.newPage();
     await page.goto('http://127.0.0.1:'+address.port);
+    await page.getByText('Activity and health',{exact:true}).click();
     await page.getByText('Recorded spend today: 120 tokens of 300 (partial records).').waitFor();
     await page.getByText('Project settings',{exact:true}).click();
     const first=page.getByRole('checkbox',{name:'Merge automatically for One'});
@@ -289,3 +290,23 @@ it.skipIf(!executablePath && !process.env.OBVERSA_BROWSER_REQUIRED)(
     }
   }, 60_000,
 );
+
+it.skipIf(!executablePath && !process.env.OBVERSA_BROWSER_REQUIRED)('keeps a routine decision collapsed and saves an explicit replacement from the queue',async()=>{
+  const row:OwnerQueueItem={status:'running',queued:true,key:'queued',id:'EX-42',title:'Export records',step:'Up next',since:new Date().toISOString(),facts:{decisions:{asked:0,decided:[{id:'label',text:'Use the existing label.',reason:'Existing exports use it.',references:[{title:'Export example',text:'Customer label'}]}]}}};
+  let instruction='';
+  const server=await serveOwnerQueue({list:async()=>[row],open:async()=>{},overturn:async(key,id,decision,text)=>{
+    expect([key,id,decision]).toEqual(['queued','label','Use the existing label.']);instruction=text;
+  }},{port:0});
+  const browser=await chromium.launch({executablePath});
+  try {
+    const address=server.address();if(!address||typeof address==='string')throw Error('Missing local address');
+    const page=await browser.newPage();await page.goto('http://127.0.0.1:'+address.port);
+    const toggle=page.getByLabel('Decided for you on EX-42');await toggle.waitFor();
+    expect(await page.getByText('Existing exports use it.').isVisible()).toBe(false);
+    await toggle.click();await page.getByText('Export example').click();
+    await page.getByText('Customer label',{exact:true}).waitFor();
+    await page.getByRole('button',{name:'Overturn decision'}).click();await page.getByLabel('Replacement instruction').fill('Use the customer label.');
+    await page.getByRole('button',{name:'Save replacement'}).click();
+    await page.locator('dialog[open]').waitFor({state:'hidden'});expect(instruction).toBe('Use the customer label.');
+  }finally{await browser.close();await new Promise<void>(resolve=>server.close(()=>resolve()));}
+},30000);

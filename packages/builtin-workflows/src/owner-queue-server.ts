@@ -42,6 +42,7 @@ export async function serveOwnerQueue(binding: {
   planSession?: FindBriefSession;
   outcomeSession?: FindBriefSession;
   overview?(): Promise<OwnerQueueOverview>;
+  overturn?(key:string,id:string,decision:string,instruction:string):Promise<void>;
   setProjectMerge?(id:string,enabled:boolean):Promise<void>;
   action?(key: string, action: 'open' | 'restart' | 'stop' | 'undo-stop'): Promise<void>;
   detail?(key: string): Promise<string | undefined>;
@@ -93,7 +94,7 @@ export async function serveOwnerQueue(binding: {
         if (destination.protocol !== 'http:' || !['127.0.0.1','localhost','[::1]'].includes(destination.hostname)
           || destination.username || destination.password) throw Error('Run details require a local address.');
         res.writeHead(302, {Location: destination.href}).end();
-      } else if (req.method === 'POST' && (req.url === '/open' || req.url === '/action' || req.url === '/project-settings')) {
+      } else if (req.method === 'POST' && (req.url === '/overturn' || req.url === '/open' || req.url === '/action' || req.url === '/project-settings')) {
         if (req.headers.origin !== 'http://' + req.headers.host || req.headers['content-type'] !== 'application/json') {
           res.writeHead(403).end(); return;
         }
@@ -105,9 +106,13 @@ export async function serveOwnerQueue(binding: {
         let key: unknown;
         let action: unknown;
         let mergeAutomatically:unknown;
-        try { ({ key, action, mergeAutomatically } = JSON.parse(body)); } catch { /* invalid request */ }
+        let id:unknown,decision:unknown,instruction:unknown;
+        try { ({ key, action, mergeAutomatically,id,decision,instruction } = JSON.parse(body)); } catch { /* invalid request */ }
         if (typeof key !== 'string' || !key) { res.writeHead(400).end(); return; }
-        if (req.url === '/project-settings') {
+        if(req.url==='/overturn'){
+          if(!binding.overturn || typeof id!=='string' || typeof decision!=='string' || typeof instruction!=='string' || !instruction.trim()){res.writeHead(400).end('Supply the decision and your replacement.');return;}
+          await binding.overturn(key,id,decision,instruction);
+        }else if (req.url === '/project-settings') {
           if (!binding.setProjectMerge || typeof mergeAutomatically !== 'boolean') {res.writeHead(400).end();return;}
           await binding.setProjectMerge(key,mergeAutomatically);
         } else if (req.url === '/open' || action === 'open') await binding.open(key);

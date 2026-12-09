@@ -59,3 +59,48 @@ window.ownerFacts = function ownerFacts(facts) {
   }
   return strip;
 };
+
+window.ownerDecisions = function ownerDecisions(facts,key,refresh) {
+  const block=document.createElement('div');
+  const add=(parent,tag,text)=>{const node=document.createElement(tag);node.textContent=text;parent.append(node);return node;};
+  if(!facts)return block;
+  block.className='owner-decisions';
+  if(Number.isInteger(facts.asked))add(block,'p',facts.asked+' asked · '+facts.decided.length+' decided for you');
+  for(const row of facts.decided){
+    const section=add(block,'section','');
+    add(section,'strong',row.text);
+    add(section,'p',row.reason);
+    if(row.why && row.why!==row.reason)add(section,'p',row.why);
+    for(const ref of row.references){
+      if(ref.text){const disclosure=add(section,'details','');add(disclosure,'summary',ref.title);add(disclosure,'p',ref.text);}
+      else add(section,'p',ref.title);
+    }
+    if(row.instruction)add(section,'p','Your replacement: '+row.instruction);
+    if(!key)continue;
+    const edit=add(section,'button','Overturn decision');
+    edit.onclick=()=>{
+      const dialog=add(document.body,'dialog',''),form=add(dialog,'form','');dialog.className='overturn-decision';dialog.setAttribute('aria-label','Overturn decision');
+      add(form,'h2','Overturn decision');add(form,'p',row.text);
+      const label=add(form,'label','Replacement instruction'),input=add(label,'textarea','');
+      input.required=true;input.value=row.instruction||'';
+      const save=add(form,'button','Save replacement'),cancel=add(form,'button','Cancel');
+      cancel.type='button';cancel.onclick=()=>dialog.close();
+      const status=add(form,'p','');status.setAttribute('role','status');
+      form.onsubmit=async event=>{
+        event.preventDefault();if(!input.value.trim())return;
+        save.disabled=true;
+        try{
+          const response=await fetch('/overturn',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({key,id:row.id,decision:row.text,instruction:input.value})});
+          if(!response.ok)throw Error(await response.text());
+          dialog.close();await refresh();
+        }catch(error){status.textContent=error.message;save.disabled=false;}
+      };
+      dialog.onclose=()=>{dialog.remove();edit.focus();};dialog.showModal();input.focus();
+    };
+  }
+  if(facts.unproven?.length){
+    add(block,'h3','Unproven');
+    const list=add(block,'ul','');for(const fact of facts.unproven)add(list,'li',fact);
+  }
+  return block;
+};

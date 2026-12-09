@@ -14,7 +14,14 @@ export interface OwnerQueueProject {
   readonly parent?: OwnerQueueProject;
 }
 
+export interface OwnerDecisionFacts {
+  asked: number;
+  decided: readonly {id:string; text:string; reason:string; why?:string; references:readonly {title:string;text?:string}[]; instruction?:string}[];
+  unproven?: readonly string[];
+  pendingOverrides?: readonly string[];
+}
 export interface OwnerQueueRowFacts {
+  decisions?: OwnerDecisionFacts;
   diff?: {files:number; added:number; removed:number; entries:readonly {path:string; previousPath?:string; added:number|null; removed:number|null}[]};
   builds?: number;
   reviewRounds?: number;

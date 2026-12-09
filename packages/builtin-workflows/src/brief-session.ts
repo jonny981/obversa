@@ -178,6 +178,12 @@ export function createBriefSessions(options: {
     }
     const settingsKind = (state:Saved) => options.settingsKind ?? state.snapshot.kind ?? source?.kind ?? 'brief';
     function shownSettings(state:Saved) {
+      if(source?.facts?.decisions){
+        state.snapshot.facts={...state.snapshot.facts,...source.facts};
+        if(source.kind==='outcome')state.snapshot.questions=source.questions.map(question=>({
+          ...question,settled:question.settled??false,...state.snapshot.questions.find(saved=>saved.id===question.id && saved.text===question.text)
+        }));
+      }
       state.snapshot.settings = options.settings?.read(settingsKind(state));
       return state;
     }
@@ -481,7 +487,8 @@ export function createBriefSessions(options: {
       const artifact = state.snapshot.artifact;
       if (decision !== 'stop' && input.revision !== artifact.revision) throw Error('The artifact changed. Read the latest revision before confirming.');
       const owner = decision === 'send-back' ? state.snapshot.messages.findLast(message => message.role === 'owner') : undefined;
-      if (decision === 'send-back' && (!owner || owner.id !== input.messageId || !owner.text.trim())) {
+      const replacement=decision==='send-back' && input.messageId==='saved-owner-replacement' && !owner && typeof input.instruction==='string' && state.snapshot.facts?.decisions?.pendingOverrides?.includes(input.instruction);
+      if (decision === 'send-back' && !replacement && (!owner || owner.id !== input.messageId || !owner.text.trim())) {
         throw Error('Confirm the last owner message before sending this back.');
       }
       if (owner && input.instruction !== undefined && (!input.instruction.trim() || input.instruction.length > 64_000)) {
@@ -496,6 +503,7 @@ export function createBriefSessions(options: {
         return state.snapshot;
       }
       if (!state.intent) available();
+      if(decision==='approve' && state.snapshot.facts?.decisions?.pendingOverrides?.length && !state.intent)throw Error('Send the outcome back to apply your replacement before approving.');
       if (decision === 'agree' && state.snapshot.briefError && !state.intent) throw Error(state.snapshot.briefError);
       if (state.snapshot.status === 'working') throw Error('Wait for the current reply or stop it first.');
       const openQuestions = state.snapshot.questions.filter(question => !question.settled).length;
@@ -517,7 +525,7 @@ export function createBriefSessions(options: {
       state.intent ??= { key, decision, artifact: state.snapshot.brief ? acceptedBrief(state.snapshot.brief, state.snapshot.questions) : artifact.text, revision: artifact.revision, openQuestions,
         ...(state.snapshot.brief && { structured: { source: artifact.text, answers: state.answers ?? {} } }),
         ...(state.snapshot.plan && {planAnswers: planAnswers(available().proposals!, state.snapshot.plan)}),
-        ...(owner && { instruction: input.instruction ?? owner.text, messageId: owner.id }), ...(prEdit && { prEdit }),
+        ...(replacement && {instruction:input.instruction,messageId:input.messageId}), ...(owner && { instruction: input.instruction ?? owner.text, messageId: owner.id }), ...(prEdit && { prEdit }),
       };
       state.snapshot = { ...state.snapshot, status: 'working', activity: 'Saving your decision', pendingDecision: undefined, error: undefined };
       active.set(file, new AbortController());

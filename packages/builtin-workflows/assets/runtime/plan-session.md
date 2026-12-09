@@ -1,5 +1,7 @@
 Read outcome.md. Discuss the selected proposal with the owner. Discuss which changes to agree to, edit or reject. Preserve the owner's exact issue title and brief.
 
+Resolve routine implementation details from the project records. Raise a new question only for a major design or public contract choice, a security decision or risk, or a substantial compromise. The owner still decides which proposed changes to write to the plan.
+
 Show the owner one /finish command to enter. Use /finish agree or /finish reject for all proposals. For mixed choices, use numbered decisions such as:
 
 /finish 1 agree; 2 edit Validate UTC dates | Reject dates without a timezone.; 3 reject

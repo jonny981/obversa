@@ -26,6 +26,8 @@ function element(tag, className, text) {
 }
 function describe(item) {
   if (item.status === 'waiting') {
+    if(item.kind==='plan')return 'Approve the proposed project changes.';
+    if(item.facts?.decisions && item.kind!=='plan')return item.firstQuestion || (item.kind==='outcome'?'Approve this outcome or send it back.':'Review the open decision.');
     const count = item.kind === 'outcome'
       ? (item.unresolved > 0 && item.facts?.unresolved == null ? item.unresolved + ' unresolved' : '')
       : (Number.isInteger(item.questions) ? item.questions + (item.questions === 1 ? ' question' : ' questions') : '');
@@ -57,14 +59,10 @@ function renderOverview(items, overview) {
   const active = items.filter(i => i.status === 'running' && !i.queued && !i.stopped);
   const held = items.filter(i => i.status !== 'done');
   const waits = items.filter(i => i.status === 'waiting');
-  const oldest = waits.reduce((result,i) => !result || i.since < result ? i.since : result, '');
   const faults = overview.health.map(f => f.id + ': ' + f.detail);
-  let now;
-  if (active.length) now = active.map(i => 'Building ' + i.id + ': ' + (/^building\b/i.test(i.step) ? 'on its build step' : i.step) + ', ' + elapsed(i.since,true).replace('less than','under') + ' in.').join(' ') + ' ' + waits.length + ' waiting for you.';
-  else if (waits.length && waits.length === held.length) now = 'The factory is idle: ' + (waits.length === 1 ? 'its only issue is' : 'all ' + waits.length + ' issues it holds are') + ' waiting for you. The oldest has waited ' + elapsed(oldest,false) + '.';
-  else now = held.length ? 'Nothing building. ' + waits.length + ' waiting for you.' : 'The factory is idle.';
-  document.getElementById('now').textContent = faults.length ? faults.join(' / ') : now;
-  document.getElementById('health').textContent = faults.length ? now : 'No recorded faults.';
+  const now=active.length?'Building '+active.map(i=>i.id).join(', ')+', with '+waits.length+' waiting for you.':held.length?'Nothing building, with '+waits.length+' waiting for you.':'The factory is idle.';
+  document.getElementById('now').textContent=now;
+  document.getElementById('health').textContent=faults.join(' / ') || 'No recorded faults.';
   const today = progress(overview.today);
   document.getElementById('today').textContent = today ? 'Today: ' + today + '.' : '';
   const usage = overview.spendToday;
@@ -329,9 +327,14 @@ function render(items, overview) {
       const details=window.queueIssue(row,item,item.description);
       if (item.session?.state === 'unfinished') details.querySelector('.meta').append(' · You left this one unfinished.');
       const facts = window.ownerFacts(item.facts);
-      if (facts.childElementCount) details.append(facts);
-      if (item.kind === 'brief' && item.firstQuestion) details.append(inlineCode(item.firstQuestion));
+      if (facts.childElementCount && !item.facts?.decisions && item.kind!=='plan') details.append(facts);
+      if (!item.facts?.decisions && item.kind === 'brief' && item.firstQuestion) details.append(inlineCode(item.firstQuestion));
       window.queueControls.row(row,item);
+      if(item.facts?.decisions || item.kind==='plan'){
+        const more=row.querySelector('.row-more');
+        if(more){const summary=more.querySelector('summary');summary.textContent='Decided for you';summary.setAttribute('aria-label','Decided for you on '+item.id);
+          summary.after(window.ownerDecisions(item.facts?.decisions,item.status==='done'?undefined:item.key,refresh));}
+      }
       addActions(row,item);
       return row;
     });

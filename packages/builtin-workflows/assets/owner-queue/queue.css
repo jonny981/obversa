@@ -148,3 +148,10 @@ h1 .collapse,h2 .collapse { display:flex; align-items:baseline; gap:8px; width:1
 strong,b,h1,h2,h3,h4,h5,h6,.brand,.title{font-weight:600}
 code,kbd,samp,pre{font-family:var(--mono)}
 a[href]{text-decoration:underline;text-underline-offset:.14em}
+
+.owner-decisions section{margin-block:1rem;max-width:70ch}
+.owner-decisions p,.owner-decisions details{margin-block:.35rem}
+.overturn-decision{width:min(32rem,85vw);color:var(--ink);background:var(--surface);border:1px solid var(--line)}
+.overturn-decision label,.overturn-decision textarea{display:block;width:100%}
+.overturn-decision textarea{min-height:6rem;box-sizing:border-box;font:inherit;margin-block:.5rem}
+.overturn-decision button{margin-inline-end:.5rem}

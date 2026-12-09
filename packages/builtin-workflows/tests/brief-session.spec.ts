@@ -257,3 +257,19 @@ it('edits the latest owner turn and retries its reply with durable steps and no 
     expect((await session.snapshot()).messages).toHaveLength(2);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
+
+it('sends back a saved owner replacement without requiring a chat turn or allowing stale approval',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'outcome-replacement-')),finish=vi.fn(async()=>{});
+  const instruction='Keep the documented field name.';
+  try{
+    const session=(await createBriefSessions({directory:dir,turn:async()=>{throw Error('Unexpected turn');},finish,load:async()=>({
+      title:'Export outcome',kind:'outcome',cwd:dir,artifactPath:join(dir,'description.md'),instructions:'Discuss.',questions:[],initialArtifact:'Description',
+      facts:{decisions:{asked:0,decided:[],pendingOverrides:[instruction]}},
+    })})('outcome'))!;
+    const {artifact:{revision}}=await session.snapshot();
+    await expect(session.approve!({revision})).rejects.toThrow(/replacement/);
+    await expect(session.sendBack!({revision,messageId:'saved-owner-replacement',instruction:'Something else.'})).rejects.toThrow(/last.*message/);
+    expect((await session.sendBack!({revision,messageId:'saved-owner-replacement',instruction})).status).toBe('sent-back');
+    expect(finish).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({decision:'send-back',instruction}));
+  }finally{await rm(dir,{recursive:true,force:true});}
+});
