@@ -1,0 +1,120 @@
+#management-pane[hidden],#management-pane [hidden],#management-toggle[hidden]{display:none}
+#management-pane{position:fixed;inset:0 auto 0 0;width:var(--management-width);display:flex;flex-direction:column;z-index:2;background:var(--surface);color:var(--ink);border-right:1px solid var(--line)}
+body.management-open #queue-view{margin-left:var(--management-width)}
+body.brief-active #management-pane{display:none}
+.management-bar{min-height:64px;display:flex;align-items:center;justify-content:space-between;padding:0 18px;border-bottom:1px solid var(--line)}
+.management-bar h2{margin:0;font-size:1rem}
+.management-thread{overflow:auto;flex:1;min-height:0;padding:12px 18px;overflow-wrap:anywhere}
+.management-thread article{margin:12px 0 20px}
+.management-thread p,.management-thread pre,#management-record pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.management-thread article p{margin:4px 0}
+#management-controls{padding:8px 18px 14px;border-top:1px solid var(--line)}
+#management-controls label{display:block;font-weight:600}
+#management-input{width:100%;font:inherit;padding:8px;background:var(--bg);color:inherit;border:1px solid var(--line);border-radius:4px;resize:none}
+#management-form>div{display:flex;justify-content:flex-end;gap:8px}
+#management-pane button,#management-toggle{min-height:40px;color:var(--action);background:transparent;border:0;font:inherit;cursor:pointer}
+#management-pane button:disabled{color:var(--muted);cursor:default}
+#management-status:empty{display:none}
+#management-divider{position:absolute;inset:0 -3px 0 auto;width:6px;cursor:col-resize;touch-action:none}
+#management-sources button,.management-cite{padding:0;text-decoration:underline}
+section.management-offer{padding-block:12px;border-top:1px solid var(--line)}
+.management-offer h3{margin:0;font-size:1rem}
+#management-record{max-width:min(700px,92vw);max-height:80dvh;background:var(--surface);color:var(--ink);border:1px solid var(--line);overflow:auto}
+#management-record::backdrop{background:#101a2070}
+@media(max-width:760px){#management-pane{width:100%;z-index:3}body.management-open #queue-view{margin-left:0;visibility:hidden}#management-divider{display:none}.management-bar{min-height:52px}}
+.session-composer label{display:block;position:static;font-weight:600;font-size:.87rem;margin-bottom:6px}
+.session-composer>div{display:flex;align-items:flex-end;gap:8px}
+.session-composer textarea{flex:1;min-width:0;width:100%;min-height:42px;max-height:168px;resize:none;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:4px;padding:9px 11px;font:inherit;line-height:1.3}
+.session-composer button{white-space:nowrap;flex-shrink:0}
+#management-controls{flex-shrink:0}
+#management-messages article{padding:12px 14px;margin:0 0 16px}
+#management-messages article[data-role=owner]{background:var(--owner-message);border-radius:4px}
+#management-messages article>strong{font-size:.92rem;color:var(--ink);font-weight:600}
+.message-body p{white-space:pre-wrap;overflow-wrap:anywhere}
+.message-body ul,.message-body ol{margin:8px 0;padding-inline-start:22px}
+#management-pane .message-body .inline-reference{display:inline;vertical-align:baseline;min-width:0;min-height:0;padding:2px;color:var(--muted);font-size:.8em;text-decoration:none}
+#management-pane .message-body .inline-reference:hover,#management-pane .message-body .inline-reference:focus-visible{text-decoration:underline;color:var(--action)}
+
+#management-toggle{display:inline-flex;gap:7px;align-items:center;border:1px solid var(--line);border-radius:5px;padding:2px 9px}
+#management-toggle[aria-expanded=true]{color:var(--button);background:var(--action);border-color:var(--action)}
+#management-toggle kbd{font:11px var(--mono);border:1px solid currentColor;border-radius:3px;padding:0 4px}
+#management-starters{display:grid;gap:6px;margin:12px 0}
+#management-starters button{border:1px solid var(--line);border-radius:5px;text-align:left;padding:6px 10px}
+#management-starters button:hover{background:var(--bg)}
+.management-issue{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;align-items:center;margin-top:10px;padding:10px 12px;border:1px solid var(--line);border-radius:5px;background:var(--surface)}
+.management-issue>.id,.management-issue>.details{grid-column:1}
+.management-issue>.title,.management-issue .title{font-size:.94rem}
+.management-issue>button{grid-column:2;grid-row:1/3}
+
+.cited-word{white-space:nowrap}
+
+section.proposal-card{min-width:0;margin:12px 0;padding:15px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);overflow-wrap:anywhere}
+.proposal-card h3{margin:0 0 8px;font-size:1.08rem;line-height:1.3}
+.proposal-card p,.management-thread article .proposal-card p{margin:6px 0;line-height:1.45}
+.proposal-card .proposal-issue,.proposal-commit{font-size:.85rem;color:var(--muted)}
+.proposal-issue code,.proposal-commit code{color:var(--ink)}
+.proposal-actions,.proposal-commit{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px}
+.proposal-actions{margin-top:14px}
+.proposal-card button,#management-pane .proposal-card button{min-height:36px;font:inherit;font-size:.88rem;background:transparent;border:0;border-radius:5px;color:var(--action);cursor:pointer;padding:6px 8px}
+.proposal-card .proposal-actions button:first-child,#management-pane .proposal-actions button:first-child{padding:7px 13px;font-weight:600;background:var(--action);color:var(--button)}
+.proposal-card button:hover{text-decoration:underline}
+section.proposal-card:not([data-status=pending]){padding:8px 0;border:0;background:transparent;color:var(--muted);font-size:.87rem}
+
+#management-messages .message-body{font-size:1rem;line-height:1.6;max-width:70ch}
+#management-pane .message-body .inline-reference{color:var(--action);text-decoration:underline;text-underline-offset:.14em}
+.proposal-card p,.management-thread article .proposal-card p{line-height:1.6;max-width:70ch}
+
+
+/* The two conversations share the same reading column and speaker shapes. */
+.visually-hidden{position:absolute!important;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap}
+#brief-chat,#management-pane,.management-thread,#brief-history{background:var(--surface)}
+:is(#management-messages,#brief-history) article{width:min(100%,70ch);margin:18px auto 26px;padding:0;min-width:0}
+:is(#management-messages,#brief-history) article[data-role=assistant]{background:transparent}
+:is(#management-messages,#brief-history) article[data-role=assistant] .message-body{font:400 17px/1.6 "Source Serif 4",Georgia,serif;color:var(--ink);max-width:70ch}
+:is(#management-messages,#brief-history) article[data-role=owner]{width:fit-content;max-width:75%;margin-left:auto;margin-right:0;background:var(--owner-message);border-radius:14px;padding:10px 15px;color:var(--ink)}
+:is(#management-messages,#brief-history) .message-body h3,:is(#management-messages,#brief-history) .message-body h4{display:block;font-size:1.12em;line-height:1.4;font-weight:600;margin:1em 0 .35em;letter-spacing:normal}
+:is(#management-messages,#brief-history) .message-body p{margin:.65em 0}
+:is(#management-messages,#brief-history) .message-body>:first-child{margin-top:0}
+:is(#management-messages,#brief-history) .message-body>:last-child{margin-bottom:0}
+:is(#management-messages,#brief-history) .message-body ul,:is(#management-messages,#brief-history) .message-body ol{padding-left:1.6em;list-style-position:outside}
+.message-body ul{list-style:disc}
+.message-body li{padding-left:.15em}
+:is(#management-messages,#brief-history) .message-body strong{font-size:inherit;font-weight:600}
+.chat-code,.chat-table{margin:12px 0;overflow:auto;border-radius:10px;max-width:100%}
+.chat-code{background:var(--owner-message);padding:8px 13px}
+.chat-code>div{display:flex;align-items:center;justify-content:space-between;font:400 .8rem/1.6 var(--sans);color:var(--muted)}
+.chat-code pre{margin:3px 0;overflow:auto;white-space:pre!important;font:400 .9rem/1.6 var(--mono)}
+.chat-table table{border-collapse:collapse;width:100%;text-align:left}
+.chat-table th,.chat-table td{vertical-align:top;border-bottom:1px solid var(--line);padding:6px 10px}
+.turn-actions{display:flex;gap:8px;opacity:0;transition:opacity .15s}
+article:is(:hover,:focus-within)>.turn-actions{opacity:1}
+@media(hover:none){.turn-actions{opacity:1}}
+#brief-session .turn-actions button,#management-pane .turn-actions button,.chat-code button{background:transparent;border:0;color:var(--muted);padding:3px 2px;font:400 .8rem/1.6 var(--sans);min-height:28px}
+.turn-steps{color:var(--muted);font:400 .83rem/1.6 var(--sans);margin:7px 0}
+.turn-steps summary{cursor:pointer}
+.turn-editor textarea{width:100%;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:8px;font:inherit}
+#brief-session #brief-form,#management-controls{border:0;background:var(--surface);padding:10px 14px 15px}
+#management-form>div,#brief-form>div{display:flex;align-items:flex-end;gap:8px;border:1px solid var(--line);border-radius:18px;padding:9px;background:var(--surface);box-shadow:0 2px 8px rgb(30 25 18 / .07)}
+#brief-form:focus-within>div,#management-form:focus-within>div{border-color:var(--muted)}
+#brief-form #brief-message,#management-form #management-input{flex:1;min-width:0;border:0;border-radius:8px;background:transparent;color:var(--ink);line-height:1.6;box-shadow:none;padding:6px;outline:0}
+#brief-message::placeholder,#management-input::placeholder{color:var(--muted);opacity:1}
+#brief-form button,#management-form button{border:0;border-radius:50%;height:36px;min-height:36px;width:36px;font:600 1.15rem var(--sans);padding:0;color:var(--button);background:var(--action)}
+#brief-form button:disabled,#management-form button:disabled{background:var(--owner-message);color:var(--muted)}
+#brief-empty,#management-starters:not([hidden]){display:block;text-align:center;margin:clamp(20px,12vh,110px) auto 0;padding:0 12px;max-width:64ch}
+#brief-empty p,#management-starters p{font:400 1.35rem/1.45 "Source Serif 4",Georgia,serif;color:var(--ink)}
+#brief-session #brief-empty button,#management-starters button{color:var(--ink);background:var(--owner-message);border:1px solid var(--line);border-radius:20px;padding:6px 12px;margin:3px;font:400 .9rem/1.5 var(--sans)}
+#brief-activity:not([hidden])::before,#management-activity:not([hidden])::before{content:"";display:inline-block;width:.45em;height:.45em;border-radius:50%;background:currentColor;margin-right:.55em;animation:chat-pulse 1.6s ease-in-out infinite alternate}
+@keyframes chat-pulse{to{opacity:.4}}
+@keyframes chat-appear{from{opacity:.5}to{opacity:1}}
+article[data-role=assistant]{animation:chat-appear .18s ease-out}
+@media(prefers-reduced-motion:reduce){article[data-role=assistant],#brief-activity::before,#management-activity::before{animation:none!important}.turn-actions{transition:none}}
+#brief-new,#management-new{align-self:center;border:1px solid var(--line);border-radius:50%;background:var(--surface);color:var(--ink);width:36px;height:36px;padding:0}
+.management-issue,section.proposal-card{border-radius:12px}
+#management-pane .message-body .inline-reference{font-family:var(--sans)}
+
+:is(#brief-history,#management-messages) article[data-role=owner]{position:relative;margin-bottom:30px}
+:is(#brief-history,#management-messages) article[data-role=owner]>.turn-actions{position:absolute;right:0;top:100%}
+:is(#brief-history,#management-messages) article[data-role=owner]>.message-body>p{margin:0}
+#brief-session button.brief-source{display:inline;min-height:0;vertical-align:super;background:transparent;color:var(--muted);font:400 .72rem/1 var(--sans);padding:1px 2px;text-decoration:underline;text-underline-offset:2px}
+#brief-session .settlement button[data-brief-focus$="-yes"]{background:var(--action);color:var(--button);border-radius:7px;padding:5px 12px;font-weight:600;margin-right:4px}
+#brief-session .settlement button[data-brief-focus$="-dismiss"]{color:var(--muted);background:transparent}

@@ -67,6 +67,12 @@ function renderOverview(items, overview) {
   document.getElementById('health').textContent = faults.length ? now : 'No recorded faults.';
   const today = progress(overview.today);
   document.getElementById('today').textContent = today ? 'Today: ' + today + '.' : '';
+  const usage = overview.spendToday;
+  const spend = document.getElementById('spend-today');
+  spend.hidden = !usage;
+  if (usage) spend.textContent = 'Recorded spend today: ' + usage.tokens.toLocaleString(locale) + ' tokens'
+    + (usage.limit ? ' of ' + usage.limit.toLocaleString(locale) : '') + (usage.incomplete ? ' (partial records).' : '.');
+  renderProjectSettings(overview.projects ?? []);
   const days = overview.days.filter(day => progress(day)).map(day => {
     const date = new Date(day.date + 'T12:00:00').toLocaleDateString(locale, {day:'numeric',month:'short'});
     if (day.issues?.length) {
@@ -85,6 +91,39 @@ function renderOverview(items, overview) {
   if (overview.historyIncomplete) days.push(element('p','','Some run records are incomplete.'));
   if (!days.length) days.push(element('p','','No activity recorded in the previous seven days.'));
   document.getElementById('history').replaceChildren(...days);
+}
+let savingProjectSetting = false;
+function renderProjectSettings(projects) {
+  const panel = document.getElementById('merge-settings');
+  panel.hidden = !projects.length;
+  if (savingProjectSetting || panel.dataset.version === JSON.stringify(projects)) return;
+  panel.dataset.version = JSON.stringify(projects);
+  const options = panel.querySelector('div');
+  options.replaceChildren(...projects.map(project => {
+    const label = document.createElement('label');
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.checked = project.mergeAutomatically;
+    label.append(input, 'Merge automatically for ' + project.name);
+    input.addEventListener('change', async () => {
+      savingProjectSetting = true;
+      options.inert = true;
+      try {
+        const result = await fetch('/project-settings', {method:'POST',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({key:project.id,mergeAutomatically:input.checked})});
+        if (!result.ok) throw Error();
+        project.mergeAutomatically = input.checked;
+        document.getElementById('status').textContent = 'Saved merge setting for ' + project.name + '.';
+      } catch {
+        input.checked = project.mergeAutomatically;
+        document.getElementById('status').textContent = 'Could not save the merge setting. Try again.';
+      } finally {
+        savingProjectSetting = false;
+        options.inert = false;
+      }
+    });
+    return label;
+  }));
 }
 function inlineCode(text) {
   const line = element('div','question','');
@@ -242,6 +281,27 @@ window.queueIssue = function queueIssue(row, item, description) {
   row.append(element('span','id',item.id), details);
   return details;
 };
+let proposalRows = [], submitProposal;
+window.queueProposals = (proposals, submit) => {
+  submitProposal = submit;
+  const pending = proposals.filter(proposal => proposal.status === 'pending');
+  if (JSON.stringify(pending) === JSON.stringify(proposalRows)) return;
+  proposalRows = pending;
+  repaint(false);
+};
+function waitingDecision(proposal) {
+  const row = element('li','queue-decision','');
+  row.dataset.proposal = proposal.id;
+  row.setAttribute('aria-label','Decision: ' + (proposal.presentation?.queueLabel || proposal.action));
+  row.append(window.managementProposalCard(proposal,async (action,body) => {
+    await submitProposal(action,body);
+    if (document.activeElement === document.body)
+      (document.querySelector('#waiting [data-proposal] button:not(:disabled)') || document.getElementById('waiting-heading')).focus();
+  }));
+  for (const [i,button] of [...row.querySelectorAll('button')].entries())
+    button.dataset.focus = 'proposal:' + proposal.id + ':' + i;
+  return row;
+}
 function render(items, overview) {
   renderOverview(items, overview);
   const today = new Date();
@@ -250,7 +310,7 @@ function render(items, overview) {
   for (const item of items) {
     groups[item.stopped ? 'attention' : item.status].push({ ...item, description: describe(item) });
   }
-  const next = JSON.stringify([groups, [...feedback], confirmedStop, offline]);
+  const next = JSON.stringify([groups, proposalRows, [...feedback], confirmedStop, offline]);
   if (next === lastView) return;
   lastView = next;
   const focused = document.activeElement?.dataset.focus;
@@ -262,7 +322,8 @@ function render(items, overview) {
     const list = document.getElementById(group);
     list.removeAttribute('aria-busy');
     if (group === 'attention') document.getElementById('attention-section').hidden = !rows.length;
-    document.getElementById(group + '-count').textContent = rows.length;
+    const decisions = group === 'waiting' && window.managementProposalCard ? proposalRows : [];
+    document.getElementById(group + '-count').textContent = rows.length + decisions.length;
     const children = rows.map(item => {
       const row = document.createElement('li');
       const details=window.queueIssue(row,item,item.description);
@@ -275,6 +336,7 @@ function render(items, overview) {
       return row;
     });
     const shown = singleProject ? children : projectGroups(group,rows,children);
+    shown.push(...decisions.map(waitingDecision));
     list.replaceChildren(...(shown.length ? shown : [element('li', 'empty', emptyText[group])]));
   }
   fitQueueFacts();

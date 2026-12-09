@@ -56,6 +56,8 @@ export type { ProjectChange } from './project-plan.js';
 export * from './owner-queue.js';
 export * from './brief-session.js';
 export { acceptedBrief, readStructuredBrief } from './structured-brief.js';
+export * from './factory-permissions.js';
+export * from './management-session.js';
 export * from './brief-session-claude.js';
 export * from './conversation-settings.js';
 export { serveOwnerQueue } from './owner-queue-server.js';

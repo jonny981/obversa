@@ -4,12 +4,16 @@ import { createServer, type Server } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import type { OwnerQueueItem, OwnerQueueOverview } from './owner-queue.js';
 
+import { serveManagement } from './management-http.js';
+import type { ManagementSession } from './management-session.js';
 import { serveBriefSession, type FindBriefSession } from './brief-session-http.js';
 
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
   ['/diagram.js', ['diagram.js', 'text/javascript']],
+  ['/management.css', ['management.css', 'text/css']],
   ['/session-chat.js', ['session-chat.js', 'text/javascript']],
+  ['/management.js', ['management.js', 'text/javascript']],
   ['/brief-session.css', ['brief-session.css', 'text/css']],
   ['/brief-session.js', ['brief-session.js', 'text/javascript']],
   ['/owner-facts.js', ['owner-facts.js', 'text/javascript']],
@@ -33,10 +37,12 @@ function diagramRenderer() {
 export async function serveOwnerQueue(binding: {
   list(): Promise<readonly OwnerQueueItem[]>;
   open(key: string): Promise<void>;
+  management?(): Promise<ManagementSession>;
   briefSession?: FindBriefSession;
   planSession?: FindBriefSession;
   outcomeSession?: FindBriefSession;
   overview?(): Promise<OwnerQueueOverview>;
+  setProjectMerge?(id:string,enabled:boolean):Promise<void>;
   action?(key: string, action: 'open' | 'restart' | 'stop' | 'undo-stop'): Promise<void>;
   detail?(key: string): Promise<string | undefined>;
 }, options: { port?: number } = {}): Promise<Server> {
@@ -69,7 +75,9 @@ export async function serveOwnerQueue(binding: {
         else res.writeHead(200, {'Content-Type':'text/javascript; charset=utf-8'}).end(bytes);
       } else if (req.method === 'GET' && asset) {
         const bytes = await readFile(new URL('../assets/owner-queue/' + asset[0], import.meta.url));
-        res.writeHead(200, { 'Content-Type': asset[1] === 'font/woff2' ? asset[1] : asset[1] + '; charset=utf-8' }).end(page ? bytes.toString().replace('<html lang="en">', '<html lang="'+locale+'">') : bytes);
+        res.writeHead(200, { 'Content-Type': asset[1] === 'font/woff2' ? asset[1] : asset[1] + '; charset=utf-8' }).end(page ? bytes.toString().replace('%%MANAGEMENT_AVAILABLE%%',String(!!binding.management)).replace('<html lang="en">', '<html lang="'+locale+'">') : bytes);
+      } else if (binding.management && /^\/api\/management(?:\/|$)/.test(req.url ?? '')) {
+        await serveManagement(req,res,binding.management);
       } else if (req.method === 'GET' && req.url === '/items') {
         const items = await binding.list();
         res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(items.map(item => item.status === 'waiting' && (item.kind === 'brief' && binding.briefSession || item.kind === 'outcome' && binding.outcomeSession || item.kind === 'plan' && binding.planSession) ? {...item, inPage:true} : item)));
@@ -85,7 +93,7 @@ export async function serveOwnerQueue(binding: {
         if (destination.protocol !== 'http:' || !['127.0.0.1','localhost','[::1]'].includes(destination.hostname)
           || destination.username || destination.password) throw Error('Run details require a local address.');
         res.writeHead(302, {Location: destination.href}).end();
-      } else if (req.method === 'POST' && (req.url === '/open' || req.url === '/action')) {
+      } else if (req.method === 'POST' && (req.url === '/open' || req.url === '/action' || req.url === '/project-settings')) {
         if (req.headers.origin !== 'http://' + req.headers.host || req.headers['content-type'] !== 'application/json') {
           res.writeHead(403).end(); return;
         }
@@ -96,9 +104,13 @@ export async function serveOwnerQueue(binding: {
         }
         let key: unknown;
         let action: unknown;
-        try { ({ key, action } = JSON.parse(body)); } catch { /* invalid request */ }
+        let mergeAutomatically:unknown;
+        try { ({ key, action, mergeAutomatically } = JSON.parse(body)); } catch { /* invalid request */ }
         if (typeof key !== 'string' || !key) { res.writeHead(400).end(); return; }
-        if (req.url === '/open' || action === 'open') await binding.open(key);
+        if (req.url === '/project-settings') {
+          if (!binding.setProjectMerge || typeof mergeAutomatically !== 'boolean') {res.writeHead(400).end();return;}
+          await binding.setProjectMerge(key,mergeAutomatically);
+        } else if (req.url === '/open' || action === 'open') await binding.open(key);
         else if (binding.action && (action === 'restart' || action === 'stop' || action === 'undo-stop')) await binding.action(key, action);
         else { res.writeHead(400).end('Unknown queue action.'); return; }
         res.writeHead(204).end();

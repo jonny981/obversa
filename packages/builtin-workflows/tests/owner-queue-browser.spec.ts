@@ -207,6 +207,32 @@ it.skipIf(!executablePath && !process.env.OBVERSA_BROWSER_REQUIRED)(
   },60_000,
 );
 
+it.skipIf(!executablePath && !process.env.OBVERSA_BROWSER_REQUIRED)('shows recorded spend and saves automatic merge for the selected project',async()=>{
+  const projects=['One','Two'].map(name=>({id:name,name,mergeAutomatically:false}));
+  const writes:string[]=[];
+  const server=await serveOwnerQueue({list:async()=>[],open:async()=>{},
+    overview:async()=>({today:{date:'2026-12-09',started:0,finished:0,builds:0,outcomes:0,approved:0},days:[],health:[],historyIncomplete:false,
+      projects,spendToday:{tokens:120,limit:300,incomplete:true}}),
+    setProjectMerge:async(id,value)=>{projects.find(project=>project.id===id)!.mergeAutomatically=value;writes.push(id);}
+  },{port:0});
+  const browser=await chromium.launch({executablePath});
+  try{
+    const address=server.address();
+    if(!address||typeof address==='string')throw Error('Queue has no address');
+    const page=await browser.newPage();
+    await page.goto('http://127.0.0.1:'+address.port);
+    await page.getByText('Recorded spend today: 120 tokens of 300 (partial records).').waitFor();
+    await page.getByText('Project settings',{exact:true}).click();
+    const first=page.getByRole('checkbox',{name:'Merge automatically for One'});
+    expect(await first.isChecked()).toBe(false);
+    await first.check();await page.getByText('Saved merge setting for One.').waitFor();
+    await page.reload();await page.getByText('Project settings',{exact:true}).click();
+    expect(await first.isChecked()).toBe(true);
+    expect(await page.getByRole('checkbox',{name:'Merge automatically for Two'}).isChecked()).toBe(false);
+    expect(writes).toEqual(['One']);
+  }finally{await browser.close();server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));}
+},30_000);
+
 it.skipIf(!executablePath && !process.env.OBVERSA_BROWSER_REQUIRED)('keeps the notification setting in the header and remembers it across reloads', async()=>{
   const server=await serveOwnerQueue({list:async()=>[],open:async()=>{}},{port:0});
   const browser=await chromium.launch({executablePath});

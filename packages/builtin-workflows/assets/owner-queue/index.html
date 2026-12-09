@@ -7,19 +7,22 @@
   <title>Factory queue</title>
   <link rel="stylesheet" href="/queue.css">
   <link rel="stylesheet" href="/brief-session.css">
+  <link rel="stylesheet" href="/management.css">
   <script src="/owner-facts.js" defer></script>
   <script src="/queue-controls.js" defer></script>
   <script src="/queue.js" defer></script>
   <script src="/session-chat.js" defer></script>
   <script src="/brief-session.js" defer></script>
+  <script src="/management.js" defer></script>
 </head>
 <body>
   <div id="queue-view">
-  <header><div class="bar"><span class="brand">Factory queue</span><div class="bar-end"><button id="queue-notifications" type="button" hidden>Alerts off</button><time id="date"></time><span id="queue-help"></span></div></div></header>
+  <header><div class="bar"><span class="brand">Factory queue</span><div class="bar-end"><button id="management-toggle" type="button" aria-controls="management-pane" aria-expanded="false" aria-keyshortcuts="M" title="Open management (M)" hidden><span>Management</span> <kbd aria-hidden="true">M</kbd></button><button id="queue-notifications" type="button" hidden>Alerts off</button><time id="date"></time><span id="queue-help"></span></div></div></header>
   <main>
     <aside id="connection" aria-live="polite" hidden><span></span> <button type="button" id="retry-connection">Retry</button></aside>
     <section id="overview" aria-label="Factory overview" hidden>
-      <p id="now"></p><p id="health"></p><p id="today"></p><div id="history"></div>
+      <p id="now"></p><p id="health"></p><p id="today"></p><p id="spend-today" hidden></p><div id="history"></div>
+      <details id="merge-settings" hidden><summary>Project settings</summary><div></div><p>Automatic merge requires your approved outcome and passing pull request checks.</p></details>
     </section>
     <div id="queue-project"></div>
     <div id="queue-tools"></div>
@@ -40,6 +43,21 @@
     </section>
   </main>
   </div>
+  <aside data-available="%%MANAGEMENT_AVAILABLE%%" id="management-pane" aria-label="Factory management" hidden>
+    <div class="management-bar"><h2>Factory management</h2><button type="button" id="management-close" aria-label="Close management">Close</button></div>
+    <div class="management-thread" role="region" aria-label="Management conversation" tabindex="0">
+      <div id="management-starters" hidden><p>What would you like to work through?</p>
+        <button type="button">What needs me?</button><button type="button">What happened today?</button>
+        <button type="button">Why is nothing building?</button><button type="button">What would unblock the most work?</button>
+      </div>
+      <div id="management-messages"></div><p id="management-activity" role="status" hidden></p>
+      <div id="management-sources"></div><div id="management-actions"></div>
+    </div>
+    <button id="management-new" type="button" aria-label="Go to newest reply" hidden>↓</button><div id="management-controls"><p id="management-status" role="status"></p>
+      <button type="button" id="management-retry" hidden>Continue reply</button><form id="management-form"></form></div>
+    <div id="management-divider" role="separator" tabindex="0" aria-label="Resize management pane" aria-orientation="vertical"></div>
+    <dialog id="management-record" aria-label="Factory record"><h2></h2><pre></pre><button type="button">Close record</button></dialog>
+  </aside>
   <div id="brief-session" hidden></div>
 
 </body>
