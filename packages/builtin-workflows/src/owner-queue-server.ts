@@ -3,9 +3,13 @@ import { createServer, type Server } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import type { OwnerQueueItem, OwnerQueueOverview } from './owner-queue.js';
 
+import { serveBriefSession, type FindBriefSession } from './brief-session-http.js';
 
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
+  ['/session-chat.js', ['session-chat.js', 'text/javascript']],
+  ['/brief-session.css', ['brief-session.css', 'text/css']],
+  ['/brief-session.js', ['brief-session.js', 'text/javascript']],
   ['/owner-facts.js', ['owner-facts.js', 'text/javascript']],
   ['/queue.css', ['queue.css', 'text/css']],
   ['/queue-controls.js', ['queue-controls.js', 'text/javascript']],
@@ -19,6 +23,9 @@ const assets = new Map([
 export async function serveOwnerQueue(binding: {
   list(): Promise<readonly OwnerQueueItem[]>;
   open(key: string): Promise<void>;
+  briefSession?: FindBriefSession;
+  planSession?: FindBriefSession;
+  outcomeSession?: FindBriefSession;
   overview?(): Promise<OwnerQueueOverview>;
   action?(key: string, action: 'open' | 'restart' | 'stop' | 'undo-stop'): Promise<void>;
   detail?(key: string): Promise<string | undefined>;
@@ -44,7 +51,9 @@ export async function serveOwnerQueue(binding: {
         res.writeHead(200, { 'Content-Type': asset[1] === 'font/woff2' ? asset[1] : asset[1] + '; charset=utf-8' }).end(page ? bytes.toString().replace('<html lang="en">', '<html lang="'+locale+'">') : bytes);
       } else if (req.method === 'GET' && req.url === '/items') {
         const items = await binding.list();
-        res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(items));
+        res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(items.map(item => item.status === 'waiting' && (item.kind === 'brief' && binding.briefSession || item.kind === 'outcome' && binding.outcomeSession || item.kind === 'plan' && binding.planSession) ? {...item, inPage:true} : item)));
+      } else if (req.url?.startsWith('/api/session/') && (binding.briefSession || binding.outcomeSession || binding.planSession)) {
+        await serveBriefSession(req,res,async key => await binding.briefSession?.(key) ?? await binding.outcomeSession?.(key) ?? await binding.planSession?.(key));
       } else if (req.method === 'GET' && req.url === '/overview') {
         const overview = await binding.overview?.();
         res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(overview ?? null));

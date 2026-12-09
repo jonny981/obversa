@@ -49,3 +49,18 @@ it('serves recorded overview data and only redirects to local run pages', async 
   expect((await fetch(base+'/detail/missing')).status).toBe(404);
   expect((await fetch(base+'/detail/foreign',{redirect:'manual'})).status).toBe(500);
 });
+
+it('serves pasted session links and rejects foreign writes before looking up a private brief', async () => {
+  const find = vi.fn(async () => undefined);
+  const server = await serveOwnerQueue({list:async()=>[],open:async()=>{},briefSession:find},{port:0});
+  servers.push(server);
+  const address = server.address();
+  if (!address || typeof address === 'string') throw Error('Expected local HTTP server');
+  const base = 'http://127.0.0.1:' + address.port;
+  expect(await (await fetch(base + '/session/private%2Fkey')).text()).toContain('id="brief-session"');
+  const url = base + '/api/session/private%2Fkey';
+  expect((await fetch(url + '/turn',{method:'POST',headers:{origin:'https://example.com','content-type':'application/json'},body:'{}'})).status).toBe(403);
+  expect(find).not.toHaveBeenCalled();
+  expect((await fetch(url)).status).toBe(404);
+  expect(find.mock.calls).toEqual([['private/key']]);
+});

@@ -111,6 +111,7 @@ function addActions(row, item) {
     const label = action === 'open' && item.inPage ? 'Open' : labels[action];
     if (!label) continue;
     const control = button(state?.working && state.action === action ? 'Working…' : label, () => {
+      if (action === 'open' && item.inPage) { window.briefSession.open(item.key); return; }
       if (action === 'stop' && confirmedStop !== item.key) {
         confirmedStop = item.key; repaint(); return;
       }
@@ -344,6 +345,18 @@ async function perform(item, action) {
     if (!latestItems.some(row=>row.key===item.key)) statusLine.textContent=state.message;
   } finally { clearTimeout(slow); repaint(); }
 }
+window.addEventListener('brief-session-finished', async event => {
+  const {issueId, status} = event.detail;
+  if (!issueId || !['agreed','approved','sent-back','stopped'].includes(status)) return;
+  // If a poll began before agreement, read again after it finishes.
+  await refreshPromise;
+  await refresh();
+  const queued = !offline && latestItems.some(row => row.id === issueId && row.status === 'running' && row.queued);
+  const message = status === 'agreed' ? issueId + ' agreed.' + (queued ? ' It is up next.' : '') : status === 'approved' ? issueId + ' approved.' : status === 'sent-back' ? issueId + ' sent back to the builder.' : 'Stop requested for ' + issueId + '.';
+  statusLine.textContent = message;
+  clearTimeout(clearMessage);
+  clearMessage = setTimeout(()=>{if(statusLine.textContent === message) statusLine.textContent='';},5000);
+});
 document.getElementById('retry-connection').onclick=refresh;
 window.addEventListener('focus',refresh);
 window.addEventListener('online',refresh);

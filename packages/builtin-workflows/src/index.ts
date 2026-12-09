@@ -54,6 +54,10 @@ export type { ProjectIssue, ProjectSnapshot, ProjectDelivery } from './project-b
 export type { ProjectChange } from './project-plan.js';
 
 export * from './owner-queue.js';
+export * from './brief-session.js';
+export { acceptedBrief, readStructuredBrief } from './structured-brief.js';
+export * from './brief-session-claude.js';
+export * from './conversation-settings.js';
 export { serveOwnerQueue } from './owner-queue-server.js';
 export { dispatchProjects } from './project-dispatch.js';
 
@@ -61,3 +65,4 @@ export * from './reviewed-git.js';
 export * from './plan-comparison.js';
 
 export { createOwnerStopController, type OwnerStopReceipt } from './owner-stop.js';
+export { assertApprovedOutcome } from './outcome-approval.js';
