@@ -299,7 +299,10 @@ async function serveMonitor(fold: MonitorFold, opts: {
     void (async () => {
       const path = (req.url ?? '/').split('?')[0];
       try {
-        if (!ownPage(req, host)) return send(res, 403, 'not this page', 'text/plain');
+        // A click on a link opens the page itself from anywhere. The page holds no run data; its tab then reads the rest as its own origin.
+        const followedLink = req.method === 'GET' && (path === '/' || path === '/index.html') && req.headers.host === host
+          && req.headers['sec-fetch-mode'] === 'navigate' && req.headers['sec-fetch-dest'] === 'document';
+        if (!followedLink && !ownPage(req, host)) return send(res, 403, 'not this page', 'text/plain');
         if (path === '/' || path === '/index.html') {
           if (req.method !== 'GET') return send(res, 405, 'method not allowed', 'text/plain');
           return send(res, 200, page(fold.name, !opts.callbacks), 'text/html; charset=utf-8');

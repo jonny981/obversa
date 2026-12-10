@@ -394,6 +394,20 @@ describe('the run monitor', () => {
     expect(client.listPending()).toHaveLength(1);
   });
 
+  it('opens from a link on another local page, and still keeps the data to its own tab', async () => {
+    const result = await run(fnJob('a', () => {}), { monitor: true });
+    opened.push(result);
+    const url = result.monitor!.url;
+    // fetch sets its own Sec-Fetch headers, so a browser's are sent through node:http.
+    const status = (address: string, headers: Record<string, string>) => new Promise<number>((resolve, reject) => {
+      request(address, { headers }, (res) => { res.resume(); resolve(res.statusCode ?? 0); }).on('error', reject).end();
+    });
+    const link = { 'sec-fetch-site': 'same-site', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' };
+    expect(await status(url, link)).toBe(200);
+    expect(await status(`${url}state`, link)).toBe(403);
+    expect(await status(url, { 'sec-fetch-site': 'same-site', 'sec-fetch-mode': 'cors', 'sec-fetch-dest': 'empty' })).toBe(403);
+  });
+
   it('answers 400 to a malformed body and 404 to an unknown question', async () => {
     const result = await run(fnJob('a', () => {}), { monitor: true });
     opened.push(result);
