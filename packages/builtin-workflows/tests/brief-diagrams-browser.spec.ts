@@ -73,7 +73,7 @@ browserTest('renders three diagram types, recovers after an edit, and agrees to 
       if (proof) await page.screenshot({ path: join(proof, name + '.png') });
     };
     await page.goto(origin);
-    await page.getByRole('button', { name: 'Open Brief for LAB-19' }).click();
+    await page.locator('[data-row=diagrams] .title').click();
     await expect.poll(() => frames.count()).toBe(3);
     for (const [index, label] of ['Queue', 'Customer', 'Cache'].entries()) {
       await rendered(index).filter({ hasText: label }).waitFor().catch(async error => {

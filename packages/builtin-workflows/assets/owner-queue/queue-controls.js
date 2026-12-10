@@ -52,46 +52,133 @@ window.queueControls = (() => {
     field.select();
     field.onblur = () => field.remove();
   }
-  function facts(disclosure, facts) {
-    const fields = element('dl');
-    fields.className = 'full-facts';
-    function field(label,value) {
-      if (value === undefined || value === null || value === '') return;
-      fields.append(element('dt',label),element('dd', String(value)));
+  // The expanded row: what to look at first, then the proof, then the record.
+  function panel(item, tracker) {
+    const facts = item.facts ?? {};
+    const box = element('div'); box.className = 'row-panel';
+    // On the board the panel opens beside the cards, so it carries the issue's name and a way back.
+    const head = element('div'); head.className = 'panel-head';
+    const name = element('div'); const tag = element('span', item.id); tag.className = 'ref'; const title = element('p'); title.className = 'panel-title'; title.dataset.title = item.title ?? ''; name.append(tag, title);
+    box.setAttribute('aria-label', 'Details for ' + item.id);
+    const close = button('Close', () => { const more = box.closest('details'); if (more) { more.open = false; more.querySelector('summary')?.focus(); } });
+    head.append(name, close); box.append(head);
+    const section = (title, count) => {
+      const part = element('section');
+      const heading = element('h3', title);
+      if (count != null) { const small = element('small', String(count)); heading.append(' ', small); }
+      part.append(heading); box.append(part);
+      return part;
+    };
+    // The run writes one line per fact. Known lines become fields; the rest stay as written.
+    const lines = (item.details?.length ? item.details : [item.firstQuestion ?? item.step].filter(Boolean)).flatMap(text => String(text).split('\n')).map(line => line.trim()).filter(Boolean);
+    const read = { criteria: [], notes: [] };
+    for (const line of lines) {
+      let match;
+      if ((match = /^(\d+) of (\d+) obligations met/.exec(line))) read.obligations = { met: +match[1], total: +match[2] };
+      else if ((match = /^Reviewed commit ([0-9a-f]{7,})/.exec(line))) read.commit = match[1];
+      else if ((match = /^Checked tree ([0-9a-f]{7,})/.exec(line))) read.tree = match[1];
+      else if ((match = /^Outcome bundle ([0-9a-f]{7,})/.exec(line))) read.bundle = match[1];
+      else if ((match = /^Saved files: (.+)/.exec(line))) read.saved = match[1];
+      else if ((match = /^([A-Z]+-\d+) · (PASS|OPEN|FAIL) · (.+)/.exec(line))) {
+        const [text, evidence] = match[3].split(/\s+-\s+Evidence:\s*/);
+        read.criteria.push({ id: match[1], status: { PASS: 'met', OPEN: 'open', FAIL: 'open' }[match[2]], label: text.replace(/\s*\[L[\d–-]+\]\s*$/, ''), evidence });
+      }
+      else if (/^(Unproven ·|\d+ obligations? unresolved|All obligations met|Open full-outcome)/.test(line) && facts.decisions) continue;
+      else read.notes.push(line);
     }
-    field('Builds',facts.builds);
-    field('Review rounds',facts.reviewRounds);
-    if (facts.elapsedMs != null) field('Elapsed', Math.floor(facts.elapsedMs / 60000) + ' min ' + Math.floor(facts.elapsedMs / 1000 % 60) + ' sec');
-    field('Checks',facts.checks);
-    field('Unresolved',facts.unresolved);
-    field('Priority',facts.priority);
-    field('Labels',facts.labels?.join(', '));
-    field('Estimated files',facts.estimate?.files);
-    field('Estimated risk',facts.estimate?.risk);
-    if (facts.plan) {
-      field('Plan source',facts.plan.source);
-      field('Revise',facts.plan.revise); field('Drop',facts.plan.drop); field('New',facts.plan.new);
+    const criteria = facts.criteria?.entries?.length ? facts.criteria.entries : read.criteria;
+
+    const figures = element('dl'); figures.className = 'figures';
+    const figure = (label, value, tone) => {
+      if (value == null || value === '') return;
+      const cell = element('div'), number = element('dd');
+      if (value instanceof Node) number.append(value); else number.textContent = String(value);
+      if (tone) cell.dataset.tone = tone;
+      cell.append(element('dt', label), number); figures.append(cell);
+      return number;
+    };
+    const share = (label, met, total) => figure(label, met + ' of ' + total, met === total ? 'good' : 'open')?.prepend(window.ownerDraw.ring(met, total, met + ' of ' + total + ' met'));
+    if (criteria.length) share('Acceptance criteria', criteria.filter(entry => entry.status === 'met').length, criteria.length);
+    else if (facts.criteria) share('Acceptance criteria', facts.criteria.met, facts.criteria.total);
+    if (read.obligations) share('All requirements', read.obligations.met, read.obligations.total);
+    if (facts.diff) {
+      const change = element('span', facts.diff.files + (facts.diff.files === 1 ? ' file' : ' files'));
+      for (const [amount, kind, sign] of [[facts.diff.added, 'added', '+'], [facts.diff.removed, 'removed', '−']]) {
+        if (amount == null) continue;
+        const number = element('span', sign + amount); number.className = kind; change.append(' ', number);
+      }
+      if (facts.diff.added != null && facts.diff.removed != null) change.append(' ', window.ownerDraw.diffBar(facts.diff.added, facts.diff.removed));
+      figure('Change', change);
     }
-    if (facts.branch) {
-      field('Branch',facts.branch);
-      const control = button('Copy branch',()=>copy(control,facts.branch,'Copy branch'));
-      fields.lastElementChild.append(' ',control);
+    if (facts.checks) figure('Checks', facts.checks[0].toUpperCase() + facts.checks.slice(1), facts.checks === 'passed' ? 'good' : 'open');
+    // How much work it took is secondary to whether it is right, so it sits under the figures as one line.
+    const effort = [];
+    const plural = (count, word) => count + ' ' + word + (count === 1 ? '' : 's');
+    if (facts.builds > 0) effort.push(plural(facts.builds, 'build'));
+    if (facts.reviewRounds > 0) effort.push(plural(facts.reviewRounds, 'review round'));
+    if (facts.elapsedMs != null) {
+      const minutes = Math.round(facts.elapsedMs / 60000);
+      effort.push(minutes < 60 ? Math.max(minutes, 1) + ' min' : Math.floor(minutes / 60) + ' h ' + (minutes % 60) + ' min');
     }
-    if (facts.pr) {
-      field('Pull request','#' + facts.pr.number + ' · ' + facts.pr.state);
-      try {
-        const url = new URL(facts.pr.url);
-        if (url.protocol === 'https:' && !url.username && !url.password) {
-          const cell=fields.lastElementChild;
-          const link=element('a',cell.textContent); link.href=url.href; link.target='_blank'; link.rel='noopener noreferrer';
-          cell.replaceChildren(link);
+    if (figures.childElementCount) box.append(figures);
+    if (effort.length) { const line = element('p', effort.join(' · ')); line.className = 'effort quiet'; box.append(line); }
+
+    // A brief waits on a question, so that leads. Other notes follow the decisions.
+    const notes = () => {
+      if (!read.notes.length) return;
+      const part = section(item.kind === 'brief' ? 'Waiting on your answer' : 'Notes');
+      for (const note of read.notes) part.append(element('p', note));
+    };
+    if (item.ownerQuestions?.length) {
+      const part = section('Waiting on your answer', item.ownerQuestions.length);
+      const list = element('ol'); list.className = 'questions';
+      for (const asked of item.ownerQuestions) {
+        const row = element('li');
+        row.append(element('strong', asked.question));
+        if (asked.recommendation) { const advice = element('p'); const label = element('span', 'Recommended'); label.className = 'label'; advice.append(label, ' ', asked.recommendation); row.append(advice); }
+        if (asked.reason) { const why = element('p', asked.reason); why.className = 'quiet'; row.append(why); }
+        if (asked.evidence) { const more = element('details'); more.append(element('summary', 'Evidence'), element('p', asked.evidence)); row.append(more); }
+        list.append(row);
+      }
+      part.append(list);
+    }
+    if (item.kind === 'brief') notes();
+    const slot = element('div'); slot.dataset.slot = 'decisions'; box.append(slot);
+    if (item.kind !== 'brief') notes();
+
+    if (criteria.length) {
+      const list = element('ul'); list.className = 'criteria';
+      for (const entry of criteria) {
+        const row = element('li'); row.dataset.status = entry.status;
+        const state = element('span', { met: 'Met', open: 'Open', unknown: 'Unknown' }[entry.status] ?? 'Unknown'); state.className = 'state';
+        const text = element('div');
+        const title = element('p'); const id = element('span', entry.id); id.className = 'ref'; title.append(id, ' ', entry.label ?? '');
+        text.append(title);
+        const asked = entry.proofAsked ?? (typeof entry.evidence === 'string' && /[.!?)`]$/.test(entry.evidence) ? entry.evidence : undefined);
+        if (asked) { const proof = element('p', 'Proof asked for: ' + asked); proof.className = 'quiet'; text.append(proof); }
+        // A receipt worth reading says what was shown or quotes the file. Bare ids and raw run output stay in the session.
+        const receiptsFound = (Array.isArray(entry.evidence) ? entry.evidence : []).map(raw => { try { return JSON.parse(raw); } catch { return undefined; } })
+          .filter(receipt => receipt && typeof receipt === 'object' && /\s/.test(String(receipt.part ?? receipt.quote ?? '').trim()));
+        if (receiptsFound.length) {
+          const receipts = element('details'); receipts.className = 'receipts';
+          receipts.append(element('summary', 'Proof found (' + receiptsFound.length + ')'));
+          const found = element('ul');
+          for (const receipt of receiptsFound) {
+            const line = element('li');
+            line.append(element(receipt.part ? 'p' : 'code', receipt.part ?? receipt.quote));
+            const where = [receipt.file ?? receipt.path, receipt.case].filter(Boolean).join(' · ');
+            if (where) { const source = element('p', where); source.className = 'source'; line.append(source); }
+            found.append(line);
+          }
+          receipts.append(found); text.append(receipts);
         }
-      } catch { /* The recorded number and state are still available. */ }
+        row.append(state, text); list.append(row);
+      }
+      section('Acceptance criteria', criteria.length).append(list);
     }
-    if (facts.diff) field('Changed files',facts.diff.files + ' · +' + facts.diff.added + ' / −' + facts.diff.removed);
-    if (facts.criteria) field('Criteria met',facts.criteria.met + ' of ' + facts.criteria.total);
-    if (fields.childElementCount) disclosure.append(fields);
     if (facts.diff?.entries?.length) {
+      const files = element('details'); files.className = 'files';
+      files.append(element('summary', 'Changed files (' + facts.diff.entries.length + ')'));
       const folders = new Map();
       for (const file of facts.diff.entries) {
         const slash = file.path.lastIndexOf('/');
@@ -99,33 +186,60 @@ window.queueControls = (() => {
         if (!folders.has(folder)) folders.set(folder,[]);
         folders.get(folder).push(file);
       }
-      for (const [folder,files] of folders) {
+      for (const [folder,list] of folders) {
         const group = element('ul');
         group.className='changed-files';
         group.setAttribute('aria-label','Changed files in ' + folder);
-        disclosure.append(element('h3',folder),group);
-        for (const file of files) {
+        files.append(element('h4',folder),group);
+        for (const file of list) {
           const name=file.path.slice(file.path.lastIndexOf('/')+1);
-          const delta=file.added == null || file.removed == null ? 'Line counts unavailable' : '+' + file.added + ' / −' + file.removed;
-          const caption=(file.previousPath ? file.previousPath + ' → ' : '') + name + ' · ' + delta;
-          group.append(element('li',caption));
+          const line=element('li'); line.append(element('span',(file.previousPath ? file.previousPath + ' → ' : '') + name));
+          const delta=element('span'); delta.className='delta';
+          if (file.added == null || file.removed == null) delta.textContent='Line counts unavailable';
+          else { const plus=element('span','+'+file.added); plus.className='added'; const minus=element('span','−'+file.removed); minus.className='removed'; delta.append(plus,' ',minus); }
+          line.append(delta); group.append(line);
         }
       }
+      box.append(files);
     }
-    if (facts.criteria?.entries?.length) {
-      const table = element('table'); table.className='criteria-table';
-      const headings=table.createTHead().insertRow();
-      for (const title of ['Criterion','Status']) {
-        const heading=element('th',title); heading.scope='col'; headings.append(heading);
-      }
-      const body=table.createTBody();
-      for (const entry of facts.criteria.entries) {
-        const tr=body.insertRow(); tr.insertCell().textContent=[entry.id,entry.label].filter(Boolean).join(' · ');
-        tr.insertCell().textContent={met:'Met',open:'Open',unknown:'Unknown'}[entry.status];
-      }
-      table.createCaption().textContent='Criteria';
-      disclosure.append(table);
+
+    const record = element('dl'); record.className = 'record';
+    const entry = (label, ...values) => { const cell = element('div'); const value = element('dd'); value.append(...values); cell.append(element('dt', label), value); record.append(cell); };
+    const hash = full => { const code = element('code', full.slice(0, 8)); code.title = full; return code; };
+    if (facts.priority) entry('Priority', facts.priority);
+    if (facts.labels?.length) entry('Labels', facts.labels.join(', '));
+    if (facts.estimate?.files) entry('Estimated files', String(facts.estimate.files));
+    if (facts.estimate?.risk) entry('Estimated risk', facts.estimate.risk);
+    if (facts.plan?.source) entry('Plan source', facts.plan.source);
+    for (const change of ['revise','drop','new']) if (facts.plan?.[change] > 0) entry(change[0].toUpperCase() + change.slice(1), String(facts.plan[change]));
+    if (facts.branch) {
+      const control = button('Copy', () => copy(control, facts.branch, 'Copy'));
+      control.setAttribute('aria-label', 'Copy branch');
+      entry('Branch', element('code', facts.branch), ' ', control);
     }
+    if (facts.pr) {
+      let shown = '#' + facts.pr.number + ' · ' + facts.pr.state;
+      try {
+        const url = new URL(facts.pr.url);
+        if (url.protocol === 'https:' && !url.username && !url.password) {
+          const link = element('a', shown); link.href = url.href; link.target = '_blank'; link.rel = 'noopener noreferrer'; shown = link;
+        }
+      } catch { /* The recorded number and state are still available. */ }
+      entry('Pull request', shown);
+      if(facts.pr.mergeable) entry('Merge conflicts', {mergeable:'None', conflicting:'Needs resolution', unknown:'Checking'}[facts.pr.mergeable]);
+      if(facts.pr.checks) entry('Required checks', {passed:'Passed', pending:'Pending', failed:'Failed'}[facts.pr.checks]);
+    }
+    if (read.commit) entry('Reviewed commit', hash(read.commit));
+    if (read.tree) entry('Checked tree', hash(read.tree));
+    if (read.saved) { const path = element('code', read.saved); path.className = 'path'; entry('Saved files', path); }
+    if (tracker) {
+      const link = element('a', 'Open ' + item.id + ' in tracker');
+      link.href = tracker; link.target = '_blank'; link.rel = 'noopener noreferrer';
+      entry('Issue', link);
+    }
+    if (record.childElementCount) section('Record').append(record);
+    if (box.childElementCount === 1) box.append(element('p', 'No further details were recorded.'));
+    return box;
   }
   function row(node, item) {
     const key = identity(item);
@@ -168,15 +282,7 @@ window.queueControls = (() => {
     summary.setAttribute('aria-label', 'Details for ' + item.id);
     summary.dataset.focus = 'expand:' + key;
     disclosure.append(summary);
-    if (tracker) {
-      const link=element('a','Open ' + item.id + ' in tracker');
-      link.href=tracker; link.target='_blank'; link.rel='noopener noreferrer';
-      disclosure.append(link);
-    }
-    const content = item.details?.length ? item.details : [item.firstQuestion ?? item.step].filter(Boolean);
-    for (const paragraph of content) disclosure.append(element('p', paragraph));
-    if (item.facts) facts(disclosure,item.facts);
-    if (!item.facts && !content.length) disclosure.append(element('p', 'No further details were recorded.'));
+    disclosure.append(panel(item, tracker));
 
     if (item.status === 'waiting') {
       const asleep = snoozed[key] > Date.now();

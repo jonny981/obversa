@@ -51,7 +51,7 @@ browserTest('streams a saved conversation into two tabs and agrees to the exact 
     const url='http://127.0.0.1:'+address.port;
     const page=await context.newPage(), second=await context.newPage();
     const shot=async(label:string)=>{if(folder){await page.evaluate(async()=>{await Promise.all(document.getAnimations().filter(animation=>(animation.effect as KeyframeEffect|null)?.target?.id==='brief-session' || (animation.effect as KeyframeEffect|null)?.target?.id==='queue-view').map(animation=>animation.finished.catch(()=>{})));});await writeFile(folder+'/'+label+'.png',await page.screenshot());}};
-    await page.goto(url);await page.getByRole('button',{name:'Open Brief for LAB-1'}).click();
+    await page.goto(url);await page.locator('[data-row=export] .title').click();
     await page.waitForURL('**/session/export');await page.getByText('Keep the original column labels?',{exact:true}).waitFor();await shot('01-session');
     expect(await page.locator('#brief-chat').evaluate(n=>n.getBoundingClientRect().left)).toBeLessThan(await page.locator('#brief-paper').evaluate(n=>n.getBoundingClientRect().left));
     expect(await page.getByText('0 of 2 settled',{exact:true}).count()).toBe(1);
@@ -271,7 +271,7 @@ browserTest('reviews outcome evidence, reads a file on demand and confirms exact
     const page=await browser.newPage({viewport:{width:1180,height:820}});
     const title='Keep the original export labels',instruction='Keep empty columns too.\nPreserve source order.';
     const data={kind:'outcome',issueId:'LAB-2',title,status:'idle',artifact:{text:'# Export labels\n\nThe export keeps the original column names.',revision:'d2'},
-      questions:[{id:'a',text:'Publish with the open date criterion?',settled:false}],messages:[{id:'owner-final',role:'owner',text:instruction}],prEditRequired:true,
+      questions:[{id:'a',text:'Publish with the open date criterion?',settled:false}],messages:[{id:'original',role:'assistant',builderContext:'session',text:'The export uses the original labels.'},{id:'answer',role:'assistant',builderContext:'summary',text:'The export preserves the column names.'},{id:'owner-final',role:'owner',text:instruction}],prEditRequired:true,
       facts:{diff:{files:2,added:7,removed:1,entries},builds:2,reviewRounds:1,elapsedMs:720000,checks:'passed',unresolved:1,criteria:{met:2,total:3,entries:[{id:'Labels',status:'met',evidence:['Export tests passed with mixed-case column names.']},{id:'Date format',status:'open',evidence:['The expected date format is still undecided.']},{id:'Order',status:'met',evidence:['Export tests passed with ordered inputs.']}]},pr:{number:12,url:'https://example.invalid/pulls/12',state:'open'}}};
     const sent:unknown[]=[]; const reads:string[]=[];
     await page.route('**/api/session/outcome',r=>r.fulfill({json:data}));
@@ -281,6 +281,8 @@ browserTest('reviews outcome evidence, reads a file on demand and confirms exact
     const url='http://127.0.0.1:'+address.port+'/session/outcome';
     const shot=async(name:string)=>{if(process.env.OBVERSA_BRIEF_BROWSER_PROOF)for(const theme of ['light','dark'] as const){await page.emulateMedia({colorScheme:theme});await page.screenshot({path:process.env.OBVERSA_BRIEF_BROWSER_PROOF+'/outcome-'+name+(theme==='dark'?'-dark':'')+'.png',animations:'disabled'});}};
     await page.goto(url);await page.getByRole('button',{name:'Approve',exact:true}).waitFor();
+    await page.getByText('From the builder’s conversation.',{exact:true}).waitFor();
+    await page.getByText('Continuing from the builder’s saved summary.',{exact:true}).waitFor();
     expect(reads).toEqual([]);expect(await page.locator('#outcome-files').textContent()).not.toContain('−0');await page.getByRole('link',{name:/#12/}).waitFor();await shot('review');expect(await page.locator('#outcome-facts').evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);expect(await page.locator('#outcome-criteria summary').first().textContent()).toContain('Date format');await page.locator('#outcome-criteria summary').first().click();await page.getByText('The expected date format is still undecided.').waitFor();await shot('criterion');await page.locator('#outcome-criteria summary').first().click();
     await page.getByText('export.ts',{exact:false}).first().click();
     await page.locator('.diff-add').filter({hasText:'return [...fields];'}).waitFor();
@@ -323,15 +325,18 @@ browserTest('opens an outcome from the queue and delivers the exact description 
   let approved:string|undefined,reads=0;
   const open=createBriefSessions({directory:join(work,'sessions'),
     load:async requested=>requested===key?{kind:'outcome',issueId:issue,title:'Export the selected records',cwd:work,artifactPath:artifact,instructions:'Discuss this outcome.',questions:[],
-      facts:{diff:{files:1,added:1,removed:0,entries:[{path:'src/export.ts',added:1,removed:0}]},checks:'passed'},diff:async path=>{expect(path).toBe('src/export.ts');reads++;return '+export const enabled = true;';}}:undefined,
+      facts:{independentReview:[{source:'Architecture reviewer · discovery',findings:['The export could omit pending rows.']}],diff:{files:1,added:1,removed:0,entries:[{path:'src/export.ts',added:1,removed:0}]},checks:'passed'},diff:async path=>{expect(path).toBe('src/export.ts');reads++;return '+export const enabled = true;';}}:undefined,
     turn:async(_input,emit)=>{emit({type:'text',text:'Updated the description.'});await writeFile(artifact,initial+'\n\nPreserve column order.');},
     finish:async answer=>{expect(answer.decision).toBe('approve');approved=answer.artifact;}});
   const server=await serveOwnerQueue({list:async()=>approved?[]:[{status:'waiting',kind:'outcome',key,id:issue,title:'Export the selected records',since:new Date().toISOString()}],open:async()=>{throw Error('Unexpected terminal launch');},outcomeSession:open},{port:0});
   try {
     const addr=server.address();if(!addr||typeof addr==='string')throw Error('Expected local port');
     const page=await context.newPage();await page.goto('http://127.0.0.1:'+addr.port);
-    await page.getByRole('button',{name:'Open Outcome review for '+issue}).click();
+    await page.locator('[data-row=review-lab-8] .title').click();
     await page.getByRole('heading',{name:'Draft pull request description'}).waitFor();
+    await page.getByText('Independent review',{exact:true}).click();
+    await page.getByRole('heading',{name:'Architecture reviewer · discovery'}).waitFor();
+    await page.getByText('The export could omit pending rows.',{exact:true}).waitFor();
     expect(reads).toBe(0);await page.locator('#outcome-files summary').click();await page.getByText('+export const enabled = true;',{exact:true}).waitFor();expect(reads).toBe(1);
     const input=page.getByRole('textbox',{name:'Message'});await input.fill('Add that the export preserves column order.');await input.press('Enter');
     await page.getByText('Preserve column order.',{exact:true}).waitFor();

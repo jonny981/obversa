@@ -1,3 +1,35 @@
+// Small drawings made from the run's own numbers. Each has a text label; none carries meaning by colour alone.
+window.ownerDraw = (() => {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = (tag, attrs, parent) => { const node = document.createElementNS(ns, tag); for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v); parent?.append(node); return node; };
+  // A ring that fills as requirements are met. What is still open shows in the warning colour.
+  function ring(met, total, label, text) {
+    const root = svg('svg', { viewBox: '0 0 28 28', class: 'ring', role: 'img', 'aria-label': label });
+    svg('title', {}, root).textContent = label;
+    const full = 2 * Math.PI * 11, share = total > 0 ? Math.min(met / total, 1) : 0;
+    svg('circle', { cx: 14, cy: 14, r: 11, class: share < 1 && total > 0 ? 'track open' : 'track' }, root);
+    if (share > 0) svg('circle', { cx: 14, cy: 14, r: 11, class: 'met', 'stroke-dasharray': (full * share).toFixed(2) + ' ' + full.toFixed(2), transform: 'rotate(-90 14 14)' }, root);
+    if (text) svg('text', { x: 14, y: 14, 'text-anchor': 'middle', 'dominant-baseline': 'central' }, root).textContent = text;
+    return root;
+  }
+  // The mark of a finished piece: the Obversa coin.
+  function coin(label) {
+    const root = svg('svg', { viewBox: '0 0 28 28', class: 'ring coin-mark', role: 'img', 'aria-label': label });
+    svg('title', {}, root).textContent = label;
+    svg('circle', { cx: 14, cy: 14, r: 12, class: 'coin' }, root);
+    svg('circle', { cx: 18, cy: 10, r: 3, class: 'pip' }, root);
+    return root;
+  }
+  // Five blocks in the proportion of lines added to lines removed.
+  function diffBar(added, removed) {
+    const bar = document.createElement('span'); bar.className = 'diff-bar'; bar.setAttribute('aria-hidden', 'true');
+    const total = added + removed, plus = total ? Math.round(added / total * 5) : 0;
+    const green = total && added ? Math.max(1, Math.min(plus, removed ? 4 : 5)) : 0;
+    for (let i = 0; i < 5; i++) { const block = document.createElement('i'); block.className = !total ? '' : i < green ? 'added' : 'removed'; bar.append(block); }
+    return bar;
+  }
+  return { ring, coin, diffBar };
+})();
 // Facts supplied by the checked run. The same strip appears in the queue and its outcome.
 window.ownerFacts = function ownerFacts(facts) {
   const strip = document.createElement('div');
@@ -24,6 +56,7 @@ window.ownerFacts = function ownerFacts(facts) {
       number.textContent = sign + amount;
       field.append(' ',number);
     }
+    if (added != null && removed != null) field.append(' ',window.ownerDraw.diffBar(added,removed));
   }
   count(facts.builds,'build',2);
   count(facts.reviewRounds,'review round',2);
@@ -65,9 +98,27 @@ window.ownerDecisions = function ownerDecisions(facts,key,refresh) {
   const add=(parent,tag,text)=>{const node=document.createElement(tag);node.textContent=text;parent.append(node);return node;};
   if(!facts)return block;
   block.className='owner-decisions';
-  if(Number.isInteger(facts.asked))add(block,'p',facts.asked+' asked · '+facts.decided.length+' decided for you');
+  const heading=(title,count)=>{const h=add(block,'h3',title+' ');add(h,'small',String(count));return h;};
+  // What could not be proved comes first: it is the part that needs a look.
+  if(facts.unproven?.length){
+    heading('Not proven',facts.unproven.length);
+    const list=add(block,'ul','');list.className='unproven';
+    for(const fact of facts.unproven){
+      const [first,...lines]=fact.split('\n');
+      const match=/^([\w-]+:\d+|[A-Z]+-\d+) · (.*)$/.exec(first);
+      const item=add(list,'li','');
+      const line=lines.length?add(add(item,'details',''),'summary',''):add(item,'p','');
+      add(line,'span',match?match[2].replace(/^Missing (part|required proof):\s*/i,'Missing: '):first);
+      if(match){line.append(' ');add(line,'span',match[1]).className='ref';}
+      if(lines.length)add(line.parentNode,'p',lines.join('\n'));
+    }
+  }
+  if(facts.decided.length||Number.isInteger(facts.asked)){
+    heading('Decided for you',facts.decided.length);
+    if(Number.isInteger(facts.asked))add(block,'p',facts.asked===0?'No questions for you.':facts.asked+(facts.asked===1?' question':' questions')+' for you.').className='quiet';
+  }
   for(const row of facts.decided){
-    const section=add(block,'section','');
+    const section=add(block,'section','');section.className='decision';
     add(section,'strong',row.text);
     add(section,'p',row.reason);
     if(row.why && row.why!==row.reason)add(section,'p',row.why);
@@ -77,7 +128,7 @@ window.ownerDecisions = function ownerDecisions(facts,key,refresh) {
     }
     if(row.instruction)add(section,'p','Your replacement: '+row.instruction);
     if(!key)continue;
-    const edit=add(section,'button','Overturn decision');
+    const edit=add(section,'button','Overturn decision');edit.type='button';edit.className='overturn';
     edit.onclick=()=>{
       const dialog=add(document.body,'dialog',''),form=add(dialog,'form','');dialog.className='overturn-decision';dialog.setAttribute('aria-label','Overturn decision');
       add(form,'h2','Overturn decision');add(form,'p',row.text);
@@ -97,10 +148,6 @@ window.ownerDecisions = function ownerDecisions(facts,key,refresh) {
       };
       dialog.onclose=()=>{dialog.remove();edit.focus();};dialog.showModal();input.focus();
     };
-  }
-  if(facts.unproven?.length){
-    add(block,'h3','Unproven');
-    const list=add(block,'ul','');for(const fact of facts.unproven)add(list,'li',fact);
   }
   return block;
 };

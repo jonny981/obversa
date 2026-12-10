@@ -2,7 +2,7 @@ const locale = document.documentElement.lang;
 const clockTime = stamp => new Date(stamp).toLocaleTimeString(locale, {hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 const date = document.querySelector('#date');
 const statusLine = document.querySelector('#status');
-const sessionNames = { brief: 'Brief', plan: 'Plan change', outcome: 'Outcome review' };
+const sessionNames = { brief: 'Brief', plan: 'Plan change', outcome: 'Outcome review', merge: 'Ready to merge' };
 const emptyText = { waiting: 'Briefs, plan changes and outcome reviews will appear here.', running: 'Started issues and issues ready to resume will appear here.', done: 'Issues that finish today will appear here.' };
 let lastView;
 const feedback = new Map();
@@ -26,6 +26,7 @@ function element(tag, className, text) {
 }
 function describe(item) {
   if (item.status === 'waiting') {
+    if(item.kind==='merge')return 'Ready to merge';
     if(item.kind==='plan')return 'Approve the proposed project changes.';
     if(item.facts?.decisions && item.kind!=='plan')return item.firstQuestion || (item.kind==='outcome'?'Approve this outcome or send it back.':'Review the open decision.');
     const count = item.kind === 'outcome'
@@ -36,6 +37,17 @@ function describe(item) {
   if (item.status === 'running' || item.status === 'attention') return [item.step, elapsed(item.since, true)].filter(Boolean).join(' · ');
   const time = clockTime(item.since);
   return 'Finished ' + time;
+}
+function factoryRecovery(item) {
+  if (item.stopped || item.stopAt || !['attention','running'].includes(item.status)) return item;
+  const reason = item.step || '';
+  const assigned = reason.endsWith('The factory is fixing it.');
+  if (!assigned && /budget|estimated spend|owner decision|approval|continue repairs\?|stopped by|stopped at your request/i.test(reason)) return item;
+  const retry = (item.actions?.includes('restart') && /Restart retries |clean worktree|changed after checks|reconcil|uncertain|may have|publish|pull request|merge step/i.test(reason)) || /worker stopped during|saved answer did not start a worker|prepared brief has no worker scheduled|could not read the saved issue record|workflow declaration changed|not (?:logged|signed) in|session id is already in use/i.test(reason);
+  const recovering = /^The factory is (?:handling a problem|recovering the issue record|retrying a step)/.test(reason);
+  if (!assigned && !recovering && !(item.status === 'attention' && retry)) return item;
+  const step = assigned ? 'The factory operator is handling this issue.' : 'The factory is retrying a step.';
+  return {...item, status:'running', recovering:true, step, actions:(item.actions || []).filter(action => action !== 'restart')};
 }
 function progress(day) {
   const values = [];
@@ -56,10 +68,10 @@ function renderOverview(items, overview) {
   const section = document.getElementById('overview');
   section.hidden = !overview;
   if (!overview) return;
-  const active = items.filter(i => i.status === 'running' && !i.queued && !i.stopped);
+  const active = items.filter(i => i.status === 'running' && !i.queued && !i.stopped && !i.recovering);
   const held = items.filter(i => i.status !== 'done');
   const waits = items.filter(i => i.status === 'waiting');
-  const faults = overview.health.map(f => f.id + ': ' + f.detail);
+  const faults = overview.health.map(f => f.id + ': ' + (items.find(i => i.id === f.id && i.recovering)?.step || f.detail));
   const now=active.length?'Building '+active.map(i=>i.id).join(', ')+', with '+waits.length+' waiting for you.':held.length?'Nothing building, with '+waits.length+' waiting for you.':'The factory is idle.';
   document.getElementById('now').textContent=now;
   document.getElementById('health').textContent=faults.join(' / ') || 'No recorded faults.';
@@ -144,7 +156,7 @@ function addActions(row, item) {
   for (const action of actions) {
     const labels = { open: (state?.error || item.session?.state === 'launch-failed') ? 'Retry'
       : item.session?.state === 'open' ? 'Focus session' : ['crashed','unfinished'].includes(item.session?.state) ? 'Reopen' : 'Open',
-      restart: 'Retry', stop: 'Stop', 'undo-stop':'Undo stop' };
+      merge: 'Merge', restart: 'Retry', stop: 'Stop', 'undo-stop':'Undo stop' };
     const label = action === 'open' && item.inPage ? 'Open' : labels[action];
     if (!label) continue;
     const control = button(state?.working && state.action === action ? 'Working…' : label, () => {
@@ -157,11 +169,12 @@ function addActions(row, item) {
     });
     control.dataset.focus = action + ':' + item.key;
     if (action === 'open') {
+      control.classList.add('open-action');
       control.dataset.key = item.key;
       control.setAttribute('aria-label',label + ' ' + sessionNames[item.kind] + ' for ' + item.id);
     }
     const target = action === 'stop' ? row.querySelector('.row-more') : area;
-    control.classList.toggle('secondary', !['Open','Retry','Reopen'].includes(label));
+    control.classList.toggle('secondary', !['Open','Retry','Reopen','Merge'].includes(label));
     if (action === 'stop' && confirmedStop === item.key) {
       control.textContent = 'Stop ' + item.id + '?';
       target.open = true;
@@ -300,6 +313,38 @@ function waitingDecision(proposal) {
     button.dataset.focus = 'proposal:' + proposal.id + ':' + i;
   return row;
 }
+// One mark per row says where the issue stands before any text is read.
+function stateMark(item, group) {
+  const draw = window.ownerDraw;
+  if (group === 'done') return draw.coin('Finished');
+  if (group === 'attention') return draw.ring(0, 1, 'Stopped and needs attention', '!');
+  if (group === 'running' && item.recovering) return draw.ring(0, 0, item.step);
+  if (group === 'running') { const mark = draw.ring(0, 0, item.queued ? 'Up next' : 'Building'); mark.classList.add(item.queued ? 'queued' : 'building'); return mark; }
+  if (item.kind === 'outcome') {
+    const read = /(\d+) of (\d+) obligations met/.exec((item.details ?? []).join('\n'));
+    const met = read ? +read[1] : item.facts?.criteria?.met, total = read ? +read[2] : item.facts?.criteria?.total;
+    if (total > 0) return draw.ring(met, total, met + ' of ' + total + ' requirements met');
+  }
+  const asks = item.ownerQuestions?.length ?? item.questions ?? item.facts?.decisions?.asked;
+  const mark = draw.ring(0, 0, asks ? asks + (asks === 1 ? ' question' : ' questions') + ' for you' : 'Waiting for you', asks ? String(asks) : '');
+  mark.classList.add('asks');
+  return mark;
+}
+// The four states as one strip, each as wide as its share of the work.
+function renderFlow(groups, decisions) {
+  const flow = document.getElementById('flow');
+  if (!flow) return;
+  const parts = [['waiting','Waiting for you',groups.waiting.length + decisions],['running','Running',groups.running.length],['attention','Needs attention',groups.attention.length],['done','Done today',groups.done.length]];
+  flow.replaceChildren(...parts.map(([id,label,count]) => {
+    const link = element('a', 'flow-' + id, '');
+    link.href = '#' + id + '-heading';
+    link.style.flexGrow = String(Math.max(count, .6));
+    if (!count) link.dataset.empty = '';
+    link.append(element('span','flow-bar',''), element('strong','',String(count)), element('span','',label));
+    link.onclick = event => { event.preventDefault(); const heading = document.getElementById(id + '-heading'); heading?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); heading?.focus?.({ preventScroll: true }); };
+    return link;
+  }));
+}
 function render(items, overview) {
   renderOverview(items, overview);
   const today = new Date();
@@ -327,21 +372,40 @@ function render(items, overview) {
       const details=window.queueIssue(row,item,item.description);
       if (item.session?.state === 'unfinished') details.querySelector('.meta').append(' · You left this one unfinished.');
       const facts = window.ownerFacts(item.facts);
-      if (facts.childElementCount && !item.facts?.decisions && item.kind!=='plan') details.append(facts);
+      if (facts.childElementCount && (!item.facts?.decisions || item.kind==='outcome') && item.kind!=='plan') details.append(facts);
       if (!item.facts?.decisions && item.kind === 'brief' && item.firstQuestion) details.append(inlineCode(item.firstQuestion));
       window.queueControls.row(row,item);
+      row.querySelector('.id')?.append(stateMark(item, group));
+      { const project = projectOf(item); if (project?.name) details.prepend(element('div','card-project',project.name)); }
+      // On the board the card is the way in: a click opens the session when one waits, otherwise the details. Buttons on it are quick actions.
+      row.addEventListener('click', event => {
+        if (document.documentElement.dataset.view !== 'board' || !matchMedia('(min-width: 900px)').matches) return;
+        const title = event.target.closest('.title a');
+        if (!title && event.target.closest('button, a, summary, input, textarea, .row-panel, dialog')) return;
+        if (event.target instanceof HTMLDetailsElement) return;
+        event.preventDefault();
+        const open = row.querySelector('.row-actions .open-action:not(:disabled)');
+        if (open) open.click(); else { const more = row.querySelector('.row-more'); if (more) more.open = true; }
+      });
       if(item.facts?.decisions || item.kind==='plan'){
         const more=row.querySelector('.row-more');
-        if(more){const summary=more.querySelector('summary');summary.textContent='Decided for you';summary.setAttribute('aria-label','Decided for you on '+item.id);
-          summary.after(window.ownerDecisions(item.facts?.decisions,item.status==='done'?undefined:item.key,refresh));}
+        if(more){const summary=more.querySelector('summary');summary.textContent='Details';summary.setAttribute('aria-label','Decided for you on '+item.id);
+          (more.querySelector('[data-slot=decisions]')||summary).append(window.ownerDecisions(item.facts?.decisions,item.status==='done'?undefined:item.key,refresh));}
       }
       addActions(row,item);
+      { // Later, Stop and the like sit at the foot of the panel, so they travel with it when it opens beside the board.
+        const more=row.querySelector('.row-more'), panel=more?.querySelector('.row-panel');
+        if(panel){const foot=element('div','panel-foot','');
+          for(const node of [...more.children]) if(node!==panel && node.tagName!=='SUMMARY') foot.append(node);
+          if(foot.childElementCount) panel.append(foot);}
+      }
       return row;
     });
     const shown = singleProject ? children : projectGroups(group,rows,children);
     shown.push(...decisions.map(waitingDecision));
     list.replaceChildren(...(shown.length ? shown : [element('li', 'empty', emptyText[group])]));
   }
+  renderFlow(groups, window.managementProposalCard ? proposalRows.length : 0);
   fitQueueFacts();
   if (focused) {
     const controls = Array.from(document.querySelectorAll('[data-focus]'));
@@ -370,7 +434,7 @@ async function refresh() {
       const [items, overview] = await Promise.all([fetch('/items',{signal}),fetch('/overview',{signal})]);
       if (!items.ok || (!overview.ok && overview.status !== 404)) throw Error('Queue unavailable');
       const [rows, summary] = await Promise.all([items.json(),overview.ok ? overview.json() : null]);
-      latestItems = rows; latestOverview = summary; lastRead = Date.now(); offline = false;
+      latestItems = rows.map(factoryRecovery); latestOverview = summary; lastRead = Date.now(); offline = false;
       syncStatus(); repaint(false);
     } catch {
       offline = true; syncStatus();
@@ -395,7 +459,7 @@ async function perform(item, action) {
   },1400);
   try {
     const response = await fetch(action === 'open' ? '/open' : '/action', {
-      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:item.key,action}),signal:AbortSignal.timeout(1950),
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:item.key,action}),signal:action==='merge'?undefined:AbortSignal.timeout(1950),
     });
     if (!response.ok) throw Error(await response.text() || 'Request failed. Try again.');
     feedback.delete(item.key);
@@ -431,3 +495,22 @@ setInterval(syncStatus,2000);
 new ResizeObserver(fitQueueFacts).observe(document.getElementById('queue-view'));
 window.queueControls?.bind();
 refresh();
+
+// Board or list is a preference of this browser. The board needs room, so narrow screens always get the list.
+(() => {
+  let view = 'board';
+  try { view = localStorage.getItem('owner-queue:view') || 'board'; } catch { /* private browsing */ }
+  const apply = () => {
+    document.documentElement.dataset.view = view;
+    for (const choice of document.querySelectorAll('[data-view-choice]')) choice.setAttribute('aria-pressed', String(choice.dataset.viewChoice === view));
+  };
+  for (const choice of document.querySelectorAll('[data-view-choice]')) choice.onclick = () => {
+    view = choice.dataset.viewChoice;
+    try { localStorage.setItem('owner-queue:view', view); } catch { /* private browsing */ }
+    apply();
+  };
+  apply();
+  const openPanel = () => document.documentElement.dataset.view === 'board' && matchMedia('(min-width: 900px)').matches && document.querySelector('.row-more[open]');
+  document.addEventListener('keydown', event => { const more = event.key === 'Escape' && openPanel(); if (more) { more.open = false; more.querySelector('summary')?.focus(); } });
+  document.addEventListener('click', event => { if (event.target instanceof HTMLDetailsElement && event.target === openPanel()) event.target.open = false; });
+})();

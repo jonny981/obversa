@@ -4,6 +4,7 @@ export type FactoryActionKind = 'prepare' | 'start' | 'retry' | 'push' | 'publis
 export interface FactoryRequest { kind: FactoryActionKind; target: string; tokens?: number; budgetScope?: 'run' | 'day' }
 
 export interface FactoryActionPresentation {
+  baseCommit?: string;
   issue?: { id: string; title: string };
   pullRequest?: { number: number; base: string };
   commit?: string;

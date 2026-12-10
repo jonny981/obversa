@@ -44,7 +44,7 @@ export async function serveOwnerQueue(binding: {
   overview?(): Promise<OwnerQueueOverview>;
   overturn?(key:string,id:string,decision:string,instruction:string):Promise<void>;
   setProjectMerge?(id:string,enabled:boolean):Promise<void>;
-  action?(key: string, action: 'open' | 'restart' | 'stop' | 'undo-stop'): Promise<void>;
+  action?(key: string, action: 'open' | 'restart' | 'stop' | 'undo-stop' | 'merge'): Promise<void>;
   detail?(key: string): Promise<string | undefined>;
 }, options: { port?: number } = {}): Promise<Server> {
   let locale = Intl.DateTimeFormat().resolvedOptions().locale;
@@ -116,7 +116,7 @@ export async function serveOwnerQueue(binding: {
           if (!binding.setProjectMerge || typeof mergeAutomatically !== 'boolean') {res.writeHead(400).end();return;}
           await binding.setProjectMerge(key,mergeAutomatically);
         } else if (req.url === '/open' || action === 'open') await binding.open(key);
-        else if (binding.action && (action === 'restart' || action === 'stop' || action === 'undo-stop')) await binding.action(key, action);
+        else if (binding.action && (action === 'restart' || action === 'stop' || action === 'undo-stop' || action === 'merge')) await binding.action(key, action);
         else { res.writeHead(400).end('Unknown queue action.'); return; }
         res.writeHead(204).end();
       } else {

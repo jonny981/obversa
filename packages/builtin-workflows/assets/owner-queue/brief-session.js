@@ -23,7 +23,7 @@ window.briefSession = (() => {
     for(const row of pane.querySelectorAll('.plan-proposal'))row.disabled=busy || !connected || working || done || !!pending;
     $('#brief-interrupt').hidden=!working || !!pending;$('#brief-send').hidden=working;
     $('#brief-continue').hidden=snapshot?.status!=='interrupted';
-    $('#brief-continue').textContent=pending?'Retry saved decision':'Continue reply';
+    $('#brief-continue').textContent=pending?'Retry saved decision':snapshot?.retryOwnerMessage?'Retry message':'Continue reply';
   }
   function back() {
     if(returning)return; returning=true;
@@ -276,6 +276,17 @@ window.briefSession = (() => {
     const diff=facts.diff;
     const entries=facts.criteria?.entries||[];
     if(entries.length)criteria.append(el('h2','Criteria'));
+    if(facts.independentReview?.length){
+      const history=el('details','');
+      history.append(el('summary','Independent review'));
+      for(const group of facts.independentReview){
+        history.append(el('h3',group.source));
+        const list=el('ul','');
+        for(const finding of group.findings)list.append(el('li',finding));
+        history.append(list);
+      }
+      fields.append(history);
+    }
     const rank={open:0,unknown:1,met:2};
     for(const entry of [...entries].sort((a,b)=>rank[a.status]-rank[b.status])){
       const detail=el('details',''),summary=el('summary','');
@@ -599,7 +610,12 @@ window.briefSession = (() => {
     $('#brief-questions').replaceChildren(...questions.map(q=>{
       const li=el('li',''),wording=el('span','');inlineText(wording,q.text);
       if(q===next)li.classList.add('next-question');
-      li.append(el('span',q.settled?'✓ Settled':q===next?'Next':'○ Open'),wording);return li;
+      li.append(el('span',q.settled?'✓ Settled':q===next?'Next':'○ Open'),wording);
+      if(data.kind==='outcome'){
+        if(q.recommendation)li.append(el('p','Recommendation: '+q.recommendation));
+        if(q.reason)li.append(el('p',q.reason));
+      }
+      return li;
     }));
     $('#brief-questions-section').hidden=!questions.length || !!data.brief;
     structuredBrief(data);
@@ -614,13 +630,14 @@ window.briefSession = (() => {
       }
     }
     if(data.briefError)notice(data.briefError);
-    const log=$('#brief-history'), follow=log.scrollHeight-log.scrollTop-log.clientHeight<80;
+    const log=$('#brief-history'), activity=$('#brief-activity'), follow=log.scrollHeight-log.scrollTop-log.clientHeight<80;
     const known=new Map([...log.querySelectorAll('article')].map(n=>[n.dataset.id,n]));
     for(const [id,article] of known)if(!messages.some(msg=>msg.id===id))article.remove();
     let received=false;
     for(const msg of messages){
       let n=known.get(msg.id);
       if(!n){n=window.sessionChat.message(msg,'Agent');log.append(n);}
+      n.hidden=!!data.retryOwnerMessage && msg===messages.at(-1) && (!msg.text || msg.text==='Not logged in · Please run /login');
       const body=n.querySelector('.message-body') ?? n.children[1]; body.className='message-body';
       const references=data.brief?.references || [],display=data.brief?ownerReply(msg,references):msg;
       if(body.dataset.text!==display.text){window.sessionChat.write(body,display,id=>{
@@ -646,7 +663,7 @@ window.briefSession = (() => {
         };n.append(receipt);
       }
     }
-    const activity=$('#brief-activity'), agent=log.querySelector('article[data-role="assistant"]:last-of-type');
+    const agent=log.querySelector('article[data-role="assistant"]:last-of-type');
     if(agent)agent.firstElementChild.after(activity);
     if(data.status!=='working')activity.hidden=true;
     else {activity.hidden=false;replaceText(activity,data.activity || data.error || 'Writing a reply…');}
@@ -655,7 +672,7 @@ window.briefSession = (() => {
     if(confirming==='send-back' && $('#brief-confirm').open && confirmedMessage!==messages.findLast(msg=>msg.role==='owner')?.id){
       $('#brief-confirm-text').textContent='Your last message changed. Review the new instruction before sending back.';$('#brief-confirm-submit').disabled=true;
     }
-    if(data.error && data.status==='interrupted'){notice(data.error);if(!data.pendingDecision)$('#brief-menu').open=true;}
+    if(data.error && data.status==='interrupted'){notice(data.retryOwnerMessage?(data.error.includes('EEXIST')?'Your message is saved. Retry it to continue.':'Claude could not sign in. Your message is saved.'):data.error);if(!data.pendingDecision)$('#brief-menu').open=true;}
     if(was?.status==='working' && data.status==='idle' && !pane.querySelector('dialog[open]') && !input.closest('[inert]') && (!matchMedia('(max-width:899px)').matches || pane.dataset.tab==='chat'))input.focus({preventScroll:true});
     controls();
     if(['agreed','stopped','approved','sent-back'].includes(data.status)){

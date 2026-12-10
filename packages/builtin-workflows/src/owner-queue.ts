@@ -1,6 +1,6 @@
 import type { CallbackRequest } from '@obversa/runtime';
 
-export type OwnerQueueAction = 'open' | 'restart' | 'stop' | 'undo-stop';
+export type OwnerQueueAction = 'open' | 'restart' | 'stop' | 'undo-stop' | 'merge';
 export interface OwnerQueueSession {
   readonly state: 'opening' | 'open' | 'unfinished' | 'crashed' | 'launch-failed';
   readonly command: string;
@@ -21,16 +21,17 @@ export interface OwnerDecisionFacts {
   pendingOverrides?: readonly string[];
 }
 export interface OwnerQueueRowFacts {
+  independentReview?: readonly {source:string; findings:readonly string[]}[];
   decisions?: OwnerDecisionFacts;
   diff?: {files:number; added:number; removed:number; entries:readonly {path:string; previousPath?:string; added:number|null; removed:number|null}[]};
   builds?: number;
   reviewRounds?: number;
   elapsedMs?: number;
-  criteria?: {met:number; total:number; entries:readonly {id:string;label?:string;status:'met'|'open'|'unknown';evidence?:readonly string[]}[]};
+  criteria?: {met:number; total:number; entries:readonly {id:string;label?:string;proofAsked?:string;status:'met'|'open'|'unknown';evidence?:readonly string[]}[]};
   unresolved?: number;
   checks?: 'passed' | 'failed';
   branch?: string;
-  pr?: {number:number; url:string; state:'open'|'merged'|'closed'|'draft'};
+  pr?: {number:number; url:string; state:'open'|'merged'|'closed'|'draft'; head?:string; base?:string; baseCurrent?:boolean; mergeable?:'mergeable'|'conflicting'|'unknown'; checks?:'passed'|'pending'|'failed'};
   plan?: {revise?:number; drop?:number; new?:number; source:string};
   priority?: string;
   labels?: readonly string[];
@@ -55,10 +56,11 @@ interface IssueRow {
 }
 export interface WaitingOwnerQueueItem extends IssueRow {
   readonly status: 'waiting';
-  readonly kind: 'brief' | 'plan' | 'outcome';
+  readonly kind: 'brief' | 'plan' | 'outcome' | 'merge';
   /** Owner questions on a brief or proposed changes on a plan. */
   readonly questions?: number;
   readonly firstQuestion?: string;
+  readonly ownerQuestions?: readonly {question:string; recommendation?:string; reason?:string; evidence?:string}[];
   /** Only present if the delivered outcome recorded an explicit count. */
   readonly unresolved?: number;
   /** Identifies this exact session, including its project when multiple projects are combined. */

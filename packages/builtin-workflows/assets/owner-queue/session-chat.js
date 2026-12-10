@@ -10,6 +10,8 @@ window.sessionChat=(()=>{
   function write(body,msg,cite){
     body.replaceChildren();
     if(msg.role==='owner'){body.append(node('p',msg.text));return;}
+    if(msg.builderContext==='session')body.append(node('p','From the builder’s conversation.'));
+    if(msg.builderContext==='summary')body.append(node('p','Continuing from the builder’s saved summary.'));
     let list,paragraph,code;
     function inline(parent,line){
       const tokens=/\[record:([^\]\n]+)\]|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*|`([^`\n]+)`/g;

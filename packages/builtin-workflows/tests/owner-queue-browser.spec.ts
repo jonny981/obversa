@@ -98,7 +98,10 @@ it.skipIf(!executablePath && !process.env.OBVERSA_BROWSER_REQUIRED)(
       const address=server.address();
       if (!address || typeof address==='string') throw Error('Expected local server');
       const url='http://127.0.0.1:'+address.port;
-      const context=await browser.newContext(), page=await context.newPage(), other=await context.newPage();
+      const context=await browser.newContext();
+      // These checks cover the list layout; the board is the default on a wide screen.
+      await context.addInitScript(()=>localStorage.setItem('owner-queue:view','list'));
+      const page=await context.newPage(), other=await context.newPage();
       await Promise.all([page.goto(url,{waitUntil:'domcontentloaded'}),other.goto(url,{waitUntil:'domcontentloaded'})]);
       await page.getByRole('button',{name:'Open Brief for ONE'}).waitFor();
       await page.keyboard.press('j');
@@ -137,6 +140,7 @@ it.skipIf(!executablePath && !process.env.OBVERSA_BROWSER_REQUIRED)(
       const address = server.address();
       if (!address || typeof address === 'string') throw Error('Expected local server');
       const page = await browser.newPage();
+      await page.addInitScript(()=>localStorage.setItem('owner-queue:view','list'));
       await page.goto('http://127.0.0.1:' + address.port);
       const groups = page.locator('#waiting .project-group');
       await groups.first().waitFor();
@@ -301,6 +305,14 @@ it.skipIf(!executablePath && !process.env.OBVERSA_BROWSER_REQUIRED)('keeps a rou
   try {
     const address=server.address();if(!address||typeof address==='string')throw Error('Missing local address');
     const page=await browser.newPage();await page.goto('http://127.0.0.1:'+address.port);
+    // On a wide screen the queue is a board: details open in a panel beside the cards and close again.
+    expect(await page.evaluate(()=>document.documentElement.dataset.view)).toBe('board');
+    await page.getByLabel('Decided for you on EX-42').click();
+    const panel=page.locator('.row-more[open] > .row-panel');
+    expect(await panel.evaluate(node=>getComputedStyle(node).position)).toBe('fixed');
+    await panel.getByRole('button',{name:'Close'}).click();
+    expect(await page.locator('.row-more[open]').count()).toBe(0);
+    await page.getByRole('button',{name:'List'}).click();
     const toggle=page.getByLabel('Decided for you on EX-42');await toggle.waitFor();
     expect(await page.getByText('Existing exports use it.').isVisible()).toBe(false);
     await toggle.click();await page.getByText('Export example').click();
@@ -310,3 +322,35 @@ it.skipIf(!executablePath && !process.env.OBVERSA_BROWSER_REQUIRED)('keeps a rou
     await page.locator('dialog[open]').waitFor({state:'hidden'});expect(instruction).toBe('Use the customer label.');
   }finally{await browser.close();await new Promise<void>(resolve=>server.close(()=>resolve()));}
 },30000);
+
+it.skipIf(!executablePath && !process.env.OBVERSA_BROWSER_REQUIRED)('keeps Open separate from Merge and waits for the host to confirm a slow merge',async()=>{
+  const base={id:'LAB-10',title:'Checked change',since:'2026-12-10T10:00:00Z'};
+  const openRow:OwnerQueueItem={...base,id:'LAB-9',title:'Review this outcome',status:'waiting',kind:'outcome',key:'outcome',actions:['open']};
+  const mergeRow:OwnerQueueItem={...base,status:'waiting',kind:'merge',key:'checked-head-and-base',actions:['merge']};
+  const opened:string[]=[],merges:string[]=[];
+  let merged=false;
+  const server=await serveOwnerQueue({
+    list:async()=>[openRow,merged?{...base,status:'done'}:mergeRow],
+    open:async key=>{opened.push(key);},
+    action:async(key,action)=>{
+      if(action!=='merge'||key!==mergeRow.key)throw Error('Wrong merge request.');
+      merges.push(key);
+      await new Promise(resolve=>setTimeout(resolve,2300));
+      merged=true;
+    },
+  },{port:0});
+  const browser=await chromium.launch({executablePath});
+  try{
+    const address=server.address();if(!address||typeof address==='string')throw Error('Queue has no address.');
+    const page=await browser.newPage();await page.goto('http://127.0.0.1:'+address.port);
+    await page.locator('[data-row=outcome] .title').click();
+    await page.getByText('Opened LAB-9 in your terminal.',{exact:true}).waitFor();
+    expect(opened).toEqual(['outcome']);expect(merges).toEqual([]);
+    const button=page.getByRole('button',{name:'Merge',exact:true});
+    expect(await button.count()).toBe(1);
+    await button.click();
+    await page.getByText('Request saved for LAB-10.',{exact:true}).waitFor();
+    await page.locator('#done .title').filter({hasText:base.title}).waitFor();
+    expect(merges).toEqual([mergeRow.key]);expect(await button.count()).toBe(0);
+  }finally{await browser.close();server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));}
+},30_000);

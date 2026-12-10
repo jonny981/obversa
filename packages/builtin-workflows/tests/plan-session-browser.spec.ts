@@ -70,7 +70,7 @@ browserTest('reviews saved plan proposals individually and asks again only when 
     };
     const choices = async () => (await (await sessions('plan'))?.snapshot())?.plan?.choices;
     await page.goto(origin);
-    await page.getByRole('button', { name: 'Open Plan change for LAB-20' }).click();
+    await page.locator('[data-row=plan] .title').click();
     await page.waitForURL('**/session/plan');
     const cards = page.locator('#plan-proposals fieldset');
     await cards.nth(0).getByText(/Date detail is missing\./).waitFor();
