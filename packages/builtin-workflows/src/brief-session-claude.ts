@@ -1,9 +1,12 @@
+import { isAbsolute } from 'node:path';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import type { BriefExecution, BriefTurn, BriefTurnInput } from './brief-session.js';
+import { MissingBuilderSessionError, type BriefExecution, type BriefTurn, type BriefTurnInput } from './brief-session.js';
 
 /** One print-mode CLI process per turn, continuing the signed-in CLI session. */
 export function claudeBriefTurn(options: {
+  /** Enable only inside a host sandbox that allows writes to the single draft. */
+  allowDraftEdits?: boolean;
   executable?: string;
   args?: readonly string[] | ((input: BriefTurnInput) => readonly string[]);
   env?: NodeJS.ProcessEnv;
@@ -18,7 +21,14 @@ export function claudeBriefTurn(options: {
     if (options.standingInstructionsFile) preferences.push('--append-system-prompt-file', options.standingInstructionsFile);
     if (input.settings) preferences.push('--model', input.settings.model, '--effort', input.settings.effort);
     const reserved = new Set(preferences.filter((_,i)=>i%2===0));
-    const scopes = scoped ?? [
+    const editDraft = input.readOnlyCode && options.allowDraftEdits;
+    if (editDraft && (!isAbsolute(input.artifactPath) || /[^a-zA-Z0-9._ /-]/u.test(input.artifactPath))) throw Error('Expected a literal absolute draft path.');
+    const tools = editDraft ? 'Read,Grep,Glob,Edit,Write' : 'Read,Grep,Glob';
+    const allowed = editDraft ? 'Read,Grep,Glob,Edit(/' + input.artifactPath + '),Write(/' + input.artifactPath + ')' : tools;
+    const scopes = input.readOnlyCode ? [
+      '--restricted', '--tools', tools, '--allowedTools', allowed, '--strict-mcp-config', '--permission-mode', 'dontAsk',
+      ...(scoped ?? []).flatMap((arg, i, args) => arg === '--add-dir' && args[i+1] && !args[i+1]!.startsWith('-') ? [arg,args[i+1]!] : []),
+    ] : scoped ?? [
       ...(options.userSettingsFile ? ['--restricted'] : ['--setting-sources','project']), '--tools', '', '--strict-mcp-config', '--permission-mode', 'dontAsk',
     ];
     if (scopes.some(arg => reserved.has(arg.split('=',1)[0]!))) throw Error('Conversational settings may only be supplied once.');
@@ -87,6 +97,8 @@ export function claudeBriefTurn(options: {
           }
         }
         if (frame.type === 'assistant') {
+          if (frame.error === 'authentication_failed' || (frame.message?.model === '<synthetic>' && frame.message.content?.some((part:{text?:string}) => part.text === 'Not logged in · Please run /login')))
+            throw Error('Claude is not signed in.');
           for (const content of frame.message?.content ?? []) {
             if (content.type === 'text' && typeof content.text === 'string' && content.text) {
               answeredBy(frame.message.model);
@@ -97,6 +109,10 @@ export function claudeBriefTurn(options: {
           currentModel = undefined;
         }
         if (frame.type === 'result') {
+          if (input.resume && !sawInit && frame.session_id === input.sessionId && frame.is_error && frame.num_turns === 0 &&
+              frame.errors?.includes('No conversation found with session ID: ' + input.sessionId)) {
+            throw new MissingBuilderSessionError('Claude could not find the saved conversation.');
+          }
           if (frame.is_error || frame.subtype !== 'success') throw Error('Claude could not finish this turn.');
           sawResult = true;
         }

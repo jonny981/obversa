@@ -80,6 +80,7 @@ export const defineJob = (job: Project & { readonly kind: 'loop' }) => job;
 
 export interface ProjectSettings {
   /** Load the already-reviewed patch for this pending outcome, when the host has it. */
+  readonly sessionAgent?: (request:CallbackRequest)=>Promise<import('./ticket-session.js').IssueSessionAgent | undefined>;
   readonly sessionDiff?: (request: CallbackRequest) => Promise<string | undefined>;
   readonly sessionPrompt?: string;
   readonly sessionOutcome?: (request: CallbackRequest) => Promise<string | undefined>;
@@ -115,6 +116,11 @@ export type BindProject = {
 };
 
 export interface ProjectConfig {
+  /** Resume only this previously admitted issue after its owner answers. */
+  resumeTicket?: string;
+  initialBuilderTree?: (ticket:string)=>{base:string;tree:string}|undefined;
+  initialBuilderSession?: (ticket: string) => string | undefined;
+  outcomeBuilderSession?: TicketDeliveryConfig['outcomeBuilderSession'];
   /** Serve the runtime monitor during each project plan review. */
   readonly monitor?: boolean;
   /** Already-rendered project context for a nested issue workflow. */
@@ -578,6 +584,7 @@ export async function runProject(workflowUrl: string | URL, config: ProjectConfi
       ? item.blockers.every(blocker => resolved(blocker.state))
       : !item.blockedBy?.some(blocker => !record.completed.has(blocker));
     for (;;) {
+      if (config.resumeTicket && (!record.pending.has(config.resumeTicket) || attempted.has(config.resumeTicket))) break;
       const held = new Set<string>();
       for (const saved of record.plans.values()) {
         if (saved.declaration !== declarationId || !project.planReview) throw Error('Restore the workflow to finish the pending project plan review');
@@ -620,10 +627,10 @@ export async function runProject(workflowUrl: string | URL, config: ProjectConfi
         if (writes.length) dispatch?.changed();
       }
       // Interrupted work resumes first. A parked ticket rejoins ordinary priority ordering when answered.
-      let pending = [...record.pending.values()].find(item => !item.parked && !held.has(item.id) && !attempted.has(item.id));
+      let pending = [...record.pending.values()].find(item => (!config.resumeTicket || item.id === config.resumeTicket) && !item.parked && !held.has(item.id) && !attempted.has(item.id));
       const available = [];
       for (const item of record.pending.values()) {
-        if (!item.parked || held.has(item.id)) continue;
+        if ((config.resumeTicket && item.id !== config.resumeTicket) || !item.parked || held.has(item.id)) continue;
         const { summary, requestId } = item.parked;
         const inbox = requestId ? issueInboxes.get(item.id) ?? (config.host.approvals
           ? await config.host.approvals(item.id) : (await config.host.open(item.id, project.base)).callbacks) : undefined;
@@ -663,7 +670,7 @@ export async function runProject(workflowUrl: string | URL, config: ProjectConfi
         }
         if (project.ordered) ready = orderProjectTickets(ready, snapshot!, record.completed);
         value = ready.find(item =>
-          !held.has(item.id) && !record.completed.has(item.id) && (!record.pending.has(item.id) || resumable.has(item.id)) && !attempted.has(item.id) && !deferred.has(item.id) &&
+          (!config.resumeTicket || item.id === config.resumeTicket) && !held.has(item.id) && !record.completed.has(item.id) && (!record.pending.has(item.id) || resumable.has(item.id)) && !attempted.has(item.id) && !deferred.has(item.id) &&
           (project.ordered ? projectTicketUnblocked(item, snapshot!, record.completed) : project.decisions.ready || eligible(item)));
         if (!value) {
           if (snapshot && !pauses.length && !waitingIssues.size && !waitingPlans.size) {
@@ -765,6 +772,9 @@ export async function runProject(workflowUrl: string | URL, config: ProjectConfi
         execution = await config.runIssue({ ticket: ticket.id, brief: ticket.brief, ...(projectBrief !== undefined && { projectBrief }) });
       } else {
         const job = ticketDelivery({
+          initialBuilderSession: config.initialBuilderSession?.(ticket.id),
+          initialBuilderTree: config.initialBuilderTree?.(ticket.id),
+          outcomeBuilderSession: config.outcomeBuilderSession,
           ...(projectBrief !== undefined && { projectBrief }),
           ...(project.issue && { issue: project.issue }), ticket: ticket.id, brief: ticket.brief, destination, loop: project.loop, decisions: project.decisions, decisionOutputs, names: project.names,
           projectRules: config.projectRules, openItems: config.openItems,

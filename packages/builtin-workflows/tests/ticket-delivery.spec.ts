@@ -527,7 +527,7 @@ it('runs the build block alone from a saved brief and returns its checked commit
   expect(f.land).not.toHaveBeenCalled();
 });
 
-it('resumes the same builder and leads with the saved owner instruction after a queued send-back', async () => {
+it.each([false,true])('resumes the same builder and leads with the saved owner instruction after a queued send-back (compacted %s)', async compacted => {
   const f = await fixture();
   const { dag } = await import('../src/ticket-project.js');
   const { reviewTicketOutcome } = await import('../src/ticket-session.js');
@@ -535,10 +535,15 @@ it('resumes the same builder and leads with the saved owner instruction after a 
   const inbox = ticketInbox(join(f.dir, 'records'), 'private');
   const session = await inbox(f.config.ticket);
   const body = seat({ ...f.builder, async run(...args) {
-    return { ...await f.builder.run(...args), sessionHandle: 'saved-ticket-session' };
+    return { ...await f.builder.run(...args), sessionHandle: args[0].sessionHandle!, sessionContext: { usedTokens: 95, limitTokens: 100 } };
   } }, 'builder');
   const reviewer = scriptedEngine('reader', [() => '{"findings":[]}']);
-  const job = ticketDelivery({ ...f.config, issue: ({ build, queueOutcome }) => dag(build, queueOutcome),
+  const job = ticketDelivery({ ...f.config, initialBuilderSession:'agreed-brief-session',
+    outcomeBuilderSession: (candidate, instruction) => {
+      expect(candidate.ticket).toBe(f.config.ticket);
+      expect(instruction).toBe('Rename the output to match the brief.');
+      return compacted ? 'outcome-from-builder-summary' : undefined;
+    }, issue: ({ build, queueOutcome }) => dag(build, queueOutcome),
     loop: { ...f.config.loop, body, review: seat(reviewer, 'reader'), commit: true },
     checkpoint: async candidate => commitTree(f, candidate.tree, [candidate.base]),
     signoff: (candidate, evidence, ctx) => reviewTicketOutcome(candidate, evidence, 'outcome', ctx) });
@@ -551,7 +556,8 @@ it('resumes the same builder and leads with the saved owner instruction after a 
     { decision: 'send_back', instructions })).ok).toBe(true);
   const restart = await inbox(f.config.ticket);
   statusOf(await run(job, { ...restart, cwd: f.cwd, onCallback: 'exit', resume: true })).toBe('paused');
-  expect(f.builder.calls.map(request => request.sessionHandle)).toEqual([null, 'saved-ticket-session']);
+  expect(f.builder.calls.map(request => request.sessionHandle)).toEqual(['agreed-brief-session', compacted ? 'outcome-from-builder-summary' : 'agreed-brief-session']);
+  expect(f.builder.calls.every(request=>request.requireSessionContinuation)).toBe(true);
   const prompt = f.builder.calls[1]!.prompt;
   expect(prompt.indexOf(instructions)).toBeGreaterThanOrEqual(0);
   expect(prompt.indexOf(instructions)).toBeLessThan(prompt.indexOf('Work in the assigned worktree'));
@@ -1525,11 +1531,13 @@ it('charges a regressed green check and reports the last failure beside unresolv
 
 it('asks for missing proof three times before sending it to the owner',async()=>{
   const f=await fixture();
-  const job=ticketDelivery({...f.config,obligationReview:{async doneList(){return [{id:'release',text:'Include a version entry'}];},
-    async assess(){return {defects:[],notes:[],examined:['release'],missingEvidence:[{id:'release',evidence:'No release entry in the checked file'}]};}}});
+  const job=ticketDelivery({...f.config,obligationReview:{async doneList(){return [{id:'release',text:'For each reading, supply a receipt or mark the mapping unproved.\nProof parts: [{"part":"Supply proof or mark the mapping unproved","report":true}]'}];},
+    async assess(){return {defects:[],notes:[],examined:['release'],missingEvidence:[{id:'release',evidence:'Two readings have no receipt'}]};}}});
   f.signoff.mockResolvedValue({status:'paused'});
   statusOf(await run(job,{cwd:f.cwd})).toBe('paused');
   expect(f.builder.calls).toHaveLength(4);
+  expect(f.builder.calls[1]!.prompt.split('\n').filter(line=>line.startsWith('Written alternative:'))).toEqual(['Written alternative: mark the mapping unproved.']);
+  expect(f.builder.calls[1]!.prompt).toContain('Quote the required passages in your report, name each required entry, and give the record paths.');
   const [checked,question]=f.signoff.mock.calls[0]!;
   expect(question.split('\n')[0]).toBe('1 obligation unresolved');
   expect(question).toContain('Missing evidence on tree '+checked.tree);
@@ -1914,4 +1922,44 @@ it('freezes the proof parts once, repairs an omitted report entry and resumes th
   expect(await readFile(options.recordTo,'utf8')).toContain('Name the checked methods.');
   statusOf(await run(ticketDelivery(config),{...options,resume:true})).toBe('pass');
   expect(doneList).toHaveBeenCalledOnce();expect(body.calls).toHaveLength(2);
+});
+
+it('runs checks and independent review again when the owner approves code edited in the outcome conversation',async()=>{
+  const f=await fixture();
+  const {reviewTicketOutcome}=await import('../src/ticket-session.js');
+  const {ticketInbox}=await import('../src/ticket-inbox.js');
+  const inbox=ticketInbox(join(f.dir,'records'),'editable');
+  const session=await inbox(f.config.ticket);
+  const reader=scriptedEngine('reader',[()=> '{"findings":[]}']);
+  const job=ticketDelivery({...f.config,outcomeBuilderSession:()=>undefined,
+    loop:{...f.config.loop,review:seat(reader,'reader'),commit:true},
+    checkpoint:async candidate=>commitTree(f,candidate.tree,[candidate.base]),
+    signoff:(candidate,evidence,ctx)=>reviewTicketOutcome(candidate,evidence,'outcome',ctx)});
+  statusOf(await run(job,{...session,cwd:f.cwd,onCallback:'exit'})).toBe('paused');
+  const [old]=await session.callbacks.listPending();
+  await writeFile(join(f.cwd,'owner-edit.txt'),'Keep the owner’s change.');
+  const claim=await session.callbacks.claim(old!.requestId,'owner');
+  if(!claim.ok)throw Error('Could not claim the outcome');
+  expect((await session.callbacks.submit(old!.requestId,claim.claimToken,'owner',old!.digest,{decision:'approve'})).ok).toBe(true);
+  statusOf(await run(job,{...await inbox(f.config.ticket),cwd:f.cwd,onCallback:'exit',resume:true})).toBe('paused');
+  const [fresh]=await session.callbacks.listPending();
+  expect(fresh!.digest).not.toBe(old!.digest);
+  expect(reader.calls).toHaveLength(2);
+  expect(f.git('-C',f.cwd,'show',(fresh!.input as {tree:string}).tree+':owner-edit.txt')).toBe('Keep the owner’s change.');
+  expect(f.land).not.toHaveBeenCalled();
+});
+
+it.each([true,false])('reviews brief-session edits only when their saved tree matches (matches %s)',async matches=>{
+ const f=await fixture();
+ await writeFile(join(f.cwd,'from-brief.txt'),'agreed edit');
+ const {workspaceTree}=await import('@obversa/runtime');
+ const tree=await workspaceTree({cwd:f.cwd});if(!tree)throw Error('Missing fixture tree.');
+ const initialBuilderTree={base:f.git('-C',f.cwd,'rev-parse','HEAD'),tree};
+ if(!matches)await writeFile(join(f.cwd,'from-brief.txt'),'different edit');
+ const result=await run(ticketDelivery({...f.config,initialBuilderTree}),{cwd:f.cwd});
+ if(!matches){expect(result.outcome.status).toBe('fail');expect(f.builder.calls).toHaveLength(0);return;}
+ statusOf(result).toBe('pass');
+ const candidate=f.land.mock.calls[0]![0];
+ expect(f.git('-C',f.cwd,'show',candidate.tree+':from-brief.txt')).toBe('agreed edit');
+ expect(f.reader.calls.length).toBeGreaterThan(0);
 });

@@ -15,11 +15,17 @@ export interface BriefSessionSource {
   title: string; issueId?: string; cwd: string; artifactPath: string; initialArtifact?: string; instructions: string;
   questions: readonly BriefQuestion[];
   structuredBrief?: StructuredBriefSources;
+  briefAnswers?: {
+    read(): Record<string, QuestionDecision> | undefined;
+    write(answers: Record<string, QuestionDecision>): void;
+  };
   proposals?: readonly ProjectChange[];
   proposalDestination?: string;
   proposalLabels?: readonly (string | null)[];
   proposalBefore?: readonly ({title: string; brief: string} | null)[];
   questionsForArtifact?(artifact: string): readonly BriefQuestion[];
+  keepBriefSession?: boolean;
+  builderConversation?: { sessionId: string; summary?: string } | { summary: string };
   claudeSessionId?: string;
   kind?: 'brief' | 'outcome' | 'plan';
   facts?: OwnerQueueRowFacts;
@@ -38,6 +44,7 @@ export interface BriefExecution {
 export interface BriefMessage {
   id: string; role: 'owner' | 'assistant'; text: string; edit?: BriefEdit;
   steps?: readonly {label:string;detail?:string}[];
+  builderContext?: 'session' | 'summary';
   canEdit?: boolean;
   canRetry?: boolean;
   execution?: BriefExecution;
@@ -72,13 +79,15 @@ export interface BriefSessionSnapshot {
   questions: readonly (BriefQuestion & { settled: boolean })[];
   messages: readonly BriefMessage[];
   status: 'idle' | 'working' | 'interrupted' | FinalStatus;
+  retryOwnerMessage?: boolean;
   pendingDecision?: Decision;
   activity?: string;
   error?: string;
 }
 export type BriefTurnInput = Pick<BriefSessionSource, 'cwd' | 'instructions' | 'artifactPath'> & {
-  sessionId: string; resume: boolean; text: string; settings?: ConversationSelection; operation?: 'continue' | 'edit' | 'retry';
+  readOnlyCode?: boolean; sessionId: string; resume: boolean; text: string; settings?: ConversationSelection; operation?: 'continue' | 'edit' | 'retry';
 };
+export class MissingBuilderSessionError extends Error {}
 export type BriefTurnEvent = { type: 'text'; text: string } | { type: 'activity'; text: string; detail?: string } | { type: 'started' } | {type:'execution';execution:BriefExecution};
 export type BriefTurn = (input: BriefTurnInput, emit: (event: BriefTurnEvent) => void, signal: AbortSignal) => Promise<void>;
 export interface BriefFinish {
@@ -87,6 +96,7 @@ export interface BriefFinish {
   structured?: { source: string; answers: Record<string, QuestionDecision> };
   instruction?: string;
   messageId?: string;
+  builderSessionId?: string;
   prEdit?: PrEdit;
 }
 export interface BriefSession {
@@ -110,6 +120,7 @@ export interface BriefSession {
 }
 interface Saved {
   snapshot: BriefSessionSnapshot;
+  builderContext?: 'session' | 'summary';
   claude: { id: string; started: boolean };
   requests: Record<string, string>;
   lastText?: string;
@@ -166,6 +177,12 @@ export function createBriefSessions(options: {
       const last = messages.at(-1);
       const allowed = owner >= 0 && last?.role === 'assistant' && state.snapshot.status !== 'working' &&
         !finished(state) && !state.intent && (options.canReplay?.(messages.slice(owner + 1)) ?? true);
+      delete state.snapshot.retryOwnerMessage;
+      if (allowed && state.snapshot.status==='interrupted' && !last.edit && !last.steps?.length &&
+          ((source?.keepBriefSession && source.claudeSessionId && !last.text && state.snapshot.error?.includes('EEXIST: file already exists') && state.snapshot.error.endsWith("/session-id'")) || state.snapshot.error==='Could not finish the reply. Claude is not signed in.' ||
+          (last.text==='Not logged in · Please run /login' && state.snapshot.error==='Could not finish the reply. Claude could not finish this turn.'))) {
+        state.snapshot.retryOwnerMessage=true;
+      }
       for (const message of messages) {
         delete message.canEdit;
         delete message.canRetry;
@@ -232,6 +249,9 @@ export function createBriefSessions(options: {
     function refreshBrief(state: Saved, text: string) {
       const sources = source?.structuredBrief;
       if (!sources) return;
+      const sharedAnswers = source?.briefAnswers?.read();
+      if (sharedAnswers) state.answers = sharedAnswers;
+      else if (state.answers) source?.briefAnswers?.write(state.answers);
       const { brief, questions } = readStructuredBrief(text, sources, state.answers);
       state.snapshot.brief = brief;
       state.snapshot.questions = questions;
@@ -314,6 +334,19 @@ export function createBriefSessions(options: {
         ...question, settled: recorded?.find(row => row.id === question.id)?.settled ?? question.settled ?? false,
       }));
     }
+    function attachBuilder(state: Saved): boolean {
+      const builder = source?.kind === 'outcome' && source.builderConversation;
+      if (!builder || !['idle', 'interrupted'].includes(state.snapshot.status)) return false;
+      if (state.builderContext === 'summary' || (state.builderContext === 'session' && 'sessionId' in builder)) return false;
+      if ('sessionId' in builder) {
+        state.claude = {id: builder.sessionId, started: true};
+        state.builderContext = 'session';
+      } else {
+        state.claude = {id: randomUUID(), started: false};
+        state.builderContext = 'summary';
+      }
+      return true;
+    }
     function readState(): Saved {
       const content = read(file);
       if (content !== undefined) {
@@ -336,7 +369,11 @@ export function createBriefSessions(options: {
           state.intent = undefined;
           state.snapshot = { ...state.snapshot, status: 'idle', pendingDecision: undefined, error: undefined };
         }
-        if ((!active.has(file) && refresh(state)) || dead || reopened) save(state);
+        const savedBriefId=source?.keepBriefSession && (source.kind ?? 'brief')==='brief' && source.claudeSessionId;
+        const restoredBrief=!!savedBriefId && savedBriefId!==state.claude.id && ['idle','interrupted'].includes(state.snapshot.status);
+        if(restoredBrief)state.claude={id:savedBriefId,started:true};
+        const attached = attachBuilder(state);
+        if ((!active.has(file) && refresh(state)) || restoredBrief || attached || dead || reopened) save(state);
         return shownSettings(replyActions(state));
       }
       const initial = available();
@@ -353,6 +390,7 @@ export function createBriefSessions(options: {
         artifact: { text, revision }, messages: [], status: 'idle',
         questions: initialQuestions(initial, text),
       }, claude: { id: initial.claudeSessionId ?? randomUUID(), started: !!initial.claudeSessionId }, requests: {}, ...(pr && { pr }) };
+      attachBuilder(state);
       refreshPlan(state);
       refreshBrief(state, text);
       if (initial.kind === 'outcome' || initial.kind === 'plan') save(state);
@@ -375,6 +413,7 @@ export function createBriefSessions(options: {
       if (text !== undefined && (!text.trim() || text.length > 64_000)) throw Error('Enter a message of up to 64,000 characters.');
       const previous = state.snapshot.messages;
       const lastOwner = previous.findLastIndex(message => message.role === 'owner');
+      if (!change && text===undefined && state.snapshot.retryOwnerMessage) change={kind:'retry',messageId:previous.at(-1)!.id};
       if (change) {
         const target = change.kind === 'edit' ? previous[lastOwner] : previous.at(-1);
         if (!target || target.id !== change.messageId) throw Error('Choose the latest message.');
@@ -393,11 +432,12 @@ export function createBriefSessions(options: {
       ].join('\n');
       const prompt = selected || ((text === undefined || change?.kind === 'retry') ? state.lastPrompt ?? ownerText : ownerText);
       const earlier = change ? previous.slice(0, lastOwner) : previous;
-      if (change) state.claude = { id: randomUUID(), started: false };
+      const sameConversation = state.builderContext || ((binding.kind ?? 'brief') === 'brief' && binding.keepBriefSession);
+      if (change && !sameConversation) state.claude = { id: randomUUID(), started: false };
       const configured = state.snapshot.settings;
       const turnSettings = configured?.model && configured.effort ? {model:configured.model,effort:configured.effort} : undefined;
       const controller = new AbortController();
-      const assistant: BriefMessage = { id: randomUUID(), role: 'assistant', text: '' };
+      const assistant: BriefMessage = { id: randomUUID(), role: 'assistant', text: '', ...(state.builderContext && {builderContext: state.builderContext}) };
       const original = state.snapshot.artifact.text;
       let changes = 0;
       const logEdit = () => {
@@ -430,14 +470,16 @@ export function createBriefSessions(options: {
         try { if (logEdit()) save(state); } catch { controller.abort(); }
       }, 300);
       tick.unref();
-      const reply = Promise.resolve().then(() => options.turn({
-        sessionId: state.claude.id, resume, text: text === undefined && resume ? 'Continue your interrupted reply to my last message.' : prompt,
+      const runTurn = (resume: boolean) => options.turn({
+        sessionId: state.claude.id, resume, text: !change && text === undefined && resume ? 'Continue your interrupted reply to my last message.' : prompt,
         operation: change?.kind ?? (text === undefined ? state.lastReplay ?? 'continue' : undefined),
         cwd: binding.cwd,
+        ...(state.builderContext && {readOnlyCode: true}),
         ...(turnSettings && {settings:turnSettings}),
-        instructions: binding.instructions + (binding.structuredBrief ?
+        instructions: binding.instructions + (change && sameConversation ? '\n\nThe owner is replacing the previous turn. Answer the owner message below in place of your previous reply.' : '') + (state.builderContext === 'summary' && !resume && binding.builderConversation && 'summary' in binding.builderConversation
+          ? '\n\nThe builder’s saved summary:\n' + binding.builderConversation.summary : '') + (binding.structuredBrief ?
           '\n\nCite saved passages with [record:ID], using only the supplied reference IDs. Propose answers for the owner to settle. Available references: ' +
-          JSON.stringify((binding.structuredBrief.references ?? []).map(({id,title})=>({id,title}))) : '') + (change && earlier.length ?
+          JSON.stringify((binding.structuredBrief.references ?? []).map(({id,title})=>({id,title}))) : '') + ((change || (state.builderContext === 'summary' && !resume)) && earlier.length ?
           '\n\nPrevious conversation (read-only context): ' + JSON.stringify(earlier.map(({role,text}) => ({role,text}))) : '') +
           (state.snapshot.brief ? '\n\nOwner-confirmed answers (authoritative for this turn): ' +
           JSON.stringify(state.snapshot.questions.filter(question => question.settled).map(({ id, text, answer }) => ({ id, text, answer }))) +
@@ -456,7 +498,17 @@ export function createBriefSessions(options: {
         }
         logEdit();
         save(state);
-      }, controller.signal)).then(() => {
+      }, controller.signal);
+      const reply = Promise.resolve().then(() => runTurn(resume)).catch(error => {
+        const summary = binding.builderConversation?.summary;
+        if (!(error instanceof MissingBuilderSessionError) || !resume || !state.builderContext || !summary ||
+            controller.signal.aborted || assistant.text || assistant.steps?.length || changes) throw error;
+        state.builderContext = 'summary';
+        assistant.builderContext = 'summary';
+        state.claude = {id: randomUUID(), started: false};
+        save(state);
+        return runTurn(false);
+      }).then(() => {
         state.claude.started = true;
         state.snapshot.status = controller.signal.aborted ? 'interrupted' : 'idle';
       }, error => {
@@ -525,6 +577,7 @@ export function createBriefSessions(options: {
       state.intent ??= { key, decision, artifact: state.snapshot.brief ? acceptedBrief(state.snapshot.brief, state.snapshot.questions) : artifact.text, revision: artifact.revision, openQuestions,
         ...(state.snapshot.brief && { structured: { source: artifact.text, answers: state.answers ?? {} } }),
         ...(state.snapshot.plan && {planAnswers: planAnswers(available().proposals!, state.snapshot.plan)}),
+        ...(decision === 'send-back' && state.builderContext && state.claude.started && {builderSessionId:state.claude.id}),
         ...(replacement && {instruction:input.instruction,messageId:input.messageId}), ...(owner && { instruction: input.instruction ?? owner.text, messageId: owner.id }), ...(prEdit && { prEdit }),
       };
       state.snapshot = { ...state.snapshot, status: 'working', activity: 'Saving your decision', pendingDecision: undefined, error: undefined };
@@ -631,6 +684,7 @@ export function createBriefSessions(options: {
         state.answers = { ...state.answers, [id]: {
           text: question.text, answer: value, dismissed: action === 'dismiss' || action === 'reopen' ? question.proposedAnswer ?? question.answer : undefined,
         } };
+        source?.briefAnswers?.write(state.answers);
         refreshBrief(state, state.snapshot.artifact.text);
         save(state);
         return state.snapshot;

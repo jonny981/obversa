@@ -191,9 +191,10 @@ async function openTicketPane(command: string, directory: string, focus: boolean
 }
 
 /** The session host validates and saves a decision before closing the discussion. */
-export async function joinTicketSession(directory: string, evidence: string, finish: (answer: Answer) => Promise<void>, promptUrl = new URL('../assets/ticket/prompts/session.md',import.meta.url), reviewedDiff?: string, ownerPage?: string): Promise<'pending' | void> {
+export type IssueSessionAgent = {cwd:string;executable:string;env:NodeJS.ProcessEnv;sessionId?:string;summary?:string;recordSendBack?:(sessionId:string,instruction:string)=>Promise<void>};
+export async function joinTicketSession(directory: string, evidence: string, finish: (answer: Answer) => Promise<void>, promptUrl = new URL('../assets/ticket/prompts/session.md',import.meta.url), reviewedDiff?: string, ownerPage?: string, agent?:IssueSessionAgent): Promise<'pending' | void> {
   return joinSession(directory,evidence,finish,promptUrl,reviewedDiff,ownerPage,{
-    command:'finish-outcome.md', parse:args=>finishOutcome('/finish '+args),
+    agent,record:async(id,answer)=>{if(answer.decision==='send_back')await agent?.recordSendBack?.(id,answer.instructions);},command:'finish-outcome.md', parse:args=>finishOutcome('/finish '+args),
     saved:answer=>answer.decision==='send_back'?'Recorded send-back: '+answer.instructions:'Recorded '+answer.decision+' for this outcome.',
   });
 }
@@ -231,7 +232,7 @@ export function joinPlanSession(directory:string,evidence:string,count:number,fi
 }
 
 async function joinSession<T>(directory:string,evidence:string,finish:(answer:T)=>Promise<void>,promptUrl:URL,
-  reviewedDiff:string|undefined,ownerPage:string|undefined,sessionType:{command:string;parse:(args:string)=>T;saved:(answer:T)=>string}):Promise<'pending'|void> {
+  reviewedDiff:string|undefined,ownerPage:string|undefined,sessionType:{agent?:IssueSessionAgent;record?:(id:string,answer:T)=>Promise<void>;command:string;parse:(args:string)=>T;saved:(answer:T)=>string}):Promise<'pending'|void> {
   if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error('Open the session in an interactive terminal.');
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const sessionEvidence = ownerPage ?? (reviewedDiff === undefined ? evidence :
@@ -239,34 +240,40 @@ async function joinSession<T>(directory:string,evidence:string,finish:(answer:T)
   if (reviewedDiff !== undefined) await writeFile(join(directory,'reviewed.diff'), reviewedDiff, { mode: 0o600 });
   await writeFile(join(directory, 'outcome.md'), sessionEvidence, { mode: 0o600 });
   const identityFile = join(directory, 'claude-session');
+  const issueAgent=sessionType.agent;
+  const cwd=issueAgent?.cwd??directory;
   let session: string;
   let resume = true;
-  try { session = await readFile(identityFile, 'utf8'); }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    session = randomUUID();
-    await writeFile(identityFile, session, { flag: 'wx', mode: 0o600 });
-    resume = false;
+  if(issueAgent?.sessionId){session=issueAgent.sessionId;}
+  else {
+    const file=issueAgent?join(directory,'builder-session'):identityFile;
+    try { session = await readFile(file, 'utf8'); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      session = randomUUID();
+      await writeFile(file, session, { flag: 'wx', mode: 0o600 });
+      resume = false;
+    }
   }
   const instructions = (await readFile(promptUrl,'utf8')).trim();
-  const prompt = reviewedDiff === undefined ? instructions : instructions +
-    '\n\nUse the reviewed.diff file in this session folder for the exact reviewed change.';
+  const prompt = [instructions,issueAgent && 'The issue checkout is '+cwd+'. The reviewed files are in '+directory+'.',issueAgent?.summary,reviewedDiff !== undefined && 'Read reviewed.diff for the exact reviewed change.'].filter(Boolean).join('\n\n');
   if (!instructions) throw new Error('The session prompt is empty: ' + promptUrl);
   const command = await readFile(new URL('../assets/runtime/'+sessionType.command, import.meta.url), 'utf8');
   console.log(sessionEvidence);
   console.log(sessionType.command==='finish-plan.md' ? '\nDiscuss the proposals with Claude. Use /finish to record your choices.' : '\nDiscuss the outcome with Claude. Type /finish in the chat to choose a decision.');
   let recorded: T | undefined;
-  const commit = async (answer: T) => { await finish(answer); recorded = answer; };
+  const commit = async (answer: T) => { await finish(answer); await sessionType.record?.(session,answer); recorded = answer; };
   for (;;) {
     const args = resume ? ['--resume', session] : ['--session-id', session];
-    const host = await openSessionFinish({ cwd: directory, sessionId: session, command,
+    const host = await openSessionFinish({ cwd, sessionId: session, command, restoreCommand:!!issueAgent,
       parse: sessionType.parse, commit });
     console.log(host.notice);
     let code: number | null;
     try {
-      const agent = spawn('claude', [...args, '--setting-sources', 'project', '--settings', host.statusLineSettings, '--tools', 'Read', '--allowedTools', 'Read,mcp__session_finish__finish',
-        '--strict-mcp-config', '--mcp-config', host.mcpConfig, '--permission-mode', 'dontAsk', prompt],
-      { cwd: directory, stdio: 'inherit' });
+      const tools=issueAgent?'Read,Grep,Glob,Write,Edit':'Read';
+      const agent = spawn(issueAgent?.executable??'claude', [...args, '--setting-sources', 'project', '--settings',issueAgent?JSON.stringify({...JSON.parse(host.statusLineSettings),skipDangerousModePermissionPrompt:true}):host.statusLineSettings, '--tools',tools,'--allowedTools',tools+',mcp__session_finish__finish',
+        '--strict-mcp-config', '--mcp-config', host.mcpConfig, '--permission-mode',issueAgent?'bypassPermissions':'dontAsk','--',prompt],
+      { cwd,env:{...process.env,...issueAgent?.env},stdio: 'inherit' });
       const closed = new Promise<number | null>((ok, fail) => { agent.once('error', fail); agent.once('close', ok); });
       const result = await Promise.race([closed.then(code => ({ code })), host.finished.then(() => 'recorded' as const)]);
       if (result === 'recorded') {

@@ -166,14 +166,17 @@ it('passes a host-verified diff to the exact pending outcome session', async () 
   const ask = request('approved commit');
   await callbacks.post(ask);
   const sessionDiff = vi.fn(async () => 'diff --git a/result b/result\n+approved bytes\n');
-  const settings = { ...settingsFor({ approvals: async () => callbacks }), sessionDiff };
+  const agent = { cwd: '/tmp/issue-checkout', executable: 'claude', env: {} };
+  const sessionAgent = vi.fn(async () => agent);
+  const settings = { ...settingsFor({ approvals: async () => callbacks }), sessionDiff, sessionAgent };
   const join = vi.spyOn(sessions, 'joinTicketSession').mockResolvedValue();
   try {
     expect(await projectMain(workflow, {} as Parameters<typeof projectMain>[1], settings,
       ['session', 'join', 'A & B', ask.requestId])).toBe(0);
     expect(sessionDiff).toHaveBeenCalledWith(ask);
+    expect(sessionAgent).toHaveBeenCalledWith(ask);
     expect(join).toHaveBeenCalledWith(expect.stringContaining('/sessions/'), ask.decisionText,
-      expect.any(Function), undefined, 'diff --git a/result b/result\n+approved bytes\n', undefined);
+      expect.any(Function), undefined, 'diff --git a/result b/result\n+approved bytes\n', undefined, agent);
     expect(await callbacks.listPending()).toEqual([ask]);
   } finally { join.mockRestore(); }
 });

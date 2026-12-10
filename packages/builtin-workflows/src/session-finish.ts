@@ -5,6 +5,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 interface FinishOptions<T> {
+  restoreCommand?:boolean;
   readonly cwd: string;
   readonly sessionId: string;
   /** Project slash command body that calls mcp__session_finish__finish. */
@@ -138,6 +139,7 @@ export async function openSessionFinish<T>(options: FinishOptions<T>): Promise<{
   await mkdir(commands, { recursive: true, mode: 0o700 });
   if (await realpath(commands) !== commands) throw Error('The finish command must stay in the session folder.');
   const command = join(commands, 'finish.md');
+  const prior=options.restoreCommand?await readFile(command).catch(e=>{if(e.code==='ENOENT')return undefined;throw e;}):undefined;
   const commandSource = options.command.trimEnd() + '\n\nSession marker: ' + marker + '\n';
   const stagedCommand = join(commands, '.' + nonce + '.tmp');
   await writeFile(stagedCommand, commandSource, { flag: 'wx', mode: 0o600 });
@@ -223,7 +225,12 @@ export async function openSessionFinish<T>(options: FinishOptions<T>): Promise<{
       return cleanup ??= new Promise<void>(resolve => {
         server.close(() => resolve());
         server.closeAllConnections();
-      }).then(() => rm(temp,{recursive:true,force:true}));
+      }).then(async () => {
+        await rm(temp,{recursive:true,force:true});
+        if(options.restoreCommand && await readFile(command,'utf8').catch(()=>undefined)===commandSource){
+          if(prior)await writeFile(command,prior);else await rm(command);
+        }
+      });
     },
   };
 }

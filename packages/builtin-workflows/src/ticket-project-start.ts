@@ -261,7 +261,7 @@ export async function projectMain(workflow: URL, declaration: Declaration, setti
             ? { approved: answer.decision === 'approve' || (repairGate && answer.decision === 'send_back'), ...(note && { note }) }
             : answer;
           await answerTicketRequest(workflow, settings, issue, id, response, false);
-        }, settings.sessionPrompt ? new URL(settings.sessionPrompt, workflow) : undefined, await settings.sessionDiff?.(request), await settings.sessionOutcome?.(request));
+        }, settings.sessionPrompt ? new URL(settings.sessionPrompt, workflow) : undefined, await settings.sessionDiff?.(request), await settings.sessionOutcome?.(request), await settings.sessionAgent?.(request));
         if (result === 'pending') return 75;
       }
       return 0;

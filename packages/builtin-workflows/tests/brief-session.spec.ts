@@ -225,15 +225,16 @@ it('keeps local edits and requires the exact newly compared pull request descrip
   }finally{await rm(dir,{recursive:true,force:true});}
 });
 
-it('edits the latest owner turn and retries its reply with durable steps and no duplicate message', async () => {
+it.each([false,true])('edits the latest owner turn and retries its reply (shared brief %s)', async keepBriefSession => {
   const directory = await mkdtemp(join(tmpdir(), 'brief-reply-edit-'));
   const turn = vi.fn<import('../src/brief-session.js').BriefTurn>(async (input, emit) => {
+    emit({ type: 'started' });
     emit({ type: 'activity', text: 'Reading the draft', detail: 'Read the current brief.' });
     emit({ type: 'text', text: 'Answer to ' + input.text });
   });
   const open = () => createBriefSessions({
     directory, load: async () => ({ cwd: directory, artifactPath: join(directory, 'draft.md'), initialArtifact: 'Draft',
-      title: 'A brief', questions: [], instructions: 'Discuss.' }), turn, finish: async () => {},
+      kind:'brief', keepBriefSession, title: 'A brief', questions: [], instructions: 'Discuss.' }), turn, finish: async () => {},
   })('edit');
   try {
     const session = (await open())!;
@@ -252,7 +253,7 @@ it('edits the latest owner turn and retries its reply with durable steps and no 
     await session.retry!({ messageId: after.messages.at(-1)!.id, requestId: 'retry' });
     await expect.poll(async () => (await session.snapshot()).status).toBe('idle');
     expect(turn.mock.calls.map(([input]) => [input.text, input.operation, input.resume])).toEqual([
-      ['Keep dates.', undefined, false], ['Keep local dates.', 'edit', false], ['Keep local dates.', 'retry', false],
+      ['Keep dates.', undefined, false], ['Keep local dates.', 'edit', keepBriefSession], ['Keep local dates.', 'retry', keepBriefSession],
     ]);
     expect((await session.snapshot()).messages).toHaveLength(2);
   } finally { await rm(directory, { recursive: true, force: true }); }
@@ -272,4 +273,86 @@ it('sends back a saved owner replacement without requiring a chat turn or allowi
     expect((await session.sendBack!({revision,messageId:'saved-owner-replacement',instruction})).status).toBe('sent-back');
     expect(finish).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({decision:'send-back',instruction}));
   }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+
+it.each(['session','summary'] as const)('keeps a builder outcome read-only and identifies its %s context across restarts',async mode=>{
+  const dir=await mkdtemp(join(tmpdir(),'outcome-builder-'));
+  try{
+    const id='00000000-0000-4000-8000-000000000073';
+    const builderConversation=mode==='session'?{sessionId:id}:{summary:'I traced the rate gate before the connector.'};
+    const turn=vi.fn(async(_input,emit)=>{emit({type:'started'});emit({type:'text',text:'The rate gate runs first.'});});
+    const source={kind:'outcome' as const,title:'Explain the change',cwd:dir,artifactPath:join(dir,'draft.md'),instructions:'Answer the owner.',questions:[]};
+    const options={directory:dir,load:async()=>({...source,builderConversation}),turn,finish:async()=>{}};
+    const first=(await createBriefSessions(options)('outcome'))!;
+    await first.turn({requestId:'1',text:'What ran first?'});
+    await expect.poll(async()=>(await first.snapshot()).status).toBe('idle');
+    const follow=(await createBriefSessions(options)('outcome'))!;
+    await follow.turn({requestId:'2',text:'Why?'});
+    await expect.poll(async()=>(await follow.snapshot()).status).toBe('idle');
+    const [a,b]=turn.mock.calls.map(call=>call[0]);
+    expect(a.readOnlyCode).toBe(true);
+    expect(b.sessionId).toBe(a.sessionId);
+    expect(b.resume).toBe(true);
+    expect(a.resume).toBe(mode==='session');
+    expect((await follow.snapshot()).messages.filter(msg=>msg.role==='assistant').map(msg=>msg.builderContext)).toEqual([mode,mode]);
+    if(mode==='session')expect(a.sessionId).toBe(id);
+    else{
+      expect(a.instructions).toContain(builderConversation.summary);
+      expect((await first.snapshot()).messages.find(msg=>msg.role==='assistant')?.builderContext).toBe('summary');
+      expect(b.instructions).not.toContain(builderConversation.summary);
+    }
+  }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+it('retries a missing builder conversation once from its saved summary and keeps the replacement for later turns',async()=>{
+  const { MissingBuilderSessionError }=await import('../src/brief-session.js');
+  const dir=await mkdtemp(join(tmpdir(),'missing-builder-'));
+  try{
+    const id='00000000-0000-4000-8000-000000000073';
+    const load=async()=>({kind:'outcome' as const,title:'Export',cwd:dir,artifactPath:join(dir,'draft.md'),
+      instructions:'Explain the change.',questions:[],builderConversation:{sessionId:id,summary:'The export uses UTC.'}});
+    const turn=vi.fn(async(input,emit)=>{
+      if(input.sessionId===id)throw new MissingBuilderSessionError();
+      emit({type:'started'});emit({type:'text',text:'UTC'});
+    });
+    const open=createBriefSessions({directory:dir,load,turn,finish:async()=>{}});
+    const outcome=(await open('result'))!;
+    await outcome.turn({requestId:'1',text:'Which timezone?'});
+    await expect.poll(async()=>(await outcome.snapshot()).status).toBe('idle');
+    await outcome.turn({requestId:'2',text:'Why?'});
+    await expect.poll(async()=>(await outcome.snapshot()).status).toBe('idle');
+    const calls=turn.mock.calls.map(([input])=>input);
+    expect(calls.map(c=>c.resume)).toEqual([true,false,true]);
+    expect(calls.every(c=>c.readOnlyCode)).toBe(true);
+    expect(calls[1].text).toBe('Which timezone?');
+    expect(calls[1].instructions).toContain('The export uses UTC.');
+    expect(calls[1].sessionId).toBe(calls[2].sessionId);
+    expect(calls[2].instructions).not.toContain('The export uses UTC.');
+    expect((await outcome.snapshot()).messages.filter(m=>m.role==='assistant').map(m=>m.builderContext)).toEqual(['summary','summary']);
+  }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+it.each([true,false])('retries the saved owner prompt after a sign-in failure (legacy=%s)',async legacy=>{
+ const dir=await mkdtemp(join(tmpdir(),'saved-owner-retry-')),seen:string[]=[];
+ const ids:string[]=[];
+ let sharedId:string|undefined;
+ const original='Preserve both lines.\nUse the owner’s exact words.';
+ try{
+  const open=createBriefSessions({directory:dir,load:async()=>({claudeSessionId:sharedId,keepBriefSession:true,cwd:dir,artifactPath:join(dir,'draft'),title:'A brief',questions:[],instructions:'Read.'}),finish:async()=>{},
+    turn:async(input,emit)=>{seen.push(input.text);ids.push(input.sessionId);emit({type:'started'});
+      if(seen.length===1){if(legacy)emit({type:'text',text:'Not logged in · Please run /login'});throw Error(legacy?'Claude could not finish this turn.':'Claude is not signed in.');}
+      emit({type:'text',text:'Reply to the saved message.'});
+    }});
+  const h=(await open('k'))!;await h.turn({requestId:'original',text:original});
+  await expect.poll(async()=>(await h.snapshot()).retryOwnerMessage).toBe(true);
+  // The terminal may have saved its conversation before the page reopened.
+  sharedId=legacy?'bbf76629-efcb-4433-9dea-0cd1a6a316c0':ids[0];
+  const reopened=(await open('k'))!;await reopened.continue({requestId:'retry'});
+  await expect.poll(async()=>(await reopened.snapshot()).status).toBe('idle');
+  expect(ids[1]).toBe(sharedId);
+  expect(seen).toEqual([original,original]);
+  expect((await reopened.snapshot()).messages.map(({role,id,text})=>[role,role==='owner'?id:'agent',text])).toEqual([
+    ['owner','original',original],['assistant','agent','Reply to the saved message.']]);
+ }finally{await rm(dir,{recursive:true,force:true});}
 });

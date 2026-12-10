@@ -531,3 +531,20 @@ it('reopens a parked project when another project lands, and grants its resumed 
   expect([...outcomes.values()]).toEqual([undefined,undefined]);
   expect(log).toEqual(['A','C','A','D']);
 });
+
+it('an owner answer resumes only its admitted ticket while an unrelated interrupted ticket stays pending', async () => {
+  const settings=config(), issues=['A','B'].map(id=>({id,title:id,brief:'Deliver '+id,blockedBy:[],relations:[],state:'ready',priority:1}));
+  const tracker={...settings.tracker,ready:async()=>issues,project:async()=>({goal:'Ship',description:'',issues})};
+  const calls:string[]=[];let answered=false;
+  const runIssue:NonNullable<ProjectConfig['runIssue']>=async({ticket})=>{
+    calls.push(ticket);
+    if(ticket==='B')throw Error('B interrupted');
+    return {outcome:{status:'paused',summary:'A waits',data:answered?{}:{ownerWait:'brief'}}};
+  };
+  const options={...settings,tracker,runIssue,isIssueWaiting:async(id:string)=>id==='A'&&!answered};
+  await expect(runDeclaration({...declaration,max:2},options)).rejects.toThrow('B interrupted');
+  expect(calls).toEqual(['A','B']);
+  answered=true;
+  await runDeclaration({...declaration,max:2},{...options,resumeTicket:'A'});
+  expect(calls).toEqual(['A','B','A']);
+});

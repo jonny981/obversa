@@ -65,6 +65,9 @@ function localRepair(data: unknown, findings: readonly RepairFinding[]): LocalRe
   return { scope: 'local', open: [...findings.filter(f => unresolved.includes(f.id)).map(f => f.text), ...blockers], notes };
 }
 export interface TicketDeliveryConfig {
+  initialBuilderSession?: string;
+  initialBuilderTree?: {base:string;tree:string};
+  outcomeBuilderSession?: (candidate: TicketCandidate, instruction: string) => string | undefined;
   readonly normalizeWorktree?: (ctx:JobContext, comparisonBase:string) => Promise<Outcome | void>;
   readonly checkEnvironment?: (comparisonBase:string) => Record<string,string>;
   readonly finalWideCheck?: (candidate:TicketCandidate, ctx:JobContext) => Promise<Outcome>;
@@ -175,7 +178,9 @@ async function snapshot(config: TicketDeliveryConfig, ctx: JobContext) {
     throw new Error('Ticket delivery requires the root of a dedicated linked Git worktree');
   }
   const base = (await git(ctx, 'rev-parse', 'HEAD')).trim();
-  if (await tree(ctx) !== (await git(ctx, 'rev-parse', base + '^{tree}')).trim()) throw new Error('The ticket must start in a clean worktree');
+  const initialTree = await tree(ctx);
+  const accepted = config.initialBuilderTree;
+  if (initialTree !== (await git(ctx, 'rev-parse', base + '^{tree}')).trim() && !(accepted?.base === base && accepted.tree === initialTree)) throw new Error('The ticket must start in a clean worktree');
   const files = filesFor(config);
   const reviewers = config.loop.review;
   const panel = 'engine' in reviewers ? [] : reviewers.map(({ name, prompt }) => ({ name, file: readPrompt(files.workflowUrl, prompt) }));
@@ -192,6 +197,7 @@ async function snapshot(config: TicketDeliveryConfig, ctx: JobContext) {
   const verify = config.loop.verify && readPrompt(files.workflowUrl, config.loop.verify.prompt);
   const inputs = {
     scripts,
+    ...(config.initialBuilderSession && {initialBuilderSession: config.initialBuilderSession}),
     verify,
     synthesise: config.loop.synthesise && readPrompt(files.workflowUrl, config.loop.synthesise.prompt),
     verifyFirst: Boolean(verify),
@@ -237,6 +243,7 @@ type TicketHistory = RoundHistory & {
   verifierHeld?: VerifierHeld;
   builder?: {
     sessionHandle?: string;
+    sharedWithOwner?: boolean;
     context?: { usedTokens: number; limitTokens: number };
     continued: boolean;
     freshNext?: boolean;
@@ -278,8 +285,8 @@ function renderReviewPrompt(file: Inputs['build'], fields: Record<string, string
   return /\{\{\s*checkEvidence\s*\}\}/u.test(file.source) ? prompt : prompt + '\n\n' + fields.checkEvidence;
 }
 
-async function verifyCandidate(ctx: JobContext, candidate: TicketCandidate) {
-  if ((await git(ctx, 'rev-parse', 'HEAD')).trim() !== candidate.base || await tree(ctx) !== candidate.tree) {
+async function verifyCandidate(ctx: JobContext, candidate: TicketCandidate, allowOutcomeEdits = false) {
+  if ((await git(ctx, 'rev-parse', 'HEAD')).trim() !== candidate.base || (!allowOutcomeEdits && await tree(ctx) !== candidate.tree)) {
     throw new Error('The ticket worktree changed after checks');
   }
   if (candidate.commit !== undefined) {
@@ -587,9 +594,11 @@ function deliveryJob(config: TicketDeliveryConfig, buildOnly: boolean): Job {
     const history: TicketHistory = revision?.ticketHistory ?? emptyHistory();
     const previous = history.builder;
     const nearContext = previous?.sessionHandle && previous.context && previous.context.usedTokens >= previous.context.limitTokens * 0.9;
-    const freshReason = session === 'fresh' ? 'configured' : previous?.freshNext ? 'stall'
-      : nearContext ? 'near-context' : previous?.sessionHandle ? undefined : revision ? 'unavailable' : 'initial';
-    const handle = session === 'fresh' ? undefined : freshReason ? null : previous?.sessionHandle;
+    const ownerSession = Boolean(inputs.initialBuilderSession || previous?.sharedWithOwner);
+    const savedHandle = previous?.sessionHandle ?? (!revision ? inputs.initialBuilderSession : undefined);
+    const freshReason = session === 'fresh' ? 'configured' : !ownerSession && previous?.freshNext ? 'stall'
+      : !ownerSession && nearContext ? 'near-context' : savedHandle ? undefined : revision ? 'unavailable' : 'initial';
+    const handle = session === 'fresh' ? undefined : freshReason ? null : savedHandle;
     let receipt: AgentResult | undefined;
     const usageEvents: { usage: UsageReceipt; failed?: boolean }[] = [];
     const buildContext: JobContext = { ...ctx, emit(event) {
@@ -603,7 +612,7 @@ function deliveryJob(config: TicketDeliveryConfig, buildOnly: boolean): Job {
     const decisions = config.projectBrief !== undefined
       ? '\n\nIf you made technical decisions that matter for later issues, list each decision and its reason as a bullet under ## Decisions in your report.'
       : '';
-    const result = await turn(body, 'write', prompt + decisions, buildContext, config.names?.writer, { handle, record: value => { receipt = value; }, allowUnchangedRepair: Boolean(config.obligationReview && revision) });
+    const result = await turn(body, 'write', prompt + decisions, buildContext, config.names?.writer, { handle, requireSessionContinuation: Boolean(handle && ownerSession), record: value => { receipt = value; }, allowUnchangedRepair: Boolean(config.obligationReview && revision) });
     const substitute = receipt && (receipt.sessionFallback === 'substitute' ||
       receipt.requested.model !== body.identity.model || [receipt.requested, receipt.effective].some(selection =>
         selection.adapter !== body.identity.adapter || selection.provider !== body.identity.provider));
@@ -614,7 +623,7 @@ function deliveryJob(config: TicketDeliveryConfig, buildOnly: boolean): Job {
     const effective = receipt?.effective;
     const builderAttempt = {
       mode: !receipt && typeof handle === 'string' ? 'unknown' : continued ? 'continued' : 'fresh',
-      reason: fallback ?? freshReason ?? (receipt ? 'repair' : 'unconfirmed'),
+      reason: fallback ?? freshReason ?? (receipt ? (revision ? 'repair' : 'brief') : 'unconfirmed'),
       ...(effective && { engine: { adapter: effective.adapter, provider: effective.provider, modelFamily: effective.modelFamily, model: effective.model } }),
       elapsedMs: Math.round(performance.now() - start), usage,
     };
@@ -647,7 +656,7 @@ function deliveryJob(config: TicketDeliveryConfig, buildOnly: boolean): Job {
       }
     }
     return { ...result, data: { builderAttempt, builderReport:checkedReport, ...(missingReportRows?.length && {originalBuilderReport:builderReport,reportErrors:missingReportRows}),
-      history: { ...history, builder: { continued, ...(nextHandle && { sessionHandle: nextHandle }),
+      history: { ...history, builder: { continued, ...(ownerSession && {sharedWithOwner:true}), ...(nextHandle && { sessionHandle: nextHandle }),
         ...(context && Number.isFinite(context.usedTokens) && context.usedTokens >= 0 && Number.isFinite(context.limitTokens) &&
           context.limitTokens > 0 && { context }),
         ...(previous?.triedFreshForStall && { triedFreshForStall: true }) } },
@@ -1200,7 +1209,19 @@ function deliveryJob(config: TicketDeliveryConfig, buildOnly: boolean): Job {
       const fresh = eligible.some(id=>ledger.attempts[id]===2);
       ledger.scheduled=eligible;
       if(fresh && history.builder) history.builder={...history.builder,freshNext:true};
-      return withHeldFindings(kickback('build',eligible.flatMap(id=>[...details([id]),...missingProof(id)]).join('\n')),ledger.notes,history);
+      const repair = eligible.flatMap(id => {
+        const obligation = ledger.obligations.find(item => item.id === id)!;
+        const instructions = new Set<string>();
+        const prose = obligation.text.split('\n').filter(line => !/^\s*(?:[^:]+:\s*)?\[\s*\{/.test(line));
+        const wording = [...prose, ...(obligation.parts ?? []).map(part => part.description)];
+        for (const text of wording) {
+          for (const match of text.matchAll(/\bor\s+((?:explicitly\s+)?(?:mark|document|record|note|state|write|label|flag|explain)\b[^\n]*?)(?=[.!?](?:\s|"|$)|$)/gim)) {
+            instructions.add('Written alternative: ' + match[1]!.trim() + '.');
+          }
+        }
+        return [...details([id]), ...missingProof(id), ...instructions];
+      });
+      return withHeldFindings(kickback('build',repair.join('\n')),ledger.notes,history);
     }
     if(eligible.length && batchesUsed>=batchLimit) ledger.notes.push('Repair batch limit reached after '+batchesUsed+' batches across '+ledger.obligations.length+' frozen obligations and checks.');
     const unresolved = new Set([...open,...Object.keys(ledger.missing)]);
@@ -1350,11 +1371,21 @@ function deliveryJob(config: TicketDeliveryConfig, buildOnly: boolean): Job {
   });
   const approve = fnJob(config.names?.gate ?? 'signoff', async ctx => {
     const result = ctx.needs!.reviewed!.data as ReviewedCommit;
-    await verifyCandidate(ctx, result.candidate);
-    const answer = await config.signoff(result.candidate, result.evidence, ctx, config.names?.gate);
+    const editable = !!config.outcomeBuilderSession;
+    await verifyCandidate(ctx, result.candidate, editable);
+    let answer = await config.signoff(result.candidate, result.evidence, ctx, config.names?.gate);
+    if (editable && answer.status === 'pass' && !answer.revision && await tree(ctx) !== result.candidate.tree) {
+      answer = kickback('build', 'Keep the edits agreed in the outcome session. Run checks and independent review on the updated code.');
+    }
     const review = ctx.needs!['apply-review']!.data as { held: string[]; history?: TicketHistory };
-    if (answer.revision?.target === 'build' && answer.revision.reason) amendments(ctx).add(answer.revision.reason);
-    return withHeldFindings(answer, review.held, review.history);
+    let history = review.history;
+    if (answer.revision?.target === 'build' && answer.revision.reason) {
+      const instruction = answer.revision.reason;
+      amendments(ctx).add(instruction);
+      const handle = config.outcomeBuilderSession?.(result.candidate, instruction);
+      if (handle) history = { ...history ?? emptyHistory(), builder: { continued: true, sharedWithOwner: true, sessionHandle: handle } };
+    }
+    return withHeldFindings(answer, review.held, history);
   });
 
   const checkpoint: PipelineStage[] = commit ? [{
